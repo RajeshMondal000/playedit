@@ -21,6 +21,7 @@ class MediaInfo:
     has_audio: bool
     audio_kbps: int = 128
     details: tuple = ()      # (section, ((label, value), ...))
+    codecs: tuple = ()       # (video, audio): Copy mode cannot mix these
 
 
 def describe(data: dict) -> tuple:
@@ -108,7 +109,9 @@ def probe(path) -> MediaInfo:
     rate = next((int(s["bit_rate"]) // 1000 for s in streams
                  if s.get("codec_type") == "audio" and s.get("bit_rate", "").isdigit()), 128)
     return MediaInfo(str(path), duration, width, height, fps if 0 < fps <= 240 else 30,
-                     any(s.get("codec_type") == "audio" for s in streams), max(32, min(512, rate)), describe(data))
+                     any(s.get("codec_type") == "audio" for s in streams), max(32, min(512, rate)), describe(data),
+                     tuple(next((s.get("codec_name") for s in streams
+                                 if s.get("codec_type") == kind), None) for kind in ("video", "audio")))
 
 
 def kept_segments(duration: float, ranges, mode: str = "cut") -> list[tuple[float, float]]:
@@ -144,8 +147,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     first = parts[0][0]
     container = Path(output).suffix.lower().lstrip(".")
     if settings.mode == "copy":  # no re-encode: cuts land on keyframes
-        if len({(i.width, i.height, round(i.fps, 2), i.has_audio) for i, _ in clips}) > 1:
-            raise ValueError("These videos differ in size, frame rate or audio, so they cannot "
+        if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
+            raise ValueError("These videos differ in size, frame rate, codec or audio, so they cannot "
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
         listing = Path(f"{output}.txt")
         listing.write_text("".join(

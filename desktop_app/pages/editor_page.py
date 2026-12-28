@@ -6,8 +6,6 @@ from bisect import bisect
 from copy import copy
 from datetime import datetime
 from html import escape
-from datetime import datetime
-from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer, Signal
@@ -17,7 +15,7 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QMenu, QScrollBar, QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QTabWidget, QWidget)
 
-from desktop_app.player.mpv_controller import LibMPVController
+from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
 from desktop_app.runtime import data_dir, find_tool
 from desktop_app.services.projects import load_slots, save_slot
 from desktop_app.widgets.resources import ResourcePanel
@@ -725,7 +723,10 @@ class EditorPage(QWidget):
     def on_preview_loaded(self) -> None:
         self.controller.pause()
         if self.clip:  # the very first frame is often blank (fade-in)
-            self.seek(min(1.0, self.clip.info.duration / 2))
+            try:
+                self.seek(min(1.0, self.clip.info.duration / 2))
+            except PlaybackError:
+                pass  # the load failure is already reported
 
     def toggle_play(self) -> None:
         if self.controller is not None and self.clip:
