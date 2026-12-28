@@ -19,7 +19,21 @@ def bundle_root() -> Path:
 def data_dir() -> Path:
     """Writable per-user folder, never inside the installation directory."""
     base = os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share"
-    return Path(base) / "VideoTrimmerCompressor"
+    return Path(base) / "PlayEdit"
+
+
+def migrate_old_data() -> None:
+    """Copy data saved under the app's previous name, once. The old folders are kept."""
+    old = "Video Trimmer " + "& Compressor"
+    for variable, source, target in (
+            ("LOCALAPPDATA", "VideoTrimmer" + "Compressor", "PlayEdit"),
+            ("APPDATA", f"{old}/{old}", "PlayEdit/PlayEdit")):
+        base = os.environ.get(variable)
+        if base and (Path(base) / source).is_dir() and not (Path(base) / target).exists():
+            try:
+                shutil.copytree(Path(base) / source, Path(base) / target)
+            except OSError:
+                pass  # start fresh rather than fail to open
 
 
 def find_tool(name: str) -> str | None:

@@ -25,7 +25,7 @@ class _NoWheelChange(QObject):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Video Trimmer & Compressor")
+        self.setWindowTitle("PlayEdit")
         self.resize(1280, 820)
         self.setMinimumSize(960, 640)
 
@@ -260,8 +260,8 @@ class MainWindow(QMainWindow):
     def show_about(self) -> None:
         QMessageBox.about(
             self,
-            "About Video Trimmer & Compressor",
-            "Video Trimmer & Compressor \n"
+            "About PlayEdit",
+            "PlayEdit \n"
             "Video player with playlist\n\n"
             "Local-first media playback powered by libmpv.\n"
             "Includes the FFmpeg-based video editor.",

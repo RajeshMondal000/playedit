@@ -12,7 +12,7 @@ if exist ".venv-desktop\Scripts\python.exe" (
 REM Retain a user-provided MPV_HOME. This default matches the earlier setup guide.
 if not defined MPV_HOME set "MPV_HOME=C:\tools\libmpv"
 
-echo Starting Video Trimmer ^& Compressor desktop preview...
+echo Starting PlayEdit desktop preview...
 echo MPV_HOME=%MPV_HOME%
 %PYTHON_EXE% start_desktop.py
 if errorlevel 1 (

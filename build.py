@@ -68,10 +68,10 @@ def main():
     collect_ffmpeg()
     collect_mpv()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
-                    "VideoTrimmerCompressor.spec"], cwd=ROOT, check=True)
-    exe = ROOT / "dist" / "VideoTrimmerCompressor" / "VideoTrimmerCompressor.exe"
+                    "PlayEdit.spec"], cwd=ROOT, check=True)
+    exe = ROOT / "dist" / "PlayEdit" / "PlayEdit.exe"
     if subprocess.run([exe, "--self-test"], timeout=120).returncode:
-        fail(r"self-test failed. See %LOCALAPPDATA%\VideoTrimmerCompressor\app.log")
+        fail(r"self-test failed. See %LOCALAPPDATA%\PlayEdit\app.log")
     record_versions(exe.parent)
     print(f"\nBuilt and self-tested: {exe}")
 

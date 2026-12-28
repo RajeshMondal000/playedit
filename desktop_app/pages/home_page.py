@@ -174,7 +174,7 @@ class HomePage(QWidget):
         eyebrow = QLabel("YOUR LOCAL MEDIA WORKSPACE")
         eyebrow.setObjectName("eyebrow")
 
-        title = QLabel("VIDEO TRIMMER\n& COMPRESSOR")
+        title = QLabel("PLAYEDIT")
         title.setObjectName("brandTitle")
         title.setTextFormat(Qt.TextFormat.PlainText)
 
@@ -216,7 +216,7 @@ class HomePage(QWidget):
             title="Video Editor",
             description=(
                 "Trim, merge and compress videos using the existing "
-                "Video Trimmer & Compressor editing tools."
+                "PlayEdit editing tools."
             ),
             action="Open Video Editor",
             symbol="✂",

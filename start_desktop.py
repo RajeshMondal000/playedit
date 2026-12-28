@@ -1,4 +1,4 @@
-"""Entry point for the Video Trimmer & Compressor desktop shell."""
+"""Entry point for the PlayEdit desktop shell."""
 from __future__ import annotations
 
 import logging
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop_app import __version__
 from desktop_app.main_window import MainWindow
-from desktop_app.runtime import bundle_root, data_dir, find_tool
+from desktop_app.runtime import bundle_root, data_dir, find_tool, migrate_old_data
 from desktop_app.styles import APP_STYLESHEET
 
 
@@ -73,15 +73,17 @@ def self_test() -> int:
 
 
 def main() -> int:
+    if "--self-test" not in sys.argv:
+        migrate_old_data()  # before anything creates the new folders
     setup_logging()
     if "--self-test" in sys.argv:
         return self_test()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)
-    app.setApplicationName("Video Trimmer & Compressor")
+    app.setApplicationName("PlayEdit")
     app.setApplicationVersion(__version__)
-    app.setOrganizationName("Video Trimmer & Compressor")
+    app.setOrganizationName("PlayEdit")
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLESHEET)
 

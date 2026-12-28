@@ -1,4 +1,4 @@
-# Playedit
+# PlayEdit
 
 A Windows desktop video player and editor in one app. Watch with libmpv, then trim, cut, merge and compress with FFmpeg. Your files stay on your computer.
 
@@ -40,8 +40,8 @@ run_desktop.cmd
 
 | Step | Command | Output |
 |---|---|---|
-| 1. App | `build_exe.cmd` | `dist\VideoTrimmerCompressor\` (portable folder) |
-| 2. Installer | `build_installer.cmd` | `dist\installer\VideoTrimmerCompressor-Setup.exe` |
+| 1. App | `build_exe.cmd` | `dist\PlayEdit\` (portable folder) |
+| 2. Installer | `build_installer.cmd` | `dist\installer\PlayEdit-Setup.exe` |
 
 The installer needs no admin rights and adds the app to Explorer's "Open with" menu.
 
@@ -73,8 +73,8 @@ tests/        Automated tests
 
 ## Data and logs
 
-- Editor projects and `app.log`: `%LOCALAPPDATA%\VideoTrimmerCompressor`
-- Player settings and library: `%APPDATA%\Video Trimmer & Compressor`
+- Editor projects and `app.log`: `%LOCALAPPDATA%\PlayEdit`
+- Player settings and library: `%APPDATA%\PlayEdit`
 
 ## License
 

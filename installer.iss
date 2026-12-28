@@ -1,21 +1,21 @@
 ; Build dist\ with build_exe.cmd first, then run build_installer.cmd.
-#define AppName "Video Trimmer & Compressor"
-#define AppExe "VideoTrimmerCompressor.exe"
-#define AppKey "Software\Classes\Applications\VideoTrimmerCompressor.exe"
+#define AppName "PlayEdit"
+#define AppExe "PlayEdit.exe"
+#define AppKey "Software\Classes\Applications\PlayEdit.exe"
 
 [Setup]
 AppId={{7C1E4A52-9B3D-4F6A-A8E2-5D0B9C3F71AE}
 AppName={#AppName}
 AppVersion=0.1.0
 AppPublisher=Rajesh Mondal
-DefaultDirName={autopf}\VideoTrimmerCompressor
+DefaultDirName={autopf}\PlayEdit
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist\installer
-OutputBaseFilename=VideoTrimmerCompressor-Setup
+OutputBaseFilename=PlayEdit-Setup
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
 SolidCompression=yes
@@ -26,7 +26,7 @@ ChangesAssociations=yes
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
 [Files]
-Source: "dist\VideoTrimmerCompressor\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "dist\PlayEdit\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"

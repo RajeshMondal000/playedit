@@ -1,3 +1,3 @@
-"""Desktop application shell for Video Trimmer & Compressor."""
+"""Desktop application shell for PlayEdit."""
 
 __version__ = "0.1.0"
