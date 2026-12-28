@@ -2,7 +2,7 @@
 from pathlib import Path
 
 icon = "assets/icon.ico" if Path("assets/icon.ico").is_file() else None
-a = Analysis(["start_desktop.py"], datas=[("resources", "resources")], hiddenimports=["mpv"],
+a = Analysis(["start_desktop.py"], datas=[("resources", "resources"), ("assets", "assets")], hiddenimports=["mpv"],
              excludes=["flask", "tkinter", "pytest"])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, exclude_binaries=True, name="PlayEdit",

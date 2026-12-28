@@ -10,7 +10,7 @@ import traceback
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop_app import __version__
@@ -84,6 +84,7 @@ def main() -> int:
     app.setApplicationName("PlayEdit")
     app.setApplicationVersion(__version__)
     app.setOrganizationName("PlayEdit")
+    app.setWindowIcon(QIcon(str(bundle_root() / "assets" / "icon.ico")))
     app.setStyle("Fusion")
     app.setStyleSheet(APP_STYLESHEET)
 
