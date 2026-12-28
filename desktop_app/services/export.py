@@ -100,6 +100,9 @@ def probe(path) -> MediaInfo:
     if not video or duration <= 0:
         raise ValueError(f"{Path(path).name} is not a readable video.")
     width, height = video["width"], video["height"]
+    wide, _, tall = str(video.get("sample_aspect_ratio", "")).partition(":")
+    if wide.isdigit() and tall.isdigit() and int(wide) and int(tall):
+        width = round(width * int(wide) / int(tall))
     turn = next((d["rotation"] for d in video.get("side_data_list", []) if "rotation" in d),
                 video.get("tags", {}).get("rotate", 0))
     if abs(int(float(turn))) % 180 == 90:
@@ -139,6 +142,33 @@ UNSUPPORTED = {  # codecs FFmpeg cannot write into the container
 }
 
 
+def keyframe_before(path, seconds: float) -> float | None:
+    """Time of the keyframe that a stream copy starting at `seconds` really starts on."""
+    result = subprocess.run(
+        [_tool("ffprobe"), "-v", "error", "-select_streams", "v:0", "-read_intervals",
+         f"{seconds:.3f}%+#1", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW,
+        timeout=60)
+    try:
+        return float(result.stdout.split()[0].strip(","))
+    except (IndexError, ValueError):
+        return None
+
+
+def join_overlaps(parts: list) -> list:
+    """Join neighbouring sections of one file when copying them would overlap."""
+    joined: list = []
+    for info, start, length in parts:
+        if joined and joined[-1][0] is info:
+            _, first, previous = joined[-1]
+            key = keyframe_before(info.path, start)
+            if key is not None and first <= start and key < first + previous:
+                joined[-1] = (info, first, start + length - first)
+                continue
+        joined.append((info, start, length))
+    return joined
+
+
 def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     """clips: [(MediaInfo, [(start, end), ...])]. Returns (command, output seconds)."""
     parts = [(info, a, b - a) for info, segments in clips for a, b in segments]
@@ -150,6 +180,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
             raise ValueError("These videos differ in size, frame rate, codec or audio, so they cannot "
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
+        parts = join_overlaps(parts)
         listing = Path(f"{output}.txt")
         listing.write_text("".join(
             "file '{}'\ninpoint {:.3f}\noutpoint {:.3f}\n".format(
@@ -168,7 +199,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     for i, (info, start, length) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
         filters.append(
-            f"[{i}:v:0]scale={width}:{height}:force_original_aspect_ratio=decrease,"
+            f"[{i}:v:0]scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih,setsar=1,"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
             f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={first.fps:.3f},"
             f"format=yuv420p[v{i}]")
         pads += f"[v{i}]"

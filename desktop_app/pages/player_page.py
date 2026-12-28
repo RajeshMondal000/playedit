@@ -797,6 +797,7 @@ class PlayerPage(QWidget):
         self._set_state("Loading")
 
     def _on_file_loaded(self) -> None:
+        self._failed.discard(self.current_file)
         self._set_state("Paused" if self.controller.is_paused else "Playing")
         self.tracker.begin(self.current_file, self.controller.duration)
         if self._start_at:

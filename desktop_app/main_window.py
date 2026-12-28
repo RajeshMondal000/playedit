@@ -124,7 +124,7 @@ class MainWindow(QMainWindow):
         add(menu, "Audio settings…", page.show_settings)
 
         menu = bar.addMenu("V&ideo")
-        add(menu, "Fullscreen\tF", self.toggle_fullscreen, "F11")
+        add(menu, "Fullscreen\tF", self.toggle_fullscreen, "F11", player=False)
         add(menu, "Take screenshot\tC", page.take_screenshot)
         add(menu, "Next frame\t.", page.step_frame)
         add(menu, "Previous frame\t,", lambda: page.step_frame(True))

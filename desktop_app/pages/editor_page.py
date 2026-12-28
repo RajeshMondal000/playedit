@@ -16,11 +16,11 @@ from PySide6.QtWidgets import (
     QSplitter, QTabWidget, QWidget)
 
 from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
-from desktop_app.runtime import data_dir, find_tool
+from desktop_app.runtime import data_dir
 from desktop_app.services.projects import load_slots, save_slot
 from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
-from desktop_app.services.export import NO_WINDOW, Settings, build_command, estimate_mb, kept_segments, probe
+from desktop_app.services.export import Settings, build_command, estimate_mb, kept_segments
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.widgets.timeline import GAP, Timeline
@@ -553,7 +553,7 @@ class EditorPage(QWidget):
 
     def select(self, row: int) -> None:
         clip = self.clips[row] if 0 <= row < len(self.clips) else None
-        if clip is self.clip:
+        if clip is not None and clip is self.clip:
             return
         self.store_preset()
         if clip and clip.preset and self.preset.currentData() == "custom":
@@ -565,6 +565,10 @@ class EditorPage(QWidget):
             self.timeline.set_media(0, [], [False], "cut")
             self.info_label.setText("No file chosen")
             self.details.setText("No video selected")
+            self.result_label.setText("00:00:00")
+            self.time_label.clear()
+            self.seek_bar.setValue(0)
+            self.result.setValue(0)
             if self.controller is not None:
                 self.controller.stop()
             return
@@ -886,7 +890,10 @@ class EditorPage(QWidget):
         chosen, _ = QFileDialog.getSaveFileName(
             self, "Export video", str(source.with_name(f"{source.stem}_{suffix}.{ext}")),
             f"Video (*.{ext})")
-        return Path(chosen).with_suffix(f".{ext}") if chosen else None
+        if not chosen:
+            return None
+        target = Path(chosen)
+        return target if target.suffix.lower() == f".{ext}" else target.with_name(f"{target.name}.{ext}")
 
     def export_one(self) -> None:
         if not self.clip:

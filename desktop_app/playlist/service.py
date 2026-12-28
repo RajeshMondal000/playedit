@@ -5,7 +5,7 @@ import os
 import random
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".ts", ".mts", ".m2ts",
@@ -164,7 +164,7 @@ class PlaylistService:
                     duration = None
             elif line and not line.startswith("#"):
                 if line.lower().startswith("file:"):
-                    line = url2pathname(unquote(urlparse(line).path))
+                    line = url2pathname(urlparse(line).path)
                 if "://" not in line:  # network streams are out of scope
                     path = Path(line)
                     item = self.add([path if path.is_absolute() else source.parent / path])[0]
