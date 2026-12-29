@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QMenu, QScrollBar, QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QTabWidget, QWidget)
 
+from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
 from desktop_app.runtime import data_dir
 from desktop_app.services.recent import add_editor_recent
@@ -37,28 +38,70 @@ def clock(seconds: float) -> str:
 
 
 STYLE = """
-QWidget { background:#101413; color:#e6e6e6; font-family:Arial; }
-QFrame#card { background:#17201d; }
-QFrame#card QLabel { background:transparent; }
-QFrame#card { border:1px solid #2c3834; border-radius:6px; }
-QFrame#card QLabel { border:0; }
-QPushButton#blue { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); border-radius:5px; padding:7px 11px; font-weight:bold; }
-QPushButton#blue:hover { background:#cf5f0d; }
-QPushButton#plain { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:5px 10px; }
-QSpinBox, QListWidget { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:3px; }
-QSlider::groove:horizontal { height:6px; background:#2c3834; border-radius:3px; }
-QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#f5852f; }
-QScrollArea { border:0; }
-QTabWidget::pane { border:1px solid #2c3834; border-radius:6px; }
-QTabBar::tab { background:#17201d; padding:9px 6px; border:0; border-bottom:2px solid transparent; }
-QSplitter::handle:horizontal { background:#2c3834; margin:0 3px; }
+QWidget { background:transparent; color:#e7edf5; font-family:"Segoe UI"; font-size:10pt; }
+QLabel { background:transparent; }
+QFrame#card { background:rgba(18,29,46,220); border:0; border-radius:14px; }
+QFrame#card QLabel { background:transparent; border:0; }
+QFrame#section { background:transparent; border:0; }
+QPushButton#blue { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f07816, stop:1 #ff8a24); color:#ffffff; border:1px solid #ff8a24; border-radius:9px; padding:9px 14px; font-weight:700; }
+QPushButton#blue:hover { background:#ff922f; }
+QPushButton#plain { background:#202c3e; color:#e7edf5; border:1px solid #39485e; border-radius:9px; padding:7px 12px; }
+QPushButton#plain:hover { background:#2b3a50; border-color:#53647d; }
+QSpinBox, QListWidget, QComboBox { background:#19263a; color:#e7edf5; border:1px solid #35445b; border-radius:8px; padding:6px 9px; }
+QSlider::groove:horizontal { height:6px; background:#2b394e; border-radius:3px; }
+QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#11b88c; border:1px solid #52d7b3; }
+QSlider::sub-page:horizontal { background:#0eb88a; border-radius:3px; }
+QScrollArea { border:0; background:transparent; }
+QTabWidget::pane { background:transparent; border:0; }
+QTabBar::tab { background:transparent; color:#9daabd; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
+QTabBar::tab:selected { color:#ff8122; border-bottom:3px solid #ff8122; font-weight:700; }
+QTabBar::tab:hover:!selected { color:#e7edf5; background:#19263a; }
+QFrame#switch { background:#182438; border:1px solid #34445b; border-radius:22px; }
+QFrame#switch QPushButton { border:0; border-radius:17px; padding:8px 18px; font-weight:700; }
+QPushButton#green { background:#0caf86; color:#ffffff; }
+QPushButton#ghost { background:transparent; color:#aeb9c9; }
+QPushButton::menu-indicator { width:0; }
+QSplitter::handle:horizontal { background:#26344a; margin:0 3px; }
 QPushButton::menu-indicator { image:none; }
-QTabBar::tab:selected { border-bottom:2px solid #f5852f; font-weight:bold; }
-QPushButton#blue { color:#ffffff; }
-QDialog { background:#111a17; }
-QComboBox QAbstractItemView { background:#1e2e29; }
-QPushButton#option { background:#22312c; border:1px solid #3d4f4a; border-radius:5px; padding:6px 8px; }
-QPushButton#option:checked { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); border:1px solid #f5852f; color:#ffffff; }
+QDialog { background:#0f1726; }
+QComboBox QAbstractItemView { background:#19263a; color:#e7edf5; selection-background-color:#f07816; }
+QPushButton#option { background:#202c3e; color:#dce5ef; border:1px solid #39485e; border-radius:8px; padding:8px 10px; }
+QPushButton#option:checked { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f07816, stop:1 #ff8a24); border:1px solid #ff8a24; color:#ffffff; }
+QScrollBar:vertical, QScrollBar:horizontal { background:#111b2b; border:0; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background:#34445b; border-radius:4px; min-height:24px; min-width:24px; }
+"""
+
+LIGHT_STYLE = """
+QWidget { background:transparent; color:#1d2938; font-family:"Segoe UI"; font-size:10pt; }
+QLabel { background:transparent; }
+QFrame#card { background:rgba(255,255,255,175); border:0; border-radius:14px; }
+QFrame#card QLabel, QFrame#section QLabel { background:transparent; border:0; }
+QFrame#section { background:transparent; border:0; }
+QPushButton#blue { background:#f47716; color:#ffffff; border:0; border-radius:9px; padding:9px 14px; font-weight:700; }
+QPushButton#blue:hover { background:#ff8924; }
+QPushButton#plain { background:#ffffff; color:#263548; border:1px solid #d7dfe8; border-radius:9px; padding:7px 12px; }
+QPushButton#plain:hover { background:#edf2f7; border-color:#bcc8d6; }
+QSpinBox, QListWidget, QComboBox { background:#ffffff; color:#1d2938; border:1px solid #d7dfe8; border-radius:8px; padding:6px 9px; }
+QSlider::groove:horizontal { height:6px; background:#d5dde7; border-radius:3px; }
+QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#0caf86; border:1px solid #079b77; }
+QSlider::sub-page:horizontal { background:#0caf86; border-radius:3px; }
+QScrollArea { border:0; background:transparent; }
+QTabWidget::pane { background:transparent; border:0; }
+QTabBar::tab { background:transparent; color:#637184; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
+QTabBar::tab:selected { color:#e96c10; border-bottom:3px solid #f47716; font-weight:700; }
+QTabBar::tab:hover:!selected { color:#263548; background:#e8edf3; }
+QFrame#switch { background:#e5ebf2; border:1px solid #d2dbe6; border-radius:22px; }
+QFrame#switch QPushButton { border:0; border-radius:17px; padding:8px 18px; font-weight:700; }
+QPushButton#green { background:#0caf86; color:#ffffff; }
+QPushButton#ghost { background:transparent; color:#59687b; }
+QPushButton::menu-indicator { width:0; image:none; }
+QSplitter::handle:horizontal { background:#dce3eb; margin:0 4px; }
+QDialog { background:#f2f5f8; }
+QComboBox QAbstractItemView { background:#ffffff; color:#1d2938; selection-background-color:#f47716; selection-color:#ffffff; }
+QPushButton#option { background:#ffffff; color:#263548; border:1px solid #d7dfe8; border-radius:8px; padding:8px 10px; }
+QPushButton#option:checked { background:#f47716; border:1px solid #f47716; color:#ffffff; }
+QScrollBar:vertical, QScrollBar:horizontal { background:#f2f5f8; border:0; }
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background:#c5d0dd; border-radius:4px; min-height:24px; min-width:24px; }
 """
 
 
@@ -110,14 +153,14 @@ class EditorPage(QWidget):
 
         def card(title, column):
             box = QFrame()
-            box.setObjectName("card")
+            box.setObjectName("section")
             layout = QVBoxLayout(box)
             if title:
                 layout.addWidget(QLabel(f"<b>{title}</b>"))
             column.addWidget(box)
             return layout
 
-        def combo(label, items, layout, columns=2):
+        def combo(label, items, layout, columns=3):
             widget = OptionGroup(columns)
             for text, value in items:
                 widget.addItem(text, value)
@@ -151,19 +194,47 @@ class EditorPage(QWidget):
         left = QVBoxLayout(left_pane)
         left.setContentsMargins(0, 0, 0, 0)
         columns.addWidget(left_pane)
+        logo = QPixmap(str(Path(__file__).resolve().parents[2] / "assets" / "logo.png"))
+
+        def brand(row, size, font):
+            picture = QLabel()
+            picture.setPixmap(logo.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
+                                          Qt.TransformationMode.SmoothTransformation))
+            row.addWidget(picture)
+            name = QLabel("PlayEdit")
+            name.setStyleSheet(f"font-size: {font}pt; font-weight: 700;")
+            row.addWidget(name)
+
+        title = QHBoxLayout()
+        brand(title, 18, 10)
+        title.addStretch(1)
+        title.addWidget(WindowButtons())
+        root.insertLayout(0, title)
         bar = QHBoxLayout()
-        left.addLayout(bar)
-        button("⌂  Home", self.home_requested.emit, bar, "plain")
-        button("▶  Player", self.player_requested.emit, bar)
+        bar.setSpacing(10)
+        root.insertLayout(1, bar)
+        brand(bar, 40, 17)
         bar.addStretch(1)
-        self.theme_button = button("", self.theme_requested.emit, bar, "plain")
-        button("Add Video", self.add_dialog, bar)
-        self.project_button = QPushButton("Project ▾")
-        self.project_button.setObjectName("blue")
+        switch = QFrame()
+        switch.setObjectName("switch")
+        segments = QHBoxLayout(switch)
+        segments.setContentsMargins(4, 3, 4, 3)
+        button("⌂  Home", self.home_requested.emit, segments, "green")
+        button("▶  Player", self.player_requested.emit, segments, "ghost")
+        button("✂  Editor", lambda: None, segments)
+        bar.addWidget(switch)
+        button("＋  Add Video", self.add_dialog, bar)
+        self.project_button = QPushButton("Projects ▾")
+        self.project_button.setObjectName("plain")
         projects = QMenu(self.project_button)
         projects.aboutToShow.connect(lambda: self.fill_project_menu(projects))
         self.project_button.setMenu(projects)
         bar.addWidget(self.project_button)
+        bar.addStretch(1)
+        version = QLabel("DESKTOP PREVIEW · 0.1.0")
+        version.setStyleSheet("color: #95afa7;")
+        bar.addWidget(version)
+        self.theme_button = button("", self.theme_requested.emit, bar, "plain")
         left.addWidget(self.loading_row)
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
@@ -177,6 +248,7 @@ class EditorPage(QWidget):
         self._clicked_at = 0.0
         self.build_overlay()
         box = card("", left)
+        box.parentWidget().setObjectName("card")
         tools = QHBoxLayout()
         box.addLayout(tools)
 
@@ -212,35 +284,41 @@ class EditorPage(QWidget):
 
         controls = QHBoxLayout()
         box.addLayout(controls)
-        self.mode = combo("", [("Keep selected", "keep"), ("Cut selected", "cut")], controls)
+        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], controls, 2)
         self.mode.activated.connect(self.change_mode)
-        button("▶ Preview result", self.play_result, controls)
+        button("▶  Preview Result", self.play_result, controls, "plain")
         self.result = QSlider(Qt.Orientation.Horizontal)
         self.result.setRange(0, 1000)
         self.result.sliderMoved.connect(self.seek_result)
         controls.addWidget(self.result, 1)
         self.result_label = QLabel()
         controls.addWidget(self.result_label)
+        controls.addStretch(0)
         self.preview = QCheckBox()  # on while playing the final result
+        for widget in (self.result, self.result_label):
+            widget.hide()
+            self.preview.toggled.connect(widget.setVisible)
         self.timeline = Timeline()
         self.timeline.seek.connect(self.seek)
         self.timeline.marker_requested.connect(self.add_range)
         self.timeline.edit_started.connect(self.snapshot)
         self.timeline.edited.connect(self.refresh)
-        left.addWidget(self.timeline)
+        box.addWidget(self.timeline)
         self.scrollbar = QScrollBar(Qt.Orientation.Horizontal)
         self.scrollbar.valueChanged.connect(lambda v: self.timeline.set_view(v / 1000))
         self.timeline.view_changed.connect(self.sync_scrollbar)
-        left.addWidget(self.scrollbar)
+        box.addWidget(self.scrollbar)
         self.scrollbar.hide()
 
         # Right pane: settings tabs with the process button underneath
-        right_pane = QWidget()
+        right_pane = QFrame()
+        right_pane.setObjectName("card")
         right = QVBoxLayout(right_pane)
-        right.setContentsMargins(0, 0, 0, 0)
+        right.setContentsMargins(12, 8, 12, 12)
         columns.addWidget(right_pane)
-        columns.setStretchFactor(0, 1)
-        columns.setSizes([800, 440])
+        columns.setStretchFactor(0, 7)
+        columns.setStretchFactor(1, 3)
+        columns.setSizes([70, 30])
         tabs = QTabWidget()
         tabs.tabBar().setExpanding(True)
         right.addWidget(tabs, 1)
@@ -353,6 +431,10 @@ class EditorPage(QWidget):
                 shortcut.activated.connect(slot)
 
     # --- called by the main window ---
+    def apply_theme(self, theme: str) -> None:
+        self.setStyleSheet(LIGHT_STYLE if theme == "light" else STYLE)
+        self.update()
+
     def activate(self) -> None:
         self.setFocus()
 
@@ -445,7 +527,7 @@ class EditorPage(QWidget):
             return
         if slot == self._slot:
             self._slot = None
-            self.project_button.setText("Project ▾")
+            self.project_button.setText("Projects ▾")
 
     def load_project(self, slot: int) -> None:
         project = load_slots(self.project_file)[slot]
@@ -493,7 +575,7 @@ class EditorPage(QWidget):
         self.project_button.setText(f"Project {slot + 1} ▾")
         if missing:
             self._slot = None  # do not silently overwrite the project with fewer clips
-            self.project_button.setText("Project ▾")
+            self.project_button.setText("Projects ▾")
             QMessageBox.warning(self, "Files not found", "\n".join(missing))
 
     # --- clips ---
@@ -736,6 +818,7 @@ class EditorPage(QWidget):
                 self.controller.set_volume(self.volume.value())
                 self.controller.playback_error.connect(
                     lambda text: QMessageBox.warning(self, "Preview failed", text))
+            self.timeline.load_strips(str(self.clip.info.path))
             self.controller.open(self.clip.info.path)
         except Exception as exc:
             self._engine_failed = True

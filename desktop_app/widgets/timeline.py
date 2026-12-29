@@ -5,6 +5,9 @@ section, drag moves a marker, wheel zooms and Shift+wheel scrolls.
 """
 from bisect import bisect
 
+from PySide6.QtCore import QProcess
+from PySide6.QtGui import QPixmap
+from desktop_app.runtime import find_tool
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
@@ -43,6 +46,9 @@ class Timeline(QWidget):
         self.position, self._drag, self._moved = 0.0, None, False
         self.view_changed.emit()
         self.update()
+
+    _media = ""
+    _film = _wave = None
 
     # --- view ---
     def set_view(self, start: float, span: float | None = None) -> None:
@@ -92,23 +98,71 @@ class Timeline(QWidget):
             p.drawLine(int(x), 16, int(x), 21)
             p.drawText(QRectF(x + 3, 4, 70, 16), Qt.AlignmentFlag.AlignLeft, stamp(n * step))
             n += 1
+        track = QRectF(0, 30, self.width(), 44)
+        p.fillRect(track, QColor(128, 145, 160, 45))
+        self._strip(p, self._wave, track)
         bounds = [0.0, *self.markers, self.duration]
         for i, chosen in enumerate(self.selected):
-            box = QRectF(self._x(bounds[i]), 30, self._x(bounds[i + 1]) - self._x(bounds[i]), 30)
-            p.fillRect(box, QColor(color("#2fa84f" if chosen else "#3c4945")))
-            if chosen:
-                p.setPen(QPen(QColor("#ffffff"), 2))
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawRect(box.adjusted(2, 1, -2, -1))
+            box = QRectF(self._x(bounds[i]), 30, self._x(bounds[i + 1]) - self._x(bounds[i]), 44)
+            if not chosen:
+                continue
+            p.fillRect(box, QColor(23, 179, 125, 70))
+            p.save()
+            p.setClipRect(box)
+            self._strip(p, self._film, track)
+            p.restore()
+            p.setPen(QPen(QColor("#17b37d"), 3))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(box.adjusted(1.5, 1, -1.5, -1), 5, 5)
+            for x in (box.left() + 2, box.right() - 8):
+                p.fillRect(QRectF(x, 42, 6, 20), QColor("#17b37d"))
         for t in self.markers:
-            p.setPen(QColor("#f5852f"))
+            p.setPen(QColor("#17b37d"))
             p.setBrush(QColor("#f6fefc"))
-            p.drawRoundedRect(QRectF(self._x(t) - 3, 25, 6, 40), 2, 2)
-        p.fillRect(QRectF(self._x(self.position) - 1, 18, 2, 50), QColor("#f5c542"))
-        p.setPen(QColor("#8ea29c"))
-        p.drawText(QRectF(0, 76, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
-                   f"Green = selected ({'will be removed' if self.mode == 'cut' else 'will be kept'})"
-                   "  ·  Left double-click: marker  ·  Right double-click: select")
+            p.drawRoundedRect(QRectF(self._x(t) - 2, 28, 4, 48), 2, 2)
+        head = self._x(self.position)
+        p.fillRect(QRectF(head - 1, 22, 2, 56), QColor(color("#eaf3f0")))
+        badge = QRectF(max(0, min(self.width() - 92, head - 46)), 2, 92, 20)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#14a878"))
+        p.drawRoundedRect(badge, 5, 5)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(badge, Qt.AlignmentFlag.AlignCenter, stamp(self.position))
+        p.setPen(QColor(color("#95afa7")))
+        p.drawText(QRectF(0, 80, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
+                   f"●  Selected range {'will be removed' if self.mode == 'cut' else 'will be kept'}"
+                   "  •  Left double-click: marker  •  Right double-click: select")
+
+    def _strip(self, p, image, track) -> None:
+        """Draw the visible part of a picture that spans the whole video."""
+        if image is not None and not image.isNull():
+            unit = image.width() / self.duration
+            p.drawPixmap(track, image, QRectF(self.start * unit, 0, self.span * unit, image.height()))
+
+    def load_strips(self, path: str) -> None:
+        """Make the filmstrip and waveform in the background with FFmpeg."""
+        ffmpeg = find_tool("ffmpeg")
+        if path == self._media or not ffmpeg or not self.duration:
+            return
+        self._media, self._film, self._wave = path, None, None
+        film = ["-skip_frame", "nokey", "-i", path, "-an", "-vf",
+                f"fps=24/{self.duration},scale=80:44:force_original_aspect_ratio=increase,"
+                "crop=80:44,tile=24x1"]
+        wave = ["-i", path, "-filter_complex", "showwavespic=s=1600x44:colors=0x7f93a8"]
+        for name, arguments in (("_film", film), ("_wave", wave)):
+            process = QProcess(self)
+
+            def done(*_, process=process, name=name):
+                image = QPixmap()
+                image.loadFromData(bytes(process.readAllStandardOutput()))
+                if path == self._media and not image.isNull():
+                    setattr(self, name, image)
+                    self.update()
+                process.deleteLater()
+
+            process.finished.connect(done)
+            process.start(ffmpeg, ["-v", "error", *arguments, "-frames:v", "1",
+                                   "-f", "image2pipe", "-c:v", "png", "-"])
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() != Qt.MouseButton.LeftButton:

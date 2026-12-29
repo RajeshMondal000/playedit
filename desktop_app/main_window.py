@@ -5,6 +5,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import QMenuBar
+from PySide6.QtWidgets import QLabel
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QMainWindow,
                                QMessageBox, QPushButton, QStackedWidget, QWidget)
 
@@ -12,6 +14,7 @@ from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.overlay import ControlsOverlay
+from desktop_app.widgets.window_frame import WindowButtons, toggle_maximized
 from desktop_app.styles import set_theme, stylesheet, themed
 
 
@@ -29,6 +32,9 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PlayEdit")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setContentsMargins(4, 4, 4, 4)
         self.resize(1280, 820)
         self.setMinimumSize(960, 640)
 
@@ -56,6 +62,8 @@ class MainWindow(QMainWindow):
         self.editor_page.player_requested.connect(self.show_player)
 
         self._was_maximized = False
+        self.bar = QMenuBar()
+        self.bar.setNativeMenuBar(False)
         self._create_menus()
         self._create_nav_buttons()
         self.player_page.preferences_changed.connect(self.apply_theme)
@@ -94,7 +102,7 @@ class MainWindow(QMainWindow):
             action.setCheckable(True)
             menu.aboutToShow.connect(lambda: action.setChecked(state()))
 
-        bar = self.menuBar()
+        bar = self.bar
         menu = bar.addMenu("&Media")
         add(menu, "Open files…", page.open_media_dialog, "Ctrl+O")
         add(menu, "Open folder…", page.open_folder_dialog, "Ctrl+F")
@@ -174,37 +182,141 @@ class MainWindow(QMainWindow):
         add(menu, "About", self.show_about, player=False)
 
     def _create_nav_buttons(self) -> None:
-        """Home at the left of the menu bar, Edit / Player at the right."""
-        def make(corner, colour, slot):
-            holder = QWidget(self.menuBar())
-            row = QHBoxLayout(holder)
-            row.setContentsMargins(4, 2, 4, 2)
-            button = QPushButton()
+        """The menu bar doubles as the title bar: Home on the left, actions on the right."""
+        bar = self.bar
+        self.top = QWidget()
+        self.top.setObjectName("playerTop")
+        line = QHBoxLayout(self.top)
+        line.setContentsMargins(8, 4, 4, 4)
+        line.setSpacing(8)
+
+        def make(row, text, slot, fill=""):
+            button = QPushButton(text)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setStyleSheet(
-                f"QPushButton {{ background: {colour}; color: white; border: none;"
-                " border-radius: 13px; padding: 4px 16px; min-height: 18px; font-weight: 600; }"
-                "QPushButton:hover { background: #17b993; }")
+            look = (f"background: {fill}; color: white; border: 1px solid {fill};" if fill else
+                    "background: #ffffff; color: #26313d; border: 1px solid #d4dae2;")
+            button.setStyleSheet(f"QPushButton {{ {look} border-radius: 7px; padding: 4px 12px;"
+                                 " min-height: 18px; font-weight: 600; }")
             button.clicked.connect(lambda _=False: slot())
             row.addWidget(button)
-            self.menuBar().setCornerWidget(holder, corner)
             return button
 
-        self.menuBar().setMinimumHeight(40)
-        self.home_button = make(Qt.Corner.TopLeftCorner, "#13805f", self.show_home)
-        self.home_button.setText("⌂  Home")
-        self.switch_button = make(Qt.Corner.TopRightCorner, "#e8741c", self._switch_page)
+        self.home_button = make(line, "⌂  Home", self.show_home, "#14a878")
+        line.addWidget(bar)
+        line.addStretch(1)
+        row = line
+        self.switch_button = make(row, "", self._switch_page, "#f26b1d")
+        make(row, "⚙\ufe0e  Settings", self.player_page.show_preferences)
+        self.nav_theme = make(row, "", self.toggle_theme)
+        self.version_pill = QLabel("DESKTOP PREVIEW · 0.1.0")
+        self.version_pill.setMinimumWidth(176)
+        self.version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        row.addWidget(self.version_pill)
+        self.nav_window_buttons = WindowButtons()
+        row.addWidget(self.nav_window_buttons)
+        for action in bar.actions():
+            if action.text().replace("&", "") in ("Media", "Audio", "Video"):
+                action.setText(action.text() + "  ⌄")
+        for action in bar.actions():
+            action.setText(action.text().replace("&", ""))
+        self._style_player_nav("dark")
+        bar.installEventFilter(self)
+        self.top.installEventFilter(self)
+        self.setMenuWidget(self.top)
         self.stack.currentChanged.connect(lambda _: self._update_nav())
         self._update_nav()
 
+    def _style_player_nav(self, theme: str) -> None:
+        dark = theme != "light"
+        background = "#111b2b" if dark else "#f4f5f7"
+        ink = "#e7edf5" if dark else "#26313d"
+        plain = "#202c3e" if dark else "#ffffff"
+        border = "#39485e" if dark else "#d4dae2"
+        hover = "#2b3a50" if dark else "#e4e9ef"
+        muted = "#a7b3c4" if dark else "#697586"
+        self.top.setStyleSheet(
+            f"QWidget#playerTop {{ background: {background}; }}"
+            f"QMenuBar {{ background: transparent; color: {ink}; border: none; }}"
+            "QMenuBar::item { background: transparent; padding: 7px 8px; }"
+            f"QMenuBar::item:selected {{ background: {hover}; border-radius: 6px; }}")
+        button_style = (f"QPushButton {{ background:{plain}; color:{ink}; border:1px solid {border};"
+                        " border-radius:7px; padding:4px 12px; min-height:18px; font-weight:600; }"
+                        f"QPushButton:hover {{ background:{hover}; }}")
+        for button in self.top.findChildren(QPushButton):
+            if button not in (self.home_button, self.switch_button):
+                button.setStyleSheet(button_style)
+        self.version_pill.setStyleSheet(
+            f"QLabel {{ background:{plain}; border:1px solid {border}; border-radius:11px;"
+            f" color:{muted}; padding:3px 9px; font-size:8pt; }}")
+        self.nav_window_buttons.set_ink(ink)
+
+    # ----- frameless window: moving and resizing -----
+    def _edges(self, pos) -> Qt.Edge:
+        edges = Qt.Edge(0)
+        if self.isMaximized() or self.isFullScreen():
+            return edges
+        for hit, edge in ((pos.x() < 6, Qt.Edge.LeftEdge), (pos.x() >= self.width() - 6, Qt.Edge.RightEdge),
+                          (pos.y() < 4, Qt.Edge.TopEdge), (pos.y() >= self.height() - 6, Qt.Edge.BottomEdge)):
+            if hit:
+                edges |= edge
+        return edges
+
+    def event(self, event) -> bool:
+        if event.type() == QEvent.Type.HoverMove:
+            e = self._edges(event.position().toPoint())
+            horizontal = bool(e & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge))
+            vertical = bool(e & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge))
+            if horizontal and vertical:
+                falling = bool(e & Qt.Edge.LeftEdge) == bool(e & Qt.Edge.TopEdge)
+                self.setCursor(Qt.CursorShape.SizeFDiagCursor if falling else Qt.CursorShape.SizeBDiagCursor)
+            elif horizontal or vertical:
+                self.setCursor(Qt.CursorShape.SizeHorCursor if horizontal else Qt.CursorShape.SizeVerCursor)
+            else:
+                self.unsetCursor()
+        return super().event(event)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        pos = event.position().toPoint()
+        if event.button() == Qt.MouseButton.LeftButton:
+            edges = self._edges(pos)
+            if edges:
+                self.windowHandle().startSystemResize(edges)
+                return
+            if pos.y() < 56 and not self.isFullScreen():  # top strip of Home and the editor
+                self.windowHandle().startSystemMove()
+                return
+        super().mousePressEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        kinds = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
+        if (watched in (getattr(self, "bar", None), getattr(self, "top", None)) and watched and event.type() in kinds
+                and event.button() == Qt.MouseButton.LeftButton
+                and (watched is self.top or watched.actionAt(event.position().toPoint()) is None)):
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                toggle_maximized(self)
+            else:
+                self.windowHandle().startSystemMove()
+            return True
+        return super().eventFilter(watched, event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        if event.type() == QEvent.Type.WindowStateChange:
+            edge = 0 if self.isMaximized() or self.isFullScreen() else 4
+            self.setContentsMargins(edge, edge, edge, edge)  # room to grab for resizing
+        super().changeEvent(event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if hasattr(self, "version_pill"):
+            self.version_pill.setVisible(self.width() >= 1180)
+
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()
-        for action in self.menuBar().actions():  # menus belong to the player only
+        for action in self.bar.actions():  # menus belong to the player only
             action.setVisible(page is self.player_page)
-        self.menuBar().setVisible(page not in (self.home_page, self.editor_page)
-                                  and not self.isFullScreen())  # the editor has its own bar
-        self.switch_button.setText("▶  Player" if page is self.editor_page else "✂  Edit video")
+        self.top.setVisible(page is self.player_page and not self.isFullScreen())
+        self.switch_button.setText("▶  Player" if page is self.editor_page else "✂  Edit Video")
 
     def _switch_page(self) -> None:
         if self.stack.currentWidget() is self.editor_page:
@@ -249,6 +361,9 @@ class MainWindow(QMainWindow):
                 widget.setStyleSheet(themed(original))
             widget.update()
         self.home_page.apply_theme(theme)
+        self.editor_page.apply_theme(theme)
+        self._style_player_nav(theme)
+        self.nav_theme.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
         for page in (self.home_page, self.editor_page):
             page.theme_button.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
 
@@ -294,7 +409,7 @@ class MainWindow(QMainWindow):
             return
         if enabled:
             self._was_maximized = self.isMaximized()
-        self.menuBar().setVisible(not enabled)
+        self.top.setVisible(not enabled)
         self.player_page.set_fullscreen(enabled)
         if enabled:
             self.showFullScreen()  # on the monitor that currently holds the window

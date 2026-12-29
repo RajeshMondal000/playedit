@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLab
                                QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
+from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.playlist.service import VIDEO_EXT
 from desktop_app.runtime import find_tool
 
@@ -283,6 +284,7 @@ class HomePage(QWidget):
         self.theme_button.clicked.connect(lambda *_: self.theme_requested.emit())
         top.addWidget(version)
         top.addWidget(self.theme_button)
+        top.addWidget(WindowButtons())
         root.addLayout(top)
 
         brand = QWidget()
