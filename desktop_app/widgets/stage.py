@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QWidget
 
 
 class StageFitter:
-    """Keeps `surface` centred in `stage` at the video's aspect ratio."""
+    """Fits `surface` into `stage` at the video's aspect ratio, against the top."""
 
     def __init__(self, stage: QWidget, surface: QWidget, size_of) -> None:
         self.stage, self.surface, self._size_of = stage, surface, size_of
@@ -24,7 +24,9 @@ class StageFitter:
             target = QRect(width // 2, height // 2, 1, 1)
         else:
             fitted = QSize(size).scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio)
-            target = QRect((width - fitted.width()) // 2, (height - fitted.height()) // 2,
+            # Top-aligned (except fullscreen, which fills): no gap under the header.
+            top = (height - fitted.height()) // 2 if self.stage.window().isFullScreen() else 0
+            target = QRect((width - fitted.width()) // 2, top,
                            fitted.width(), fitted.height())
         if target != self.surface.geometry():
             self.surface.setGeometry(target)

@@ -8,7 +8,7 @@ from __future__ import annotations
 import time
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter
+from PySide6.QtGui import QColor, QCursor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 
 from desktop_app.styles import menu_style
@@ -148,7 +148,7 @@ class ControlsOverlay(QWidget):
 
 
 class SideBadge(QWidget):
-    """Small "2x" marker at the middle left or right of the video."""
+    """Plain "2x" marker halfway up the video, above one of the controls."""
 
     def __init__(self, page: QWidget, surface: QWidget) -> None:
         super().__init__(page, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
@@ -157,24 +157,32 @@ class SideBadge(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._surface, self.text = surface, ""
-        self.resize(84, 34)
+        self.resize(120, 40)
 
-    def show_at(self, text: str, right: bool) -> None:
+    def show_at(self, text: str, control: QWidget, picture: QRect) -> None:
+        """`picture` is the video's rectangle inside the surface."""
         self.text = text
         origin = self._surface.mapToGlobal(QPoint(0, 0))
-        x = self._surface.width() - self.width() - 24 if right else 24
-        self.move(origin.x() + x, origin.y() + (self._surface.height() - self.height()) // 2)
+        area = picture.translated(origin)
+        x = control.mapToGlobal(control.rect().center()).x() - self.width() // 2
+        x = max(area.left() + 8, min(x, area.right() - self.width() - 8))
+        self.move(x, area.center().y() - self.height() // 2)
         self.show()
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 165))
-        painter.drawRoundedRect(QRectF(self.rect()), 17, 17)
-        painter.setPen(QColor("#ffffff"))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)
+        font = QFont(self.font())
+        font.setPixelSize(20)
+        font.setBold(True)
+        shape = QPainterPath()
+        shape.addText(0, 0, font, self.text)
+        shape.translate(QRectF(self.rect()).center() - shape.boundingRect().center())
+        # No box: a thin dark outline keeps the white text readable on bright scenes.
+        painter.strokePath(shape, QPen(QColor(0, 0, 0, 150), 3.5, Qt.PenStyle.SolidLine,
+                                       Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.fillPath(shape, QColor("#ffffff"))
 
 
 class Toast(SideBadge):
@@ -185,6 +193,15 @@ class Toast(SideBadge):
         self._hide = QTimer(self)
         self._hide.setSingleShot(True)
         self._hide.timeout.connect(self.hide)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 165))
+        painter.drawRoundedRect(QRectF(self.rect()), 17, 17)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)
 
     def announce(self, text: str) -> None:
         self.text = text

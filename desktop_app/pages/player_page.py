@@ -30,7 +30,7 @@ from desktop_app.runtime import find_tool
 from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
-from desktop_app.widgets.ambient import FADE_HEIGHT, AmbientLight
+from desktop_app.widgets.ambient import AmbientLight
 from desktop_app.widgets.library_dialog import LibraryDialog
 from desktop_app.widgets.stage import StageFitter
 from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, add_shadow, icon
@@ -150,7 +150,7 @@ class PlayerPage(QWidget):
         self._redraw.timeout.connect(self._refresh_playlist)
 
         root = self._root = QHBoxLayout(self)
-        root.setContentsMargins(0, FADE_HEIGHT, 0, 0)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
         self.stage = VideoStage()
         self.video_surface = VideoSurface(self.stage)
@@ -1071,7 +1071,6 @@ class PlayerPage(QWidget):
     # --- fullscreen and context menu ---
     def set_fullscreen(self, enabled: bool) -> None:
         self.drawer.set_open(not enabled and self.playlist_button.isChecked(), animate=False)
-        self._root.setContentsMargins(0, 0 if enabled else FADE_HEIGHT, 0, 0)
         self.video_surface.setProperty("fullscreen", enabled)
         self.video_surface.style().unpolish(self.video_surface)
         self.video_surface.style().polish(self.video_surface)
@@ -1108,11 +1107,13 @@ class PlayerPage(QWidget):
         if self._hold_side == "right":
             self.run("Fast forward", controller.set_speed, speed)
             self.run("Fast forward", controller.play)
-            self.badge.show_at(f"▶▶ {speed:g}×", True)
+            self.badge.show_at(f"▶▶ {speed:g}×", self.volume_slider,
+                               self.video_surface.geometry())
         else:  # libmpv cannot play most files backwards, so step back repeatedly
             self.run("Rewind", controller.pause)
             self._rewind_timer.start(200)
-            self.badge.show_at(f"◀◀ {speed:g}×", False)
+            self.badge.show_at(f"◀◀ {speed:g}×", self.camera_button,
+                               self.video_surface.geometry())
 
     def _rewind_step(self) -> None:
         controller = self.controller

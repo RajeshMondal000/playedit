@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPixmap
 
 BASE = {False: ("#123c40", "#101828", "#4a2a1c"),  # dark
         True: ("#c9efe0", "#f7f1e4", "#ffd5b5")}   # light
-FADE_HEIGHT = 24  # room kept above the picture for the fade
+FADE_HEIGHT = 20  # lower part of the header that fades into the picture
 TOP_PARTS = 8  # colours taken along the top edge of the picture
 
 
