@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -226,7 +227,10 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         command += ["-profile:v", "dnxhr_lb"]
     elif settings.mode == "size":
         spare = settings.audio_kbps if audio else 0
-        rate = max(50, int(settings.target_mb * 8192 / total - spare))
+        rate = int(settings.target_mb * 8192 / total - spare)
+        if rate < 50:
+            smallest = math.ceil((50 + spare) * total / 8192 * 10) / 10
+            raise ValueError(f"Target size is too small for this length. Use at least {smallest} MB.")
         command += ["-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k"]
     else:
         command += ["-crf", str(max(4, settings.crf) if video == "libvpx" else settings.crf)]

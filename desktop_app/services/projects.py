@@ -8,10 +8,42 @@ from pathlib import Path
 SLOTS = 10
 
 
+def clean(project) -> dict | None:
+    """Drop malformed fields so a hand-edited or damaged project cannot crash a load."""
+    if not isinstance(project, dict) or not isinstance(project.get("clips"), list):
+        return None
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    clips = []
+    for clip in project["clips"]:
+        if not isinstance(clip, dict) or not isinstance(clip.get("path"), str):
+            continue
+        clip = dict(clip)
+        markers, selected = clip.get("markers"), clip.get("selected")
+        clip["markers"] = sorted(filter(number, markers)) if isinstance(markers, list) else []
+        clip["selected"] = [bool(v) for v in selected] if isinstance(selected, list) else []
+        if clip.get("mode") not in ("cut", "keep"):
+            clip["mode"] = "cut"
+        preset = clip.get("preset")
+        if not (isinstance(preset, list) and len(preset) == 2 and number(preset[1])):
+            clip["preset"] = None
+        clips.append(clip)
+    if not clips:
+        return None
+    result = {**project, "clips": clips}
+    for key, valid in (("current", lambda v: type(v) is int and v >= 0), ("value", number),
+                       ("stamp", number), ("settings", lambda v: isinstance(v, list))):
+        if key in result and not valid(result[key]):
+            del result[key]
+    return result
+
+
 def load_slots(path: Path) -> list[dict | None]:
     try:
         saved = json.loads(Path(path).read_text(encoding="utf-8"))
-        slots = [s if isinstance(s, dict) and s.get("clips") else None for s in saved][:SLOTS]
+        slots = [clean(s) for s in saved][:SLOTS]
     except FileNotFoundError:
         slots = []
     except (OSError, ValueError, TypeError):

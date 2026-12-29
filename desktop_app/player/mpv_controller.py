@@ -135,6 +135,7 @@ class LibMPVController(QObject):
         elif name == "mouse":
             self.mouse_action.emit(value)
         elif name == "start-file":
+            self._starting = False
             self._loaded = False
             self.file_started.emit()
         elif name == "file-loaded":
@@ -146,7 +147,7 @@ class LibMPVController(QObject):
 
     def _handle_end_file(self, reason: int, error: int) -> None:
         # 0 = EOF, 4 = error. Stop/replace/quit reasons are intentional.
-        if reason not in (0, 4):
+        if reason not in (0, 4) or getattr(self, "_starting", False):
             return
         self._active = self._loaded = False
         if reason == 4:
@@ -187,6 +188,7 @@ class LibMPVController(QObject):
             player.loadfile(str(path), mode="replace")
             player.pause = False
 
+        self._starting = True  # until mpv starts it, end events belong to the old file
         self._run(load)
         self._path = path
         self._active = True

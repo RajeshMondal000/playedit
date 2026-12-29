@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import traceback
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import Qt
@@ -23,8 +24,10 @@ def setup_logging() -> None:
     """A windowed EXE has no console, so errors go to a log file."""
     try:
         data_dir().mkdir(parents=True, exist_ok=True)
-        logging.basicConfig(filename=data_dir() / "app.log", filemode="w",
-                            encoding="utf-8", level=logging.INFO)
+        log = RotatingFileHandler(data_dir() / "app.log", maxBytes=1_000_000,
+                                  backupCount=3, encoding="utf-8")
+        logging.basicConfig(handlers=[log], level=logging.INFO,
+                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     except OSError:
         pass
 

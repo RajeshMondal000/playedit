@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from bisect import bisect
 from copy import copy
@@ -528,7 +529,7 @@ class EditorPage(QWidget):
 
     def autosave(self, keep: int | None = None) -> None:
         """Store unsaved changes; ``keep`` is a slot that must not be replaced."""
-        if not self.clips or self._applying or self._after_load or self.ingest.pending():
+        if not self.clips or self._applying or self._after_load:  # _after_load: restoring
             return  # nothing to save, or a project is only partly loaded
         data = self.project_data()
         state = self.project_state(data)
@@ -645,13 +646,15 @@ class EditorPage(QWidget):
             self.list.setCurrentRow(min(project.get("current", 0), len(self.clips) - 1))
         self._slot = slot
         self.project_button.setText(f"Project {slot + 1} ▾")
+        loaded = {str(c.info.path) for c in self.clips}
+        missing = [p for p in saved if p not in loaded]  # also files that failed to open
         if missing:
             self._slot = None  # do not silently overwrite the project with fewer clips
             self.project_button.setText("Projects ▾")
         if self.clips:
             self._saved_state = self.project_state(self.project_data())
         if missing:
-            QMessageBox.warning(self, "Files not found", "\n".join(missing))
+            QMessageBox.warning(self, "Files not restored", "\n".join(missing))
 
     # --- clips ---
     def add_dialog(self) -> None:
@@ -1302,9 +1305,15 @@ class EditorPage(QWidget):
             self.refresh(f"{self._target.stat().st_size / 1048576:.1f} MB")
         self.next_job()
 
+    def remove_partial(self) -> None:
+        for path in (self._part, Path(f"{self._part}.txt")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:  # Windows keeps a file locked while FFmpeg holds it
+                logging.warning("Could not delete %s", path, exc_info=True)
+
     def fail(self, message: str) -> None:
-        self._part.unlink(missing_ok=True)
-        Path(f"{self._part}.txt").unlink(missing_ok=True)
+        self.remove_partial()
         self._jobs = []
         self.set_busy(False)
         QMessageBox.warning(self, "Export failed", message)
@@ -1324,9 +1333,9 @@ class EditorPage(QWidget):
             return
         process.blockSignals(True)
         process.kill()
-        process.waitForFinished(5000)
-        self._part.unlink(missing_ok=True)
-        Path(f"{self._part}.txt").unlink(missing_ok=True)
+        if not process.waitForFinished(5000):
+            logging.warning("FFmpeg did not exit after being killed")
+        self.remove_partial()
         self._jobs = []
         self.set_busy(False)
         self.progress.setValue(0)
