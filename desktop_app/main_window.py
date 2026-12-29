@@ -46,6 +46,7 @@ class MainWindow(QMainWindow):
 
         self.home_page.open_player_requested.connect(self.show_player)
         self.home_page.open_editor_requested.connect(self.show_editor)
+        self.home_page.tool_requested.connect(self.open_tool)
         self.player_page.home_requested.connect(self.show_home)
         self.player_page.editor_requested.connect(self.edit_current)
         self.editor_page.open_in_player.connect(self.open_paths_from_editor)
@@ -218,6 +219,14 @@ class MainWindow(QMainWindow):
     def edit_from_home(self, paths: list) -> None:
         self.show_editor()
         self.editor_page.add_files([p for p in paths if Path(p).is_file()])
+
+    def open_tool(self, name: str) -> None:
+        self.show_editor()
+        title = {"Trim": "Mode", "Merge": "Merge", "Compress": "Compression", "Convert": "Video"}[name]
+        tabs = self.editor_page.tabs
+        for index in range(tabs.count()):
+            if tabs.tabText(index) == title:
+                tabs.setCurrentIndex(index)
 
     def toggle_theme(self) -> None:
         preferences = self.player_page.preferences
