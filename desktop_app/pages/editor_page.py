@@ -211,6 +211,7 @@ class EditorPage(QWidget):
         columns = QSplitter(Qt.Orientation.Horizontal)
         columns.setChildrenCollapsible(False)
         columns.setHandleWidth(8)
+        self.columns = columns
         root.addWidget(columns, 1)
 
         # Left pane: metrics, preview with overlay controls, cutting
@@ -244,13 +245,13 @@ class EditorPage(QWidget):
         self._narrow, self._short_labels = False, []
         tools = QHBoxLayout()
         box.addLayout(tools)
-        # Row 2 has two equal halves: editing on the left, result preview on the right.
-        lower, edit_tools, controls = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
-        lower.addLayout(edit_tools, 1)
+        # Row 2: result preview on the left half, right half kept free for future tools.
+        lower, controls = QHBoxLayout(), QHBoxLayout()
         lower.addLayout(controls, 1)
+        lower.addStretch(1)
 
-        def tool(text, slot, tip, row=tools):
-            widget = button(text, slot, row, "plain")
+        def tool(text, slot, tip):
+            widget = button(text, slot, tools, "plain")
             widget.setToolTip(tip)
             short = {"＋ Marker": "＋M", "－ Marker": "－M", "‹ Frame": "‹F", "Frame ›": "F›"}.get(text)
             if short:
@@ -263,12 +264,13 @@ class EditorPage(QWidget):
         tool("▶|", lambda: self.jump(True), "Next marker (Down)")
         tool("‹ Frame", lambda: self.step_frame(True), "Previous frame (,)")
         tool("Frame ›", lambda: self.step_frame(False), "Next frame (.)")
-        tools.addStretch(1)
-        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)", edit_tools)
-        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)", edit_tools)
-        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)", tools)
-        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)", tools)
-        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)", tools)
+        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)")
+        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)")
+        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], tools, 2)
+        self.mode.activated.connect(self.change_mode)
+        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)")
+        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)")
+        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)")
         more = QPushButton("More ▾")
         more.setObjectName("plain")
         menu = QMenu(more)
@@ -283,9 +285,6 @@ class EditorPage(QWidget):
         tools.addWidget(more)
         box.addLayout(lower)
 
-        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], edit_tools, 2)
-        self.mode.activated.connect(self.change_mode)
-        edit_tools.addStretch(1)
         self.result_button = button("▶  Preview Result", self.play_result, controls, "plain")
         self.result = SeekSlider(Qt.Orientation.Horizontal)
         self.result.setRange(0, 1000)
@@ -314,9 +313,10 @@ class EditorPage(QWidget):
         right = QVBoxLayout(right_pane)
         right.setContentsMargins(4, 4, 4, 8)
         columns.addWidget(right_pane)
+        self.right_pane = right_pane
+        columns.handle(1).setEnabled(False)  # width follows the window, not the mouse
         columns.setStretchFactor(0, 3)
         columns.setStretchFactor(1, 1)
-        columns.setSizes([75, 25])
         tabs = SettingsTabs()
         tabs.tabBar().setExpanding(False)
         tabs.tabBar().setDrawBase(False)  # no stray white line above the tabs
@@ -339,7 +339,7 @@ class EditorPage(QWidget):
             page, ("Mode", "Video", "Audio", "Compression", "Merge"))
         tabs.addTab(ResourcePanel(), "Usage")
         tabs.tabBar().ensurePolished()
-        right_pane.setMinimumWidth(RIGHT_PANEL_MIN_WIDTH)
+        right_pane.setFixedWidth(RIGHT_PANEL_MIN_WIDTH)
 
         self.list = QListWidget()
         self.list.setIconSize(QSize(96, 54))
@@ -463,9 +463,10 @@ class EditorPage(QWidget):
         self.info_dialog.activateWindow()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
-        """Shorten the cut controls' labels so small windows do not clip them."""
+        """Scale the settings panel; shorten cut labels when the row is too narrow."""
         super().resizeEvent(event)
-        narrow = self.width() < 1300
+        self.right_pane.setFixedWidth(max(RIGHT_PANEL_MIN_WIDTH, round(self.width() * 0.26)))
+        narrow = self.width() < 1450
         if narrow == self._narrow:
             return
         self._narrow = narrow
@@ -473,7 +474,6 @@ class EditorPage(QWidget):
             widget.setText(short if narrow else full)
         self.mode.setItemText(0, "■" if narrow else "■  Keep Selected")
         self.mode.setItemText(1, "✂" if narrow else "✂  Cut Selected")
-        self.result_label.setVisible(not narrow)
         self.cut_card.setStyleSheet("QPushButton { padding-left:6px; padding-right:6px; }" if narrow else "")
         self.sync_result_button()
 
