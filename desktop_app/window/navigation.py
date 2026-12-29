@@ -23,7 +23,7 @@ class NavigationMixin:
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
         self.top.setVisible((player or editor) and not self.isFullScreen())
-        QTimer.singleShot(0, self._align_header)
+        self._align_timer.start(0)
 
     def _align_header(self) -> None:
         """In the editor, end Add Video / Projects at the right edge of the video."""

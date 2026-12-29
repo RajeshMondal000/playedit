@@ -1,4 +1,6 @@
 """Minimise, maximise and close buttons for the frameless window."""
+from PySide6.QtCore import QEasingCurve, QPoint, QRect, QVariantAnimation
+from PySide6.QtGui import QRegion
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QMenuBar, QWidget
@@ -93,3 +95,40 @@ class ChevronMenuBar(QMenuBar):
                 box = self.actionGeometry(action)
                 x, y = box.right() - 13, box.center().y() + 1
                 p.drawPolyline([QPoint(x - 4, y - 2), QPoint(x, y + 2), QPoint(x + 4, y - 2)])
+
+
+class ThemeFade(QWidget):
+    """A picture of the old theme that fades away to reveal the new one."""
+
+    def __init__(self, window: QWidget, holes: list) -> None:
+        picture = window.grab()  # taken before this widget exists
+        super().__init__(window)
+        self._picture, self._opacity = picture, 1.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setGeometry(window.rect())
+        area = QRegion(self.rect())
+        for video in holes:  # never cover live video with a still frame
+            if video.isVisible():
+                area -= QRegion(QRect(video.mapTo(window, QPoint(0, 0)), video.size()))
+        self.setMask(area)
+        self._animation = QVariantAnimation(self)
+        self._animation.setStartValue(1.0)
+        self._animation.setEndValue(0.0)
+        self._animation.setDuration(380)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._animation.valueChanged.connect(self._step)
+        self._animation.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+
+    def start(self) -> None:
+        self._animation.start()
+
+    def _step(self, value: float) -> None:
+        self._opacity = value
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setOpacity(self._opacity)
+        painter.drawPixmap(0, 0, self._picture)

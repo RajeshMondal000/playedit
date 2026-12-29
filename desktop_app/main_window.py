@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
 
+from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
@@ -118,7 +120,16 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         preferences = self.player_page.preferences
         preferences.set("theme", "dark" if preferences.get("theme") == "light" else "light")
         preferences.sync()
+        if not self.isVisible() or self.isMinimized():
+            self.apply_theme()
+            return
+        for old in self.findChildren(ThemeFade):
+            old.hide()
+            old.deleteLater()
+        fade = ThemeFade(self, [self.player_page.video_surface, self.editor_page.surface])
+        fade.repaint()  # on screen before the restyle blocks the event loop
         self.apply_theme()
+        QTimer.singleShot(0, fade.start)  # start once the new layout has settled
 
     def toggle_ambient(self) -> None:
         preferences = self.player_page.preferences
@@ -143,6 +154,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
                 continue  # controls on top of the video stay dark
             if widget is self.home_page or self.home_page.isAncestorOf(widget):
                 continue  # Home has its own palette
+            if widget is self.editor_page or widget is getattr(self, "top", None):
+                continue  # styled once, below; a second pass re-polishes the whole subtree
             original = widget.property("darkStyle") or widget.styleSheet()
             if original:
                 widget.setProperty("darkStyle", original)

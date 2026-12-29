@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+from PySide6.QtCore import QTimer
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
 from PySide6.QtCore import Qt
@@ -162,6 +163,9 @@ class MenusMixin:
     def _create_nav_buttons(self) -> None:
         """One header line for the player and the editor; the logo goes Home."""
         bar = self.bar
+        self._align_timer = QTimer(self)  # many resize events, one header alignment
+        self._align_timer.setSingleShot(True)
+        self._align_timer.timeout.connect(self._align_header)
         self.top = QWidget()
         self.top.setObjectName("playerTop")
         self.top.setFixedHeight(46)  # same on both pages

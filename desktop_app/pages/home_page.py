@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import QTimer
 from PySide6.QtCore import QPointF
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
@@ -316,6 +317,10 @@ class HomePage(QWidget):
         self.setMinimumSize(860, 540)
         self.colors, self.art = PALETTES["dark"], QPixmap()
         self.backdrop = QPixmap()
+        self._art_cache: dict[str, QPixmap] = {}
+        self._render_timer = QTimer(self)  # sharpen once resizing pauses
+        self._render_timer.setSingleShot(True)
+        self._render_timer.timeout.connect(self._render)
         self._preferences: Preferences | None = None
         self._library: Library | None = None
         self._thumbs: dict[Path, QIcon] = {}
@@ -406,7 +411,10 @@ class HomePage(QWidget):
         self._root.itemAt(1).layout().invalidate()
         self._body[1].setVisible(self.height() >= 720)
         self._logo.setVisible(self.height() >= 660)
-        self._render()
+        if self.backdrop.isNull():
+            self._render()
+        else:
+            self._render_timer.start(80)
 
     def _render(self) -> None:
         if self.size().isEmpty():
@@ -443,7 +451,7 @@ class HomePage(QWidget):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        QPainter(self).drawPixmap(0, 0, self.backdrop)
+        QPainter(self).drawPixmap(self.rect(), self.backdrop)
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls():
@@ -466,7 +474,9 @@ class HomePage(QWidget):
         name = "light" if theme == "light" else "dark"
         self.colors = PALETTES[name]
         self.setStyleSheet(STYLE.format(green=GREEN, orange=ORANGE, **self.colors))
-        self.art = QPixmap(str(ASSETS / f"home_{name}.png"))
+        if name not in self._art_cache:  # decode each large picture only once
+            self._art_cache[name] = QPixmap(str(ASSETS / f"home_{name}.png"))
+        self.art = self._art_cache[name]
         for card in (self.player_card, self.editor_card):
             card.colors = card.zone.colors = self.colors
             card.update()

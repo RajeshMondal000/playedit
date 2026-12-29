@@ -56,7 +56,7 @@ class FrameMixin:
             shape = QPainterPath()
             shape.addRoundedRect(QRectF(watched.rect()), 14, 14)
             watched.setMask(QRegion(shape.toFillPolygon().toPolygon()))
-            QTimer.singleShot(0, self._align_header)
+            self._align_timer.start(0)
         # Menus open on hover straight away, without a first click.
         if watched is getattr(self, "bar", None) and event.type() == QEvent.Type.MouseMove \
                 and self.isActiveWindow():
