@@ -82,7 +82,7 @@ class Graph(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width() - 1, self.height() - 1
-        painter.setPen(QColor(shade("#2a2f3a")))
+        painter.setPen(QColor(shade("#2c3834")))
         for i in range(1, 4):
             painter.drawLine(0, h * i // 4, w, h * i // 4)
         for i in range(1, 6):
@@ -109,7 +109,7 @@ class ResourcePanel(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         self.bars = {}
-        for key, title, color in (("cpu", "CPU (whole computer)", "#4ea7ff"),
+        for key, title, color in (("cpu", "CPU (whole computer)", "#f5852f"),
                                   ("ram", "RAM (whole computer)", "#b57edc"),
                                   ("gpu", "GPU (busiest engine)", "#2fbf71")):
             label, bar = QLabel(title), Graph(color)

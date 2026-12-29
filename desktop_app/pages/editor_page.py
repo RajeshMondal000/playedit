@@ -37,25 +37,25 @@ def clock(seconds: float) -> str:
 
 
 STYLE = """
-QWidget { background:#0f1115; color:#e6e6e6; font-family:Arial; }
-QFrame#card, QFrame#card QLabel { background:#151922; }
-QFrame#card { border:1px solid #2a2f3a; border-radius:6px; }
+QWidget { background:#101413; color:#e6e6e6; font-family:Arial; }
+QFrame#card, QFrame#card QLabel { background:#17201d; }
+QFrame#card { border:1px solid #2c3834; border-radius:6px; }
 QFrame#card QLabel { border:0; }
-QPushButton#blue { background:#2b6cb0; border-radius:5px; padding:7px 11px; font-weight:bold; }
-QPushButton#blue:hover { background:#2c5282; }
-QPushButton#plain { background:#202633; border:1px solid #3a4252; border-radius:4px; padding:5px 10px; }
-QSpinBox, QListWidget { background:#202633; border:1px solid #3a4252; border-radius:4px; padding:3px; }
-QSlider::groove:horizontal { height:6px; background:#2a2f3a; border-radius:3px; }
-QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#4ea7ff; }
+QPushButton#blue { background:#f5852f; border-radius:5px; padding:7px 11px; font-weight:bold; }
+QPushButton#blue:hover { background:#d96f1c; }
+QPushButton#plain { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:5px 10px; }
+QSpinBox, QListWidget { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:3px; }
+QSlider::groove:horizontal { height:6px; background:#2c3834; border-radius:3px; }
+QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#f5852f; }
 QScrollArea { border:0; }
-QTabWidget::pane { border:1px solid #2a2f3a; border-radius:6px; }
-QTabBar::tab { background:#151922; padding:9px 6px; border:0; border-bottom:2px solid transparent; }
-QSplitter::handle:horizontal { background:#2a2f3a; margin:0 3px; }
+QTabWidget::pane { border:1px solid #2c3834; border-radius:6px; }
+QTabBar::tab { background:#17201d; padding:9px 6px; border:0; border-bottom:2px solid transparent; }
+QSplitter::handle:horizontal { background:#2c3834; margin:0 3px; }
 QPushButton::menu-indicator { image:none; }
-QTabBar::tab:selected { border-bottom:2px solid #4ea7ff; font-weight:bold; }
+QTabBar::tab:selected { border-bottom:2px solid #f5852f; font-weight:bold; }
 QPushButton#blue { color:#ffffff; }
-QPushButton#option { background:#202633; border:1px solid #3a4252; border-radius:5px; padding:6px 8px; }
-QPushButton#option:checked { background:#2b6cb0; border:1px solid #4ea7ff; color:#ffffff; }
+QPushButton#option { background:#22312c; border:1px solid #3d4f4a; border-radius:5px; padding:6px 8px; }
+QPushButton#option:checked { background:#f5852f; border:1px solid #f5852f; color:#ffffff; }
 """
 
 
@@ -928,7 +928,7 @@ class EditorPage(QWidget):
 
         self.details.setText("".join(
             f"<p><b>{title}</b></p><table cellpadding='2'>" + "".join(
-                f"<tr><td style='color:#9aa4b8'>{k}&nbsp;&nbsp;</td><td>{safe(v)}</td></tr>"
+                f"<tr><td style='color:#9eb4ae'>{k}&nbsp;&nbsp;</td><td>{safe(v)}</td></tr>"
                 for k, v in rows) + "</table>" for title, rows in sections))
         self.info_label.setText(f"{Path(info.path).name}\n{info.width}×{info.height}")
         self.result_label.setText(clock(kept)[:8])

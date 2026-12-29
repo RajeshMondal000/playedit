@@ -10,6 +10,7 @@ class OptionGroup(QWidget):
     def __init__(self, columns: int = 2, parent=None) -> None:
         super().__init__(parent)
         self._columns, self._data, self._index = columns, [], -1
+        self._hidden: set[int] = set()
         self._group = QButtonGroup(self)
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
@@ -33,7 +34,16 @@ class OptionGroup(QWidget):
         self.activated.emit(index)
 
     def setItemVisible(self, index: int, shown: bool) -> None:  # noqa: N802
+        if shown == (index not in self._hidden):
+            return
+        self._hidden.symmetric_difference_update({index})
         self._group.button(index).setVisible(shown)
+        buttons = [self._group.button(i) for i in range(len(self._data))]
+        for button in buttons:
+            self._grid.removeWidget(button)
+        visible = [b for i, b in enumerate(buttons) if i not in self._hidden]
+        for place, button in enumerate(visible):
+            self._grid.addWidget(button, place // self._columns, place % self._columns)
 
     def setItemText(self, index: int, text: str) -> None:  # noqa: N802
         self._group.button(index).setText(text)

@@ -87,7 +87,7 @@ class _Card(QStyledItemDelegate):
             p.setBrush(QColor(color(back)))
             p.drawRoundedRect(card, 10, 10)
         if current:
-            p.setBrush(QColor("#ff0033"))
+            p.setBrush(QColor("#14997a"))
             p.drawRoundedRect(QRect(card.left(), card.top() + 14, 3, card.height() - 28), 1, 1)
 
         box = QRect(card.left() + 8, card.top() + 7, 110, 62)

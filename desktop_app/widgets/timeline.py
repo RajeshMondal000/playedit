@@ -88,24 +88,24 @@ class Timeline(QWidget):
         n = int(self.start / step)
         while n * step <= self.start + self.span:
             x = self._x(n * step)
-            p.setPen(QColor("#6b7688"))
+            p.setPen(QColor("#6f847e"))
             p.drawLine(int(x), 16, int(x), 21)
             p.drawText(QRectF(x + 3, 4, 70, 16), Qt.AlignmentFlag.AlignLeft, stamp(n * step))
             n += 1
         bounds = [0.0, *self.markers, self.duration]
         for i, chosen in enumerate(self.selected):
             box = QRectF(self._x(bounds[i]), 30, self._x(bounds[i + 1]) - self._x(bounds[i]), 30)
-            p.fillRect(box, QColor(color("#2fa84f" if chosen else "#3a404b")))
+            p.fillRect(box, QColor(color("#2fa84f" if chosen else "#3c4945")))
             if chosen:
                 p.setPen(QPen(QColor("#ffffff"), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRect(box.adjusted(2, 1, -2, -1))
         for t in self.markers:
-            p.setPen(QColor("#4ea7ff"))
-            p.setBrush(QColor("#f5f8ff"))
+            p.setPen(QColor("#f5852f"))
+            p.setBrush(QColor("#f6fefc"))
             p.drawRoundedRect(QRectF(self._x(t) - 3, 25, 6, 40), 2, 2)
         p.fillRect(QRectF(self._x(self.position) - 1, 18, 2, 50), QColor("#f5c542"))
-        p.setPen(QColor("#8b95a5"))
+        p.setPen(QColor("#8ea29c"))
         p.drawText(QRectF(0, 76, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
                    f"Green = selected ({'will be removed' if self.mode == 'cut' else 'will be kept'})"
                    "  ·  Left double-click: marker  ·  Right double-click: select")

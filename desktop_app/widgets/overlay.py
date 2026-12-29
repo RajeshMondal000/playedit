@@ -24,8 +24,8 @@ QMenu::item { padding: 6px 24px; }
 QMenu::item:selected { background: #3d3d3d; }
 QSlider { min-height: 18px; }
 QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,80); border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #ff0033; border-radius: 2px; }
-QSlider::handle:horizontal { background: #ff0033; width: 13px; margin: -5px 0; border-radius: 6px; }
+QSlider::sub-page:horizontal { background: #14997a; border-radius: 2px; }
+QSlider::handle:horizontal { background: #14997a; width: 13px; margin: -5px 0; border-radius: 6px; }
 """
 
 

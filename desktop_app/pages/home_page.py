@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.playlist.service import VIDEO_EXT
@@ -23,7 +24,7 @@ STYLE = """
 #home {{ background: {bg}; }}
 #home QLabel, #home QCheckBox, #home QWidget#plain {{ background: transparent; color: {text}; }}
 #home QLabel#muted {{ color: {muted}; }}
-#home QLabel#brand {{ font-size: 24pt; font-weight: 800; }}
+#home QLabel#brand {{ font-size: 40pt; font-weight: 800; }}
 #home QLabel#title {{ font-size: 16pt; font-weight: 700; }}
 #home QFrame#card {{ background: {card}; border: 1px solid {line}; border-radius: 14px; }}
 #home QLabel#play_zone, #home QLabel#edit_zone {{ border: 2px dashed {line}; border-radius: 10px; }}
@@ -70,6 +71,23 @@ class DropZone(QLabel):
             self.dropped.emit(paths)
 
 
+class Tile(QToolButton):
+    """A thumbnail button that grows with its card."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setMinimumSize(72, 48)
+        self.setMaximumSize(168, 104)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(168, 104)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        self.setIconSize(self.size() - QSize(4, 4))
+        super().resizeEvent(event)
+
+
 class Card(QFrame):
     opened = Signal()
     files = Signal(list)
@@ -102,17 +120,16 @@ class Card(QFrame):
         zone = DropZone(f"{kind}_zone", accent)
         zone.browse.connect(self.browse)
         zone.dropped.connect(self.files)
-        layout.addWidget(zone)
+        layout.addWidget(zone, 1)  # takes the spare height
 
         self.toggle = QCheckBox("Recent Videos")
         layout.addWidget(self.toggle)
         self.strip = QWidget()
         self.strip.setObjectName("plain")
-        self.strip.setFixedHeight(62)
+        self.strip.setFixedHeight(108)
         self.tiles = QHBoxLayout(self.strip)
         self.tiles.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.strip)
-        layout.addStretch(1)
 
         button = QPushButton(f"Open {title}  →")
         button.setObjectName(kind)
@@ -156,7 +173,7 @@ class HomePage(QWidget):
         top.addWidget(self.theme_button)
         root.addLayout(top)
 
-        brand = QLabel("PLAYEDIT")
+        brand = QLabel("PlayEdit")
         brand.setObjectName("brand")
         tagline = QLabel("Choose where you want to start")
         tagline.setObjectName("muted")
@@ -174,8 +191,7 @@ class HomePage(QWidget):
         cards.setSpacing(20)
         cards.addWidget(self.player_card, 1)
         cards.addWidget(self.editor_card, 1)
-        root.addLayout(cards)
-        root.addStretch(1)
+        root.addLayout(cards, 1)
 
     def bind(self, preferences, library) -> None:
         self._preferences, self._library = preferences, library
@@ -210,9 +226,7 @@ class HomePage(QWidget):
                 continue
             found = [p for p in paths if p.suffix.lower() in VIDEO_EXT and p.is_file()][:5]
             for path in found:
-                tile = QToolButton()
-                tile.setFixedSize(92, 58)
-                tile.setIconSize(QSize(88, 54))
+                tile = Tile()
                 tile.setToolTip(path.name)
                 tile.setAccessibleName(path.name)
                 tile.setProperty("path", str(path))
@@ -227,7 +241,7 @@ class HomePage(QWidget):
                 empty = QLabel("No recent videos yet")
                 empty.setObjectName("muted")
                 card.tiles.addWidget(empty)
-            card.tiles.addStretch(1)
+            card.tiles.addStretch(100 if not found else 1)
         self._next_thumbnail()
 
     def _next_thumbnail(self) -> None:
@@ -254,5 +268,5 @@ class HomePage(QWidget):
         process.errorOccurred.connect(
             lambda error: done() if error == QProcess.ProcessError.FailedToStart else None)
         process.start(ffmpeg, ["-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
-                               "scale=176:108:force_original_aspect_ratio=increase,crop=176:108",
+                               "scale=336:208:force_original_aspect_ratio=increase,crop=336:208",
                                "-f", "image2pipe", "-c:v", "png", "-"])

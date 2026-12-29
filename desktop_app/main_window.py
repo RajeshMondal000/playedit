@@ -184,16 +184,16 @@ class MainWindow(QMainWindow):
             button.setStyleSheet(
                 f"QPushButton {{ background: {colour}; color: white; border: none;"
                 " border-radius: 13px; padding: 4px 16px; min-height: 18px; font-weight: 600; }"
-                "QPushButton:hover { background: #4a86e8; }")
+                "QPushButton:hover { background: #17b993; }")
             button.clicked.connect(lambda _=False: slot())
             row.addWidget(button)
             self.menuBar().setCornerWidget(holder, corner)
             return button
 
         self.menuBar().setMinimumHeight(40)
-        self.home_button = make(Qt.Corner.TopLeftCorner, "#303a4a", self.show_home)
+        self.home_button = make(Qt.Corner.TopLeftCorner, "#334741", self.show_home)
         self.home_button.setText("⌂  Home")
-        self.switch_button = make(Qt.Corner.TopRightCorner, "#2563c7", self._switch_page)
+        self.switch_button = make(Qt.Corner.TopRightCorner, "#f5852f", self._switch_page)
         self.stack.currentChanged.connect(lambda _: self._update_nav())
         self._update_nav()
 
