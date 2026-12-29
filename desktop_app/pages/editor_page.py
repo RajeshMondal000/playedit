@@ -194,47 +194,13 @@ class EditorPage(QWidget):
         left = QVBoxLayout(left_pane)
         left.setContentsMargins(0, 0, 0, 0)
         columns.addWidget(left_pane)
-        logo = QPixmap(str(Path(__file__).resolve().parents[2] / "assets" / "logo.png"))
-
-        def brand(row, size, font):
-            picture = QLabel()
-            picture.setPixmap(logo.scaled(size, size, Qt.AspectRatioMode.KeepAspectRatio,
-                                          Qt.TransformationMode.SmoothTransformation))
-            row.addWidget(picture)
-            name = QLabel("PlayEdit")
-            name.setStyleSheet(f"font-size: {font}pt; font-weight: 700;")
-            row.addWidget(name)
-
-        title = QHBoxLayout()
-        brand(title, 18, 10)
-        title.addStretch(1)
-        title.addWidget(WindowButtons())
-        root.insertLayout(0, title)
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        root.insertLayout(1, bar)
-        brand(bar, 40, 17)
-        bar.addStretch(1)
-        switch = QFrame()
-        switch.setObjectName("switch")
-        segments = QHBoxLayout(switch)
-        segments.setContentsMargins(4, 3, 4, 3)
-        button("⌂  Home", self.home_requested.emit, segments, "green")
-        button("▶  Player", self.player_requested.emit, segments, "ghost")
-        button("✂  Editor", lambda: None, segments)
-        bar.addWidget(switch)
-        button("＋  Add Video", self.add_dialog, bar)
+        # Placed in the window's single header line by MainWindow.
+        self.add_button = QPushButton("＋  Add Video")
+        self.add_button.clicked.connect(lambda *_: self.add_dialog())
         self.project_button = QPushButton("Projects ▾")
-        self.project_button.setObjectName("plain")
         projects = QMenu(self.project_button)
         projects.aboutToShow.connect(lambda: self.fill_project_menu(projects))
         self.project_button.setMenu(projects)
-        bar.addWidget(self.project_button)
-        bar.addStretch(1)
-        version = QLabel("DESKTOP PREVIEW · 0.1.0")
-        version.setStyleSheet("color: #95afa7;")
-        bar.addWidget(version)
-        self.theme_button = button("", self.theme_requested.emit, bar, "plain")
         left.addWidget(self.loading_row)
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
@@ -432,7 +398,12 @@ class EditorPage(QWidget):
 
     # --- called by the main window ---
     def apply_theme(self, theme: str) -> None:
-        self.setStyleSheet(LIGHT_STYLE if theme == "light" else STYLE)
+        light = theme == "light"
+        card, line = (("rgba(255,255,255,125)", "rgba(30,80,65,45)") if light else
+                      ("rgba(10,18,30,110)", "rgba(255,255,255,30)"))
+        self.setStyleSheet((LIGHT_STYLE if light else STYLE)
+                           + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
+                           "QTabBar::tab { padding:10px 7px; }")
         self.update()
 
     def activate(self) -> None:

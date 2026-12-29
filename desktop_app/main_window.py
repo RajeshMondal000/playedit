@@ -3,6 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pathlib import Path
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import QMenuBar
@@ -182,74 +185,80 @@ class MainWindow(QMainWindow):
         add(menu, "About", self.show_about, player=False)
 
     def _create_nav_buttons(self) -> None:
-        """The menu bar doubles as the title bar: Home on the left, actions on the right."""
+        """One header line for the player and the editor; the logo goes Home."""
         bar = self.bar
         self.top = QWidget()
         self.top.setObjectName("playerTop")
         line = QHBoxLayout(self.top)
-        line.setContentsMargins(8, 4, 4, 4)
+        line.setContentsMargins(10, 6, 6, 6)
         line.setSpacing(8)
 
-        def make(row, text, slot, fill=""):
+        def make(text, slot, tip="", name=""):
             button = QPushButton(text)
+            button.setObjectName(name)
+            button.setToolTip(tip)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            look = (f"background: {fill}; color: white; border: 1px solid {fill};" if fill else
-                    "background: #ffffff; color: #26313d; border: 1px solid #d4dae2;")
-            button.setStyleSheet(f"QPushButton {{ {look} border-radius: 7px; padding: 4px 12px;"
-                                 " min-height: 18px; font-weight: 600; }")
             button.clicked.connect(lambda _=False: slot())
-            row.addWidget(button)
+            line.addWidget(button)
             return button
 
-        self.home_button = make(line, "⌂  Home", self.show_home, "#14a878")
-        line.addWidget(bar)
+        self.home_button = make("PlayEdit", self.show_home, "Home (Ctrl+H)", "brand")
+        self.home_button.setIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "logo.png")))
+        self.home_button.setIconSize(QSize(28, 28))
+        line.addSpacing(6)
+        line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button)
+        for widget, name in zip(self.editor_tools, ("accent", "")):
+            widget.setObjectName(name)
+            widget.setCursor(Qt.CursorShape.PointingHandCursor)
+            line.addWidget(widget)
         line.addStretch(1)
-        row = line
-        self.switch_button = make(row, "", self._switch_page, "#f26b1d")
-        make(row, "⚙\ufe0e  Settings", self.player_page.show_preferences)
-        self.nav_theme = make(row, "", self.toggle_theme)
+        self.switch_button = make("", self._switch_page, "", "accent")
+        self.settings_button = make("⚙\ufe0e  Settings", self.player_page.show_preferences)
+        self.nav_theme = make("", self.toggle_theme, "", "icon")
         self.version_pill = QLabel("DESKTOP PREVIEW · 0.1.0")
-        self.version_pill.setMinimumWidth(176)
-        self.version_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        row.addWidget(self.version_pill)
-        self.nav_window_buttons = WindowButtons()
-        row.addWidget(self.nav_window_buttons)
+        line.addWidget(self.version_pill)
+        line.addWidget(WindowButtons())
         for action in bar.actions():
-            if action.text().replace("&", "") in ("Media", "Audio", "Video"):
-                action.setText(action.text() + "  ⌄")
-        for action in bar.actions():
-            action.setText(action.text().replace("&", ""))
-        self._style_player_nav("dark")
+            title = action.text().replace("&", "").replace("  ⌄", "")
+            action.setText(title + "  ⌄" if title in ("Media", "Audio", "Video") else title)
         bar.installEventFilter(self)
         self.top.installEventFilter(self)
         self.setMenuWidget(self.top)
         self.stack.currentChanged.connect(lambda _: self._update_nav())
         self._update_nav()
 
-    def _style_player_nav(self, theme: str) -> None:
-        dark = theme != "light"
-        background = "#111b2b" if dark else "#f4f5f7"
-        ink = "#e7edf5" if dark else "#26313d"
-        plain = "#202c3e" if dark else "#ffffff"
-        border = "#39485e" if dark else "#d4dae2"
-        hover = "#2b3a50" if dark else "#e4e9ef"
-        muted = "#a7b3c4" if dark else "#697586"
-        self.top.setStyleSheet(
-            f"QWidget#playerTop {{ background: {background}; }}"
-            f"QMenuBar {{ background: transparent; color: {ink}; border: none; }}"
-            "QMenuBar::item { background: transparent; padding: 7px 8px; }"
-            f"QMenuBar::item:selected {{ background: {hover}; border-radius: 6px; }}")
-        button_style = (f"QPushButton {{ background:{plain}; color:{ink}; border:1px solid {border};"
-                        " border-radius:7px; padding:4px 12px; min-height:18px; font-weight:600; }"
-                        f"QPushButton:hover {{ background:{hover}; }}")
-        for button in self.top.findChildren(QPushButton):
-            if button not in (self.home_button, self.switch_button):
-                button.setStyleSheet(button_style)
-        self.version_pill.setStyleSheet(
-            f"QLabel {{ background:{plain}; border:1px solid {border}; border-radius:11px;"
-            f" color:{muted}; padding:3px 9px; font-size:8pt; }}")
-        self.nav_window_buttons.set_ink(ink)
+    def _style_header(self, theme: str) -> None:
+        ink, fill, line, hover = (("#eef5f4", "rgba(255,255,255,20)", "rgba(255,255,255,40)", "rgba(255,255,255,45)")
+                                  if theme != "light" else
+                                  ("#17241f", "rgba(255,255,255,150)", "rgba(30,80,65,50)", "rgba(255,255,255,230)"))
+        self.top.setStyleSheet(f"""
+            QWidget#playerTop {{ background: transparent; }}
+            QMenuBar {{ background: transparent; border: none; color: {ink}; }}
+            QMenuBar::item {{ background: transparent; padding: 7px 9px; border-radius: 6px; }}
+            QMenuBar::item:selected {{ background: {hover}; }}
+            QPushButton {{ background: {fill}; color: {ink}; border: 1px solid {line}; border-radius: 8px;
+                padding: 5px 14px; min-height: 20px; font-weight: 600; }}
+            QPushButton:hover {{ background: {hover}; }}
+            QPushButton#accent {{ color: white; border: none; background: qlineargradient(
+                x1:0, y1:0, x2:1, y2:0, stop:0 #e96a12, stop:1 #ff9438); }}
+            QPushButton#brand {{ background: transparent; border: none; font-size: 14pt;
+                font-weight: 800; padding: 2px 6px; }}
+            QPushButton#brand:hover {{ background: {hover}; }}
+            QPushButton#icon {{ padding: 5px 0; min-width: 36px; font-size: 13pt; }}
+            QPushButton::menu-indicator {{ width: 0; }}
+            QLabel {{ color: {ink}; background: transparent; font-size: 8pt; padding: 0 8px; }}""")
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """The window backdrop, in the colours of the Home artwork."""
+        light = self.player_page.preferences.get("theme") == "light"
+        p = QPainter(self)
+        base = QLinearGradient(0, 0, self.width(), self.height())
+        for at, shade in zip((0, .5, 1), ("#c9efe0", "#f7f1e4", "#ffd5b5") if light else
+                             ("#123c40", "#101828", "#4a2a1c")):
+            base.setColorAt(at, QColor(shade))
+        p.fillRect(self.rect(), base)
 
     # ----- frameless window: moving and resizing -----
     def _edges(self, pos) -> Qt.Edge:
@@ -309,14 +318,19 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if hasattr(self, "version_pill"):
-            self.version_pill.setVisible(self.width() >= 1180)
+            self.version_pill.setVisible(self.width() >= 1300)
 
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()
+        player, editor = page is self.player_page, page is self.editor_page
         for action in self.bar.actions():  # menus belong to the player only
-            action.setVisible(page is self.player_page)
-        self.top.setVisible(page is self.player_page and not self.isFullScreen())
-        self.switch_button.setText("▶  Player" if page is self.editor_page else "✂  Edit Video")
+            action.setVisible(player)
+        self.bar.setVisible(player)
+        for widget in self.editor_tools:
+            widget.setVisible(editor)
+        self.settings_button.setVisible(player)
+        self.top.setVisible((player or editor) and not self.isFullScreen())
+        self.switch_button.setText("▶  Player" if editor else "✂  Edit Video")
 
     def _switch_page(self) -> None:
         if self.stack.currentWidget() is self.editor_page:
@@ -362,9 +376,11 @@ class MainWindow(QMainWindow):
             widget.update()
         self.home_page.apply_theme(theme)
         self.editor_page.apply_theme(theme)
-        self._style_player_nav(theme)
-        self.nav_theme.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
-        for page in (self.home_page, self.editor_page):
+        self._style_header(theme)
+        self.update()
+        self.nav_theme.setText("☾" if theme == "light" else "☀")
+        self.nav_theme.setToolTip("Switch to dark mode" if theme == "light" else "Switch to light mode")
+        for page in (self.home_page,):
             page.theme_button.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
 
     def show_home(self) -> None:
