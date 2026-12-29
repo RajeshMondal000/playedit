@@ -30,7 +30,9 @@ from desktop_app.runtime import find_tool
 from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
+from desktop_app.widgets.ambient import AmbientLight, TopFade
 from desktop_app.widgets.library_dialog import LibraryDialog
+from desktop_app.widgets.stage import StageFitter
 from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, add_shadow, icon
 from desktop_app.widgets.preferences_dialog import PreferencesDialog
 from desktop_app.widgets.resume_dialog import ResumeDialog
@@ -92,6 +94,17 @@ class VideoSurface(QFrame):
             self.double_clicked.emit()
 
 
+class VideoStage(VideoSurface):
+    """Holds the video surface; refits it at once when the space changes."""
+
+    fitter: StageFitter | None = None
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.fitter is not None:
+            self.fitter.fit()
+
+
 class PlayerPage(QWidget):
     home_requested = Signal()
     editor_requested = Signal()
@@ -139,12 +152,11 @@ class PlayerPage(QWidget):
         root = self._root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 8)
         root.setSpacing(0)
-        self.video_surface = VideoSurface()
+        self.stage = VideoStage()
+        self.video_surface = VideoSurface(self.stage)
         # Clicks act at once; a double click then undoes the first one's pause.
         self._double_clicked_at = self._clicked_at = 0.0
-        self.video_surface.clicked.connect(self._video_clicked)
         # Press and hold: right half plays fast, left half rewinds.
-        self.video_surface.pressed.connect(self._video_pressed)
         self._hold = None  # (side, was_paused) while holding
         self._hold_side, self._hold_ended = "right", 0.0
         self._hold_timer = QTimer(self)
@@ -156,23 +168,28 @@ class PlayerPage(QWidget):
         if application is not None:
             application.applicationStateChanged.connect(
                 lambda state: state != Qt.ApplicationState.ApplicationActive and self._end_hold())
-        self.video_surface.double_clicked.connect(self._video_double_clicked)
+        for area in (self.stage, self.video_surface):  # picture and the space around it
+            area.clicked.connect(self._video_clicked)
+            area.pressed.connect(self._video_pressed)
+            area.double_clicked.connect(self._video_double_clicked)
         self.video_surface.setObjectName("videoSurface")
         self.video_surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         self.video_surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
-        self.video_surface.setMinimumSize(400, 225)
-        root.addWidget(self.video_surface, 1)
+        self.stage.setMinimumSize(400, 225)
+        root.addWidget(self.stage, 1)
+        self.stage.fitter = StageFitter(self.stage, self.video_surface, self._picture_size)
         self.panel = PlaylistPanel()
         self.drawer = SlideDrawer(self.panel)
         root.addWidget(self.drawer)
 
         # Controls hide whenever the mouse rests, once something is loaded.
         has_media = lambda: self.current_file is not None
-        self.overlay = ControlsOverlay(self, self.video_surface, has_media, shade=False)
-        self.top_overlay = ControlsOverlay(self, self.video_surface, has_media, top=True,
+        self.overlay = ControlsOverlay(self, self.stage, has_media, shade=False)
+        self.overlay.anchor = self.video_surface.geometry
+        self.top_overlay = ControlsOverlay(self, self.stage, has_media, top=True,
                                            shade=False)
-        self.badge = SideBadge(self, self.video_surface)
-        self.toast = Toast(self, self.video_surface)
+        self.badge = SideBadge(self, self.stage)
+        self.toast = Toast(self, self.stage)
         top_row = QHBoxLayout(self.top_overlay)
         top_row.setContentsMargins(14, 8, 14, 24)
         top_row.setSpacing(4)
@@ -219,7 +236,7 @@ class PlayerPage(QWidget):
         def button(row, image, slot, tip, text=""):
             widget = QPushButton(text)
             if image:
-                widget.setIcon(icon(image))
+                self._glyph(widget, image)
                 widget.setIconSize(QSize(24, 24))
             widget.setToolTip(tip)
             widget.clicked.connect(lambda _=False: slot())
@@ -228,7 +245,7 @@ class PlayerPage(QWidget):
 
         def menu_button(row, image, tip):
             tool = QToolButton()
-            tool.setIcon(icon(image))
+            self._glyph(tool, image)
             tool.setIconSize(QSize(24, 24))
             tool.setToolTip(tip)
             tool.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -283,7 +300,7 @@ class PlayerPage(QWidget):
                        self.speed_button, self.audio_button, self.subtitle_button,
                        self.playlist_button):
             widget.setProperty("pill", True)
-        self.playlist_button.setIcon(icon("playlist", on="#3fe0b0"))  # colour shows "open"
+        self._glyph(self.playlist_button, "playlist")
         for widget in (self.camera_button, self.previous_button, self.back_button,
                        self.play_button, self.forward_button, self.next_button,
                        self.mute_button, self.volume_slider, self.speed_button,
@@ -319,10 +336,58 @@ class PlayerPage(QWidget):
         self._install_shortcuts()
 
         self.setAcceptDrops(True)
-        self.video_surface.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.video_surface.customContextMenuRequested.connect(lambda _: self._show_context_menu())
+        self.stage.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.stage.customContextMenuRequested.connect(lambda _: self._show_context_menu())
         self.drawer.set_open(self.playlist_button.isChecked(), animate=False)
         self._restore_playlist()
+
+        self.ambient = AmbientLight(self)
+        self.fade = TopFade(self, self.stage, lambda: self.window().backdrop_colors())
+        self.ambient.changed.connect(self._repaint_backdrop)
+        self._ink_timer = QTimer(self)
+        self._ink_timer.timeout.connect(self.refresh_ink)
+        self._ink_timer.start(200)
+
+    def _repaint_backdrop(self) -> None:
+        self.window().update()
+        self.fade.update()
+
+    # --- picture shape and control colours ---
+    def has_video(self) -> bool:
+        return (self.current_file is not None and self.controller is not None
+                and any(track.get("type") == "video" for track in self.controller.tracks))
+
+    def _picture_size(self) -> QSize | None:
+        if self.window().isFullScreen():
+            return None
+        if not self.has_video():
+            return QSize()
+        params = self.controller.get_property("video-out-params")
+        if not params or not params.get("dw") or self.video.geometry["zoom"]:
+            return None
+        size = QSize(int(params["dw"]), int(params["dh"]))
+        return size.transposed() if int(params.get("rotate") or 0) % 180 else size
+
+    def refresh_ink(self) -> None:
+        """Dark controls where they sit on the light backdrop, white over video."""
+        light = self.preferences.get("theme") == "light" and not self.window().isFullScreen()
+        changed = self.top_overlay.set_dark_ink(light)
+        changed |= self.overlay.set_dark_ink(light and not self.has_video())
+        if changed:
+            for bar in (self.overlay, self.top_overlay):
+                for widget in (*bar.findChildren(QPushButton), *bar.findChildren(QToolButton)):
+                    if widget.property("glyph"):
+                        self._glyph(widget, widget.property("glyph"))
+
+    def _glyph(self, widget, name: str) -> None:
+        """Set a control's icon in the ink of the bar it belongs to."""
+        widget.setProperty("glyph", name)
+        bar = widget.window()
+        ink = bar.ink if isinstance(bar, ControlsOverlay) else "#ffffff"
+        on = None
+        if name == "playlist":  # colour shows "open"
+            on = "#0f7a59" if ink != "#ffffff" else "#3fe0b0"
+        widget.setIcon(icon(name, ink, on))
 
     def activate(self) -> None:
         """Initialize libmpv after the native video widget has been realized."""
@@ -373,7 +438,7 @@ class PlayerPage(QWidget):
         self._state = state
         quiet = state in ("Playing", "Paused")
         self.status_label.setText(detail if quiet else f"{state} · {detail}" if detail else state)
-        self.play_button.setIcon(icon("pause" if state in ("Playing", "Loading") else "play"))
+        self._glyph(self.play_button, "pause" if state in ("Playing", "Loading") else "play")
         self.overlay.poke()
         self.top_overlay.poke()
 
@@ -997,7 +1062,7 @@ class PlayerPage(QWidget):
 
     def _on_muted(self, muted: bool) -> None:
         self._muted = muted
-        self.mute_button.setIcon(icon("muted" if muted else "volume"))
+        self._glyph(self.mute_button, "muted" if muted else "volume")
 
     def _on_hwdec(self, hwdec: str) -> None:
         self.status_label.setToolTip(f"Hardware decoding: {hwdec}")
@@ -1029,8 +1094,8 @@ class PlayerPage(QWidget):
         if (self._hold or self._hold_timer.isActive() or self.current_file is None
                 or self.controller is None or not self.controller.is_loaded):
             return
-        x = self.video_surface.mapFromGlobal(QCursor.pos()).x()
-        self._hold_side = "right" if x >= self.video_surface.width() / 2 else "left"
+        x = self.stage.mapFromGlobal(QCursor.pos()).x()
+        self._hold_side = "right" if x >= self.stage.width() / 2 else "left"
         self._hold_timer.start(400)  # shorter presses stay ordinary clicks
 
     def _start_hold(self) -> None:
@@ -1101,8 +1166,8 @@ class PlayerPage(QWidget):
 
     def _set_seek_step(self, seconds: int) -> None:
         self._seek_step = seconds
-        self.back_button.setIcon(icon(f"back:{seconds}"))
-        self.forward_button.setIcon(icon(f"forward:{seconds}"))
+        self._glyph(self.back_button, f"back:{seconds}")
+        self._glyph(self.forward_button, f"forward:{seconds}")
 
     def fill_speed_menu(self, menu: QMenu) -> None:
         menu.clear()

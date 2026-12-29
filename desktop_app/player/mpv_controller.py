@@ -265,6 +265,12 @@ class LibMPVController(QObject):
             "screenshot-to-file", target, "video",
             callback=lambda error, _result: done(bool(error))))
 
+    def grab_frame(self, done) -> None:
+        """Fetch the current picture without blocking; done(frame or None) as above."""
+        self._run(lambda player: player.command_async(
+            "screenshot-raw", "video",
+            callback=lambda error, result: done(None if error else result)))
+
     # --- cached state ---
     @property
     def position(self) -> float:

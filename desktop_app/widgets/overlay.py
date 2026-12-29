@@ -37,6 +37,15 @@ QLabel[pill="true"] { padding: 3px 8px; }
 """
 
 
+# For controls that sit on the light backdrop instead of on the video.
+DARK_INK_STYLE = """
+QWidget { color: #17241f; }
+QPushButton:hover, QToolButton:hover,
+QPushButton[pill="true"]:hover, QToolButton[pill="true"]:hover { background: rgba(23,60,48,30); }
+QSlider::groove:horizontal { background: rgba(23,36,31,60); }
+"""
+
+
 def add_shadow(widget: QWidget) -> None:
     shadow = QGraphicsDropShadowEffect(widget)
     shadow.setBlurRadius(8)
@@ -55,6 +64,8 @@ class ControlsOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._shade = shade
+        self._dark_ink, self._theme = False, "dark"
+        self.anchor = None  # returns the video's rectangle inside the surface
         self.set_theme("dark")
         self._page, self._surface, self._is_playing = page, surface, is_playing
         self.always_visible = False
@@ -66,7 +77,25 @@ class ControlsOverlay(QWidget):
 
     def set_theme(self, theme: str) -> None:
         """The bar stays white-on-video; only its popup menus follow the theme."""
-        self.setStyleSheet(STYLE + ("" if self._shade else PLAIN_STYLE) + menu_style(theme))
+        self._theme = theme
+        self.setStyleSheet(STYLE + ("" if self._shade else PLAIN_STYLE)
+                           + (DARK_INK_STYLE if self._dark_ink else "") + menu_style(theme))
+
+    @property
+    def ink(self) -> str:
+        return "#17241f" if self._dark_ink else "#ffffff"
+
+    def set_dark_ink(self, dark: bool) -> bool:
+        """Returns True if it changed, so the caller can redraw its icons."""
+        if dark == self._dark_ink:
+            return False
+        self._dark_ink = dark
+        self.set_theme(self._theme)
+        for child in self.findChildren(QWidget):
+            effect = child.graphicsEffect()
+            if isinstance(effect, QGraphicsDropShadowEffect):
+                effect.setColor(QColor(255, 255, 255, 200) if dark else QColor(0, 0, 0, 230))
+        return True
 
     def poke(self) -> None:
         """Show the controls for a moment (mouse or keyboard activity)."""
@@ -90,6 +119,14 @@ class ControlsOverlay(QWidget):
             self.hide()
             return
         height = self.sizeHint().height()
+        if self.anchor is not None:  # stay on the picture, but never squeeze the bar
+            picture = self.anchor().translated(video.topLeft())
+            width = min(video.width(), max(picture.width(), 720))
+            left = video.left() + (video.width() - width) // 2
+            bottom = max(picture.bottom(), video.top() + height - 1)
+            if picture.height() < height:  # no picture to sit on
+                bottom = video.bottom()
+            video = QRect(left, video.top(), width, bottom - video.top() + 1)
         y = video.top() if self._top else video.bottom() - height + 1
         target = QRect(video.left(), y, video.width(), height)
         if target != self.geometry():

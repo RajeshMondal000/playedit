@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 
-from PySide6.QtGui import QColor, QLinearGradient, QPainter
+from PySide6.QtGui import QPainter
 from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainW
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
+from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop
 from desktop_app.widgets.overlay import ControlsOverlay
 from desktop_app.widgets.window_frame import ChevronMenuBar
 from desktop_app.styles import set_theme, stylesheet, themed
@@ -93,15 +94,14 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.show_home()
 
 
-    def paintEvent(self, event) -> None:  # noqa: N802
-        """The window backdrop, in the colours of the Home artwork."""
+    def backdrop_colors(self) -> list:
         light = self.player_page.preferences.get("theme") == "light"
-        p = QPainter(self)
-        base = QLinearGradient(0, 0, self.width(), self.height())
-        for at, shade in zip((0, .5, 1), ("#c9efe0", "#f7f1e4", "#ffd5b5") if light else
-                             ("#123c40", "#101828", "#4a2a1c")):
-            base.setColorAt(at, QColor(shade))
-        p.fillRect(self.rect(), base)
+        playing = self.stack.currentWidget() is self.player_page
+        return backdrop_colors(light, self.player_page.ambient.colors if playing else None)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """The window backdrop; on the Player it follows the video's colours."""
+        paint_backdrop(QPainter(self), self.width(), self.height(), self.backdrop_colors())
 
 
     def toggle_theme(self) -> None:
@@ -127,6 +127,7 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.home_page.apply_theme(theme)
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
             overlay.set_theme(theme)
+        self.player_page.refresh_ink()
         self.editor_page.apply_theme(theme)
         self._style_header(theme)
         self.switch_button.setIcon(icon("scissors"))
