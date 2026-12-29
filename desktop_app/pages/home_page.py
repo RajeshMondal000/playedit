@@ -407,8 +407,14 @@ class HomePage(QWidget):
         self._body[2].setContentsMargins(side - 36, 0, side - 36, 0)
         drop = max(0, max(4, min(int(self.height() * .17) - 46,
                                  int(self.height() - 700))) + HOME_CONTENT_Y_OFFSET)
-        self._root.itemAt(1).layout().itemAt(0).spacerItem().changeSize(0, drop)
-        self._root.itemAt(1).layout().invalidate()
+        body_item = self._root.itemAt(1)
+        body = body_item.layout() if body_item is not None else None
+        if body is not None:
+            top_item = body.itemAt(0)
+            spacer = top_item.spacerItem() if top_item is not None else None
+            if spacer is not None:
+                spacer.changeSize(0, drop)
+            body.invalidate()
         self._body[1].setVisible(self.height() >= 720)
         self._logo.setVisible(self.height() >= 660)
         if self.backdrop.isNull():

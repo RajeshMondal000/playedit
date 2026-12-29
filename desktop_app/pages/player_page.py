@@ -350,7 +350,8 @@ class PlayerPage(QWidget):
         self._ink_timer.start(200)
 
     def _repaint_backdrop(self) -> None:
-        self.window().update()
+        if self.isVisible():  # other pages do not use the video's colours
+            self.window().update()
 
     # --- picture shape and control colours ---
     def has_video(self) -> bool:

@@ -24,6 +24,8 @@ class NavigationMixin:
         self.ambient_button.setVisible(player)
         self.top.setVisible((player or editor) and not self.isFullScreen())
         self._align_timer.start(0)
+        # See-through widgets keep the last page's pixels unless the whole window repaints.
+        self.update()
 
     def _align_header(self) -> None:
         """In the editor, end Add Video / Projects at the right edge of the video."""
@@ -44,6 +46,7 @@ class NavigationMixin:
             width = max(180, min(width, self.top.width() // 2))
             self.tail.setMinimumWidth(width)
         self.tail.setMaximumWidth(width)
+        self.update()  # moved widgets must not leave old backdrop behind
 
     def _switch_page(self) -> None:
         if self.stack.currentWidget() is self.editor_page:

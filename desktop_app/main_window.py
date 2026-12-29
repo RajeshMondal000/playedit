@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+from PySide6.QtGui import QPixmap
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
@@ -102,19 +103,36 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         seen = self.player_page.ambient.colors
         return backdrop_colors(light, seen[:2] if playing and seen else None)
 
+    _backdrop_key = None
+    _backdrop = None
+
     def paintEvent(self, event) -> None:  # noqa: N802
-        """The window backdrop; on the Player it follows the video's colours."""
-        painter = QPainter(self)
-        paint_backdrop(painter, self.width(), self.height(), self.backdrop_colors())
-        page = self.player_page
+        """The window backdrop; on the Player it follows the video's colours.
+
+        Every progress tick of a see-through child lands here, so the picture is
+        built once and reused until something that shapes it changes.
+        """
+        colors = self.backdrop_colors()
+        page, picture, top = self.player_page, None, None
+        light = page.preferences.get("theme") == "light"
         if self.stack.currentWidget() is page and not self.isFullScreen() and page.has_video():
             surface = page.video_surface
             if surface.width() > 1:
                 picture = QRect(surface.mapTo(self, QPoint(0, 0)), surface.size())
-                seen = page.ambient.colors
-                paint_fade(painter, picture, seen[2:] if seen else None,
-                           page.preferences.get("theme") == "light", self.devicePixelRatioF())
-
+                top = page.ambient.colors[2:] if page.ambient.colors else None
+        ratio = self.devicePixelRatioF()
+        key = (self.width(), self.height(), ratio, light,
+               picture and picture.getRect(), tuple(c.rgba() for c in [*colors, *(top or [])]))
+        if key != self._backdrop_key:
+            cache = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
+            cache.setDevicePixelRatio(ratio)
+            painter = QPainter(cache)
+            paint_backdrop(painter, self.width(), self.height(), colors)
+            if picture is not None:
+                paint_fade(painter, picture, top, light, ratio)
+            painter.end()
+            self._backdrop_key, self._backdrop = key, cache
+        QPainter(self).drawPixmap(0, 0, self._backdrop)
 
     def toggle_theme(self) -> None:
         preferences = self.player_page.preferences
