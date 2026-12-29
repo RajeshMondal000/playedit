@@ -228,6 +228,7 @@ class LibMPVController(QObject):
         mode = "relative" if relative else "absolute"
         extra = ("exact",) if exact else ()
         self._run(lambda player: player.seek(target, mode, *extra))
+        self._eof = False  # otherwise the next play() would jump back to 0
 
     def set_speed(self, speed: float) -> None:
         value = max(0.1, min(4.0, float(speed)))

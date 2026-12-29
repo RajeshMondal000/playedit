@@ -67,6 +67,7 @@ QFrame#card QLabel { background:transparent; border:0; }
 QFrame#section { background:transparent; border:0; }
 QPushButton#blue { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f07816, stop:1 #ff8a24); color:#ffffff; border:1px solid #ff8a24; border-radius:9px; padding:9px 14px; font-weight:700; }
 QPushButton#blue:hover { background:#ff922f; }
+QPushButton#blue:disabled, QPushButton#plain:disabled { background:#1a2333; color:#66758a; border:1px solid #2b374a; }
 QPushButton#plain { background:#202c3e; color:#e7edf5; border:1px solid #39485e; border-radius:9px; padding:7px 12px; }
 QPushButton#plain:hover { background:#2b3a50; border-color:#53647d; }
 QSpinBox, QListWidget, QComboBox { background:#19263a; color:#e7edf5; border:1px solid #35445b; border-radius:8px; padding:6px 9px; }
@@ -101,6 +102,7 @@ QFrame#card QLabel, QFrame#section QLabel { background:transparent; border:0; }
 QFrame#section { background:transparent; border:0; }
 QPushButton#blue { background:#f47716; color:#ffffff; border:0; border-radius:9px; padding:9px 14px; font-weight:700; }
 QPushButton#blue:hover { background:#ff8924; }
+QPushButton#blue:disabled, QPushButton#plain:disabled { background:#e8edf3; color:#98a4b3; border:1px solid #d7dfe8; }
 QPushButton#plain { background:#ffffff; color:#263548; border:1px solid #d7dfe8; border-radius:9px; padding:7px 12px; }
 QPushButton#plain:hover { background:#edf2f7; border-color:#bcc8d6; }
 QSpinBox, QListWidget, QComboBox { background:#ffffff; color:#1d2938; border:1px solid #d7dfe8; border-radius:8px; padding:6px 9px; }
@@ -238,12 +240,21 @@ class EditorPage(QWidget):
         self.build_overlay()
         box = card("", left)
         box.parentWidget().setObjectName("card")
+        self.cut_card = box.parentWidget()
+        self._narrow, self._short_labels = False, []
         tools = QHBoxLayout()
         box.addLayout(tools)
+        # Row 2 has two equal halves: editing on the left, result preview on the right.
+        lower, edit_tools, controls = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
+        lower.addLayout(edit_tools, 1)
+        lower.addLayout(controls, 1)
 
-        def tool(text, slot, tip):
-            widget = button(text, slot, tools, "plain")
+        def tool(text, slot, tip, row=tools):
+            widget = button(text, slot, row, "plain")
             widget.setToolTip(tip)
+            short = {"＋ Marker": "＋M", "－ Marker": "－M", "‹ Frame": "‹F", "Frame ›": "F›"}.get(text)
+            if short:
+                self._short_labels.append((widget, text, short))
             return widget
 
         tool("＋ Marker", self.add_range, "Add marker at the playhead (A)")
@@ -252,12 +263,12 @@ class EditorPage(QWidget):
         tool("▶|", lambda: self.jump(True), "Next marker (Down)")
         tool("‹ Frame", lambda: self.step_frame(True), "Previous frame (,)")
         tool("Frame ›", lambda: self.step_frame(False), "Next frame (.)")
-        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)")
-        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)")
         tools.addStretch(1)
-        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)")
-        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)")
-        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)")
+        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)", edit_tools)
+        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)", edit_tools)
+        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)", tools)
+        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)", tools)
+        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)", tools)
         more = QPushButton("More ▾")
         more.setObjectName("plain")
         menu = QMenu(more)
@@ -270,23 +281,21 @@ class EditorPage(QWidget):
             menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
         more.setMenu(menu)
         tools.addWidget(more)
+        box.addLayout(lower)
 
-        controls = QHBoxLayout()
-        box.addLayout(controls)
-        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], controls, 2)
+        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], edit_tools, 2)
         self.mode.activated.connect(self.change_mode)
-        button("▶  Preview Result", self.play_result, controls, "plain")
-        self.result = QSlider(Qt.Orientation.Horizontal)
+        edit_tools.addStretch(1)
+        self.result_button = button("▶  Preview Result", self.play_result, controls, "plain")
+        self.result = SeekSlider(Qt.Orientation.Horizontal)
         self.result.setRange(0, 1000)
-        self.result.sliderMoved.connect(self.seek_result)
+        for signal in (self.result.sliderMoved, self.result.sliderReleased):
+            signal.connect(lambda *_: self.seek_result(self.result.value()))
         controls.addWidget(self.result, 1)
-        self.result_label = QLabel()
+        self.result_label = QLabel("00:00:00 / 00:00:00")
         controls.addWidget(self.result_label)
-        controls.addStretch(0)
         self.preview = QCheckBox()  # on while playing the final result
-        for widget in (self.result, self.result_label):
-            widget.hide()
-            self.preview.toggled.connect(widget.setVisible)
+        self.preview.toggled.connect(lambda *_: self.sync_result_button())
         self.timeline = Timeline()
         self.timeline.seek.connect(self.seek)
         self.timeline.marker_requested.connect(self.add_range)
@@ -310,6 +319,7 @@ class EditorPage(QWidget):
         columns.setSizes([75, 25])
         tabs = SettingsTabs()
         tabs.tabBar().setExpanding(False)
+        tabs.tabBar().setDrawBase(False)  # no stray white line above the tabs
         right.addWidget(tabs, 1)
 
         def page(title):
@@ -451,6 +461,21 @@ class EditorPage(QWidget):
         self.info_dialog.show()
         self.info_dialog.raise_()
         self.info_dialog.activateWindow()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        """Shorten the cut controls' labels so small windows do not clip them."""
+        super().resizeEvent(event)
+        narrow = self.width() < 1300
+        if narrow == self._narrow:
+            return
+        self._narrow = narrow
+        for widget, full, short in self._short_labels:
+            widget.setText(short if narrow else full)
+        self.mode.setItemText(0, "■" if narrow else "■  Keep Selected")
+        self.mode.setItemText(1, "✂" if narrow else "✂  Cut Selected")
+        self.result_label.setVisible(not narrow)
+        self.cut_card.setStyleSheet("QPushButton { padding-left:6px; padding-right:6px; }" if narrow else "")
+        self.sync_result_button()
 
     def activate(self) -> None:
         self.setFocus()
@@ -726,6 +751,7 @@ class EditorPage(QWidget):
         if clip is not None and clip is self.clip:
             return
         self.store_preset()
+        self.preview.setChecked(False)
         if clip and clip.preset and self.preset.currentData() == "custom":
             self._applying = True
             for widget, index in zip(self.widgets(), clip.preset[0]):
@@ -738,7 +764,7 @@ class EditorPage(QWidget):
             self.timeline.set_media(0, [], [False], "cut")
             self.info_label.setText("No file chosen")
             self.details.setText("No video selected")
-            self.result_label.setText("00:00:00")
+            self.result_label.setText("00:00:00 / 00:00:00")
             self.time_label.clear()
             self.seek_bar.setValue(0)
             self.result.setValue(0)
@@ -891,7 +917,15 @@ class EditorPage(QWidget):
 
     def on_paused(self, paused: bool) -> None:
         self.play_button.setIcon(icon("play" if paused else "pause"))
+        self.sync_result_button()
         self.overlay.poke()
+
+    def sync_result_button(self) -> None:
+        playing = (self.preview.isChecked() and self.controller is not None
+                   and self.controller.is_loaded and not self.controller.is_paused)
+        text = "❚❚  Pause Preview" if playing else "▶  Preview Result"
+        self.result_button.setText(text.split()[0] if self._narrow else text)
+        self.result_button.setToolTip(text[3:].strip())
 
     def video_clicked(self) -> None:
         # Qt and libmpv may both report one click; act once.
@@ -909,7 +943,8 @@ class EditorPage(QWidget):
 
     def toggle_play(self) -> None:
         if self.controller is not None and self.clip:
-            self.preview.setChecked(False)
+            if self.controller.is_paused:  # pausing keeps the preview mode
+                self.preview.setChecked(False)
             self.controller.toggle_pause()
 
     def seek(self, seconds: float) -> None:
@@ -923,11 +958,7 @@ class EditorPage(QWidget):
         if not self.clip:
             return
         self.show_position(position)
-        done = sum(max(0.0, min(position, b) - a) for a, b in self.clip.segments())
-        total = sum(b - a for a, b in self.clip.segments())
-        if total and not self.result.isSliderDown():
-            self.result.setValue(int(done / total * 1000))
-        if self.preview.isChecked() and not self.controller._paused:
+        if self.preview.isChecked() and not self.controller.is_paused:
             segments = self.clip.segments()
             if not any(a - 0.05 <= position < b for a, b in segments):
                 ahead = [a for a, _ in segments if a > position]
@@ -937,6 +968,12 @@ class EditorPage(QWidget):
                     self.controller.pause()
 
     def show_position(self, position: float) -> None:
+        segments = self.clip.segments()
+        done = sum(max(0.0, min(position, b) - a) for a, b in segments)
+        total = sum(b - a for a, b in segments)
+        if not self.result.isSliderDown():
+            self.result.setValue(int(done / total * 1000) if total else 0)
+            self.result_label.setText(f"{clock(done)[:8]} / {clock(total)[:8]}")
         self.timeline.position = position
         self.timeline.follow()
         self.timeline.update()
@@ -965,15 +1002,29 @@ class EditorPage(QWidget):
         self.refresh()
 
     def play_result(self) -> None:
-        if self.clip and self.controller is not None:
+        """Play or pause the edited result; restart it once it has finished."""
+        if not (self.clip and self.controller is not None and self.controller.is_loaded):
+            return
+        segments = self.clip.segments()
+        if not segments:
+            return
+        if self.preview.isChecked() and not self.controller.is_paused:
+            self.controller.pause()
+        else:
+            if not self.preview.isChecked() or self.timeline.position >= segments[-1][1] - 0.1:
+                self.seek(segments[0][0])
             self.preview.setChecked(True)
-            self.seek(self.clip.segments()[0][0] if self.clip.segments() else 0)
             self.controller.play()
+        self.sync_result_button()
 
     def seek_result(self, value: int) -> None:
         if not self.clip:
             return
+        self.preview.setChecked(True)
         segments = self.clip.segments()
+        self.result_label.setText(
+            f"{clock(sum(b - a for a, b in segments) * value / 1000)[:8]} / "
+            f"{clock(sum(b - a for a, b in segments))[:8]}")
         left = sum(b - a for a, b in segments) * value / 1000
         for a, b in segments:
             if left <= b - a:
@@ -1035,7 +1086,7 @@ class EditorPage(QWidget):
                 f"<tr><td style='color:#9eb4ae'>{k}&nbsp;&nbsp;</td><td>{safe(v)}</td></tr>"
                 for k, v in rows) + "</table>" for title, rows in sections))
         self.info_label.setText(f"{Path(info.path).name}\n{info.width}×{info.height}")
-        self.result_label.setText(clock(kept)[:8])
+        self.show_position(self.timeline.position)
         self.timeline.update()
         self.sync_options()
 

@@ -361,6 +361,12 @@ class MainWindow(QMainWindow):
         editor = self.stack.currentWidget() is self.editor_page
         width = 16777215
         self.tail.setMinimumWidth(0)
+        narrow = self.width() < 1200  # keep every menu visible in small windows
+        self.home_button.setText("" if narrow else "PlayEdit")
+        self.switch_button.setText("✂" if narrow else "✂  Edit Video")
+        self.switch_button.setToolTip("Edit Video")
+        self.settings_button.setText("⚙\ufe0e" if narrow else "⚙\ufe0e  Settings")
+        self.settings_button.setToolTip("Settings")
         self.version_pill.setVisible(self.width() >= 1300)
         if editor:
             surface = self.editor_page.surface
