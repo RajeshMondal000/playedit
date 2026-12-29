@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QProcess, QSignalBlocker, QSize, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
@@ -143,8 +143,10 @@ class PlayerPage(QWidget):
         self._hold_timer.timeout.connect(self._start_hold)
         self._rewind_timer = QTimer(self)
         self._rewind_timer.timeout.connect(self._rewind_step)
-        QApplication.instance().applicationStateChanged.connect(
-            lambda state: state != Qt.ApplicationState.ApplicationActive and self._end_hold())
+        application = cast(QApplication | None, QApplication.instance())
+        if application is not None:
+            application.applicationStateChanged.connect(
+                lambda state: state != Qt.ApplicationState.ApplicationActive and self._end_hold())
         self.video_surface.double_clicked.connect(self._video_double_clicked)
         self.video_surface.setObjectName("videoSurface")
         self.video_surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
@@ -483,7 +485,7 @@ class PlayerPage(QWidget):
 
         def done(*_):
             try:
-                item.duration = float(bytes(process.readAllStandardOutput()).decode().strip())
+                item.duration = float(bytes(process.readAllStandardOutput().data()).decode().strip())
             except ValueError:
                 pass
             self._probe = None
@@ -590,6 +592,8 @@ class PlayerPage(QWidget):
         if not self._need_media():
             return
         media = self.current_file
+        if media is None:
+            return
         paths = QFileDialog.getOpenFileNames(self, title, str(media.parent), file_filter)[0]
         errors = []
         for path in paths:
@@ -614,7 +618,10 @@ class PlayerPage(QWidget):
         """Remove the selected external track, or else the last one added."""
         if not self._need_media():
             return
-        tracks = [t for t in self.controller.tracks if t["type"] == kind and t.get("external")]
+        controller = self.controller
+        if controller is None:
+            return
+        tracks = [t for t in controller.tracks if t["type"] == kind and t.get("external")]
         if not tracks:
             QMessageBox.information(self, "Remove track", "No external track is loaded.")
             return
@@ -633,7 +640,10 @@ class PlayerPage(QWidget):
     def add_bookmark(self) -> None:
         if not self._need_media():
             return
-        media, position = self.current_file, self.controller.position
+        media, controller = self.current_file, self.controller
+        if media is None or controller is None:
+            return
+        position = controller.position
         title, ok = QInputDialog.getText(self, "Add bookmark", "Name:",
                                          text=f"Bookmark at {format_time(position)}")
         if ok and title.strip():
@@ -676,8 +686,11 @@ class PlayerPage(QWidget):
         dialog.deleteLater()
 
     def _apply_languages(self) -> None:
+        controller = self.controller
+        if controller is None:
+            return
         for prop, key in (("slang", "subtitle_language"), ("alang", "audio_language")):
-            self.run("Language preference", self.controller.set_property, prop,
+            self.run("Language preference", controller.set_property, prop,
                      self.preferences.get(key))
 
     def apply_preferences(self) -> None:
@@ -717,7 +730,10 @@ class PlayerPage(QWidget):
 
     def mark_loop(self, index: int) -> None:
         if self._need_media():
-            self.run("A-B loop", self.video.mark, index, self.controller.position)
+            controller = self.controller
+            if controller is None:
+                return
+            self.run("A-B loop", self.video.mark, index, controller.position)
             self.status_label.setText("A-B loop: " + " → ".join(
                 "?" if t is None else format_time(t) for t in self.video.ab))
 
@@ -728,8 +744,11 @@ class PlayerPage(QWidget):
     def take_screenshot(self) -> None:
         if not self._need_media():
             return
+        media, controller = self.current_file, self.controller
+        if media is None or controller is None:
+            return
         try:
-            target = self.video.screenshot(self.current_file, self.controller.position)
+            target = self.video.screenshot(media, controller.position)
             self.status_label.setText(f"Saved {target.name}")
             self.status_label.setToolTip(str(target))
         except Exception as exc:
@@ -814,14 +833,17 @@ class PlayerPage(QWidget):
         self._set_state("Loading")
 
     def _on_file_loaded(self) -> None:
-        self._failed.discard(self.current_file)
-        self._set_state("Paused" if self.controller.is_paused else "Playing")
-        self.tracker.begin(self.current_file, self.controller.duration)
+        controller, media = self.controller, self.current_file
+        if controller is None or media is None:
+            return
+        self._failed.discard(media)
+        self._set_state("Paused" if controller.is_paused else "Playing")
+        self.tracker.begin(media, controller.duration)
         if self._start_at:
-            self.run("Resume failed", self.controller.seek, self._start_at, False, True)
+            self.run("Resume failed", controller.seek, self._start_at, False, True)
             self._start_at = 0.0
         self._set_media_controls_enabled(True)
-        errors = self.subtitles.restore(self.current_file)
+        errors = self.subtitles.restore(media)
         if errors:
             self.status_label.setToolTip("\n".join(errors))
 
@@ -839,7 +861,8 @@ class PlayerPage(QWidget):
 
     def _on_playback_error(self, message: str) -> None:
         self._set_state("Error", message)
-        self._failed.add(self.current_file)
+        if self.current_file is not None:
+            self._failed.add(self.current_file)
         item = self.playlist.next()
         if item is not None and item.path not in self._failed:
             self._play_item(item, ask=False)  # skip the bad file and keep playing
@@ -912,19 +935,25 @@ class PlayerPage(QWidget):
     def _start_hold(self) -> None:
         self._click_timer.stop()
         speed = float(self.preferences.get("hold_speed"))
-        self._hold = (self._hold_side, self.controller.is_paused)
+        controller = self.controller
+        if controller is None:
+            return
+        self._hold = (self._hold_side, controller.is_paused)
         if self._hold_side == "right":
-            self.run("Fast forward", self.controller.set_speed, speed)
-            self.run("Fast forward", self.controller.play)
+            self.run("Fast forward", controller.set_speed, speed)
+            self.run("Fast forward", controller.play)
             self.status_label.setText(f"▶▶ {speed:g}×")
         else:  # libmpv cannot play most files backwards, so step back repeatedly
-            self.run("Rewind", self.controller.pause)
+            self.run("Rewind", controller.pause)
             self._rewind_timer.start(200)
             self.status_label.setText(f"◀◀ {speed:g}×")
 
     def _rewind_step(self) -> None:
+        controller = self.controller
+        if controller is None:
+            return
         step = float(self.preferences.get("hold_speed")) * self._rewind_timer.interval() / 1000
-        self.run("Rewind", self.controller.seek, -step, True, True)
+        self.run("Rewind", controller.seek, -step, True, True)
 
     def _end_hold(self) -> None:
         self._hold_timer.stop()

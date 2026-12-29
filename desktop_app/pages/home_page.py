@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLab
                                QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.widgets.window_frame import WindowButtons
+from desktop_app.library.database import Library
+from desktop_app.preferences import Preferences
 from desktop_app.playlist.service import VIDEO_EXT
 from desktop_app.runtime import find_tool
 
@@ -267,7 +269,8 @@ class HomePage(QWidget):
         self.setMinimumSize(860, 540)
         self.colors, self.art = PALETTES["dark"], QPixmap()
         self.backdrop = QPixmap()
-        self._preferences = self._library = None
+        self._preferences: Preferences | None = None
+        self._library: Library | None = None
         self._thumbs: dict[Path, QIcon] = {}
         self._queue: list[Path] = []
         self._process: QProcess | None = None
@@ -391,7 +394,7 @@ class HomePage(QWidget):
             event.acceptProposedAction()
             self.play_files.emit(paths)
 
-    def bind(self, preferences, library) -> None:
+    def bind(self, preferences: Preferences, library: Library) -> None:
         self._preferences, self._library = preferences, library
         card, key = self.player_card, "recent_player"
         card.toggle.setChecked(preferences.get(key))
@@ -409,6 +412,8 @@ class HomePage(QWidget):
         self._render()
 
     def _show_recent(self, card: Card, key: str, shown: bool) -> None:
+        if self._preferences is None:
+            return
         self._preferences.set(key, shown)
         self._preferences.sync()
         card.strip.setVisible(shown)
@@ -421,10 +426,12 @@ class HomePage(QWidget):
         lengths = {m.path: m.duration for m in self._library.media()}
         for card, paths, signal in ((self.player_card, list(lengths), self.play_files),):
             while card.tiles.count():
-                widget = card.tiles.takeAt(0).widget()
-                if widget:
-                    widget.hide()
-                    widget.deleteLater()
+                item = card.tiles.takeAt(0)
+                if item is not None:
+                    widget = item.widget()
+                    if widget is not None:
+                        widget.hide()
+                        widget.deleteLater()
             if not card.toggle.isChecked():
                 continue
             found = [p for p in paths if p.suffix.lower() in VIDEO_EXT and p.is_file()][:4]
@@ -456,7 +463,7 @@ class HomePage(QWidget):
 
         def done(*_):
             image = QPixmap()
-            image.loadFromData(bytes(process.readAllStandardOutput()))
+            image.loadFromData(process.readAllStandardOutput().data())
             self._process = None
             process.deleteLater()
             if not image.isNull():

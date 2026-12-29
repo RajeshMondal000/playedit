@@ -235,9 +235,8 @@ class MainWindow(QMainWindow):
         self.editor_page.overlay.installEventFilter(self)
         for action in bar.actions():
             title = action.text().replace("&", "").replace("  ⌄", "")
-            drop = title in ("Media", "Audio", "Video")
-            action.setText(title + "      " if drop else title)  # room for the chevron
-            action.setData("chevron" if drop else None)
+            action.setText(title)
+            action.setData(None)
         bar.installEventFilter(self)
         self.top.installEventFilter(self)
         self.setMenuWidget(self.top)

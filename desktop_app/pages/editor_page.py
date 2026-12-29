@@ -25,7 +25,8 @@ from desktop_app.services.projects import load_slots, pick_slot, save_slot
 from desktop_app.widgets.project_dialog import ProjectDialog
 from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
-from desktop_app.services.export import UNSUPPORTED, Settings, build_command, estimate_mb, kept_segments
+from desktop_app.services.export import (UNSUPPORTED, MediaInfo, Settings, build_command,
+                                         estimate_mb, kept_segments)
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.widgets.timeline import GAP, Timeline
@@ -132,10 +133,12 @@ QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background:#c5d0dd;
 
 
 class Clip:
-    def __init__(self, info) -> None:
+    def __init__(self, info: MediaInfo) -> None:
         self.info, self.mode = info, "keep"
         self.markers, self.selected = [], [False]  # one flag per section
-        self.undo, self.redo, self.preset = [], [], None
+        self.undo: list[tuple[list[float], list[bool]]] = []
+        self.redo: list[tuple[list[float], list[bool]]] = []
+        self.preset: tuple[list[int], int] | None = None
 
     @property
     def ranges(self):
@@ -162,7 +165,7 @@ class EditorPage(QWidget):
         super().__init__(parent)
         self.clips: list[Clip] = []
         self.clip: Clip | None = None
-        self.controller = None
+        self.controller: LibMPVController | None = None
         self._engine_failed = False
         self._jobs: list = []
         self._process: QProcess | None = None
@@ -250,8 +253,10 @@ class EditorPage(QWidget):
         self._clicked_at = 0.0
         self.build_overlay()
         box = card("", left)
-        box.parentWidget().setObjectName("card")
-        self.cut_card = box.parentWidget()
+        cut_card = box.parentWidget()
+        assert isinstance(cut_card, QFrame)
+        cut_card.setObjectName("card")
+        self.cut_card = cut_card
         self._narrow, self._short_labels = False, []
         tools = QHBoxLayout()
         box.addLayout(tools)
@@ -328,6 +333,7 @@ class EditorPage(QWidget):
         columns.setStretchFactor(0, 3)
         columns.setStretchFactor(1, 1)
         tabs = SettingsTabs()
+        self.tabs = tabs
         tabs.tabBar().setExpanding(False)
         tabs.tabBar().setDrawBase(False)  # no stray white line above the tabs
         right.addWidget(tabs, 1)
@@ -340,7 +346,6 @@ class EditorPage(QWidget):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(content)
-            self.tabs = tabs
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             tabs.addTab(scroll, title)
             return layout
@@ -422,9 +427,8 @@ class EditorPage(QWidget):
         box.addWidget(self.value)
         self.compress.currentIndexChanged.connect(lambda *_: self.value.setValue(
             {"quality": 75, "size": 100, "crf": 23}.get(self.compress.currentData(), 0)))
-        for widget in (self.compress, self.value):
-            signal = widget.valueChanged if widget is self.value else widget.currentIndexChanged
-            signal.connect(lambda *_: self.clip and self.refresh())
+        self.compress.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
+        self.value.valueChanged.connect(lambda *_: self.clip and self.refresh())
         for widget in (self.video_codec, self.resolution):
             widget.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
         for layout in (mode_tab, video_tab, audio_tab, compression_tab):
@@ -532,7 +536,8 @@ class EditorPage(QWidget):
             return
         slots = load_slots(self.project_file)
         slot = self._slot if self._slot is not None else pick_slot(slots, keep)
-        data["auto"] = self._slot is None or bool(slots[slot] and slots[slot].get("auto"))
+        saved = slots[slot]
+        data["auto"] = self._slot is None or (saved is not None and bool(saved.get("auto")))
         try:
             save_slot(self.project_file, slot, data)
         except OSError:
@@ -573,7 +578,9 @@ class EditorPage(QWidget):
         try:
             save_slot(self.project_file, slot, data)
             # Saving elsewhere: drop the automatic copy so it is not listed twice.
-            if previous not in (None, slot) and slots[previous] and slots[previous].get("auto"):
+            previous_project = slots[previous] if previous is not None else None
+            if previous is not None and previous != slot and previous_project is not None \
+                    and previous_project.get("auto"):
                 save_slot(self.project_file, previous, None)
         except OSError as exc:
             QMessageBox.warning(self, "Could not save project", str(exc))
@@ -715,7 +722,8 @@ class EditorPage(QWidget):
     def arrange(self) -> None:
         # A preset choice only means something for a batch of two or more videos.
         shown = self.job_mode.currentData() == "batch" and len(self.clips) > 1
-        self.preset.label.setVisible(shown)
+        if self.preset.label is not None:
+            self.preset.label.setVisible(shown)
         self.preset.setVisible(shown)
         self.sync_options()
 
@@ -749,7 +757,8 @@ class EditorPage(QWidget):
             self.compress.setCurrentIndex(self.compress.findData("quality"))
             mode = "quality"
         for widget in (self.video_codec, self.resolution):
-            widget.label.setVisible(not copying)
+            if widget.label is not None:
+                widget.label.setVisible(not copying)
             widget.setVisible(not copying)
         for widget in (self.value_label, self.value):
             widget.setVisible(not copying and not fixed)
@@ -758,7 +767,8 @@ class EditorPage(QWidget):
         sound = not copying and (not self.clips or any(c.info.has_audio for c in self.clips))
         self.tabs.setTabVisible(2, sound)
         lossless = self.audio_codec.currentData() == "flac"
-        self.audio_kbps.label.setVisible(not lossless)
+        if self.audio_kbps.label is not None:
+            self.audio_kbps.label.setVisible(not lossless)
         self.audio_kbps.setVisible(not lossless)
         self.split.setVisible(self.job_mode.currentData() == "single" and len(self.clips) == 1
                               and len(self.clips[0].segments()) > 1)
@@ -772,8 +782,9 @@ class EditorPage(QWidget):
                 self.compress, self.resolution)
 
     def store_preset(self) -> None:
-        if self.clip:
-            self.clip.preset = ([w.currentIndex() for w in self.widgets()], self.value.value())
+        clip = self.clip
+        if clip is not None:
+            clip.preset = ([w.currentIndex() for w in self.widgets()], self.value.value())
 
     def select(self, row: int) -> None:
         clip = self.clips[row] if 0 <= row < len(self.clips) else None
@@ -963,6 +974,8 @@ class EditorPage(QWidget):
             self.toggle_play()
 
     def on_preview_loaded(self) -> None:
+        if self.controller is None:
+            return
         self.controller.pause()
         if self.clip:  # the very first frame is often blank (fade-in)
             try:
@@ -984,20 +997,25 @@ class EditorPage(QWidget):
                 self.controller.seek(seconds, exact=True)
 
     def on_position(self, position: float) -> None:
-        if not self.clip:
+        clip = self.clip
+        controller = self.controller
+        if clip is None:
             return
         self.show_position(position)
-        if self.preview.isChecked() and not self.controller.is_paused:
-            segments = self.clip.segments()
+        if self.preview.isChecked() and controller is not None and not controller.is_paused:
+            segments = clip.segments()
             if not any(a - 0.05 <= position < b for a, b in segments):
                 ahead = [a for a, _ in segments if a > position]
                 if ahead:
-                    self.controller.seek(ahead[0], exact=True)
+                    controller.seek(ahead[0], exact=True)
                 else:
-                    self.controller.pause()
+                    controller.pause()
 
     def show_position(self, position: float) -> None:
-        segments = self.clip.segments()
+        clip = self.clip
+        if clip is None:
+            return
+        segments = clip.segments()
         done = sum(max(0.0, min(position, b) - a) for a, b in segments)
         total = sum(b - a for a, b in segments)
         if not self.result.isSliderDown():
@@ -1007,8 +1025,8 @@ class EditorPage(QWidget):
         self.timeline.follow()
         self.timeline.update()
         if not self.seek_bar.isSliderDown():
-            self.seek_bar.setValue(int(position / self.clip.info.duration * 10000))
-        self.time_label.setText(f"{clock(position)} / {clock(self.clip.info.duration)}")
+            self.seek_bar.setValue(int(position / clip.info.duration * 10000))
+        self.time_label.setText(f"{clock(position)} / {clock(clip.info.duration)}")
 
     # --- cutting ---
     def snapshot(self) -> None:
@@ -1083,12 +1101,17 @@ class EditorPage(QWidget):
 
     def change_mode(self) -> None:
         if self.clip:
-            self.clip.mode = self.timeline.mode = self.mode.currentData()
+            mode = self.mode.currentData()
+            if isinstance(mode, str):
+                self.clip.mode = self.timeline.mode = mode
             self.refresh()
 
     def refresh(self, final: str = "--") -> None:
-        info = self.clip.info
-        kept = sum(b - a for a, b in self.clip.segments())
+        clip = self.clip
+        if clip is None:
+            return
+        info = clip.info
+        kept = sum(b - a for a, b in clip.segments())
         source = Path(info.path)
         size = source.stat().st_size / 1048576 if source.is_file() else 0.0
         ratio = size * kept / info.duration
@@ -1120,7 +1143,7 @@ class EditorPage(QWidget):
         self.sync_options()
 
     # --- export ---
-    def settings(self, clip) -> Settings:
+    def settings(self, clip: Clip) -> Settings:
         custom = self.job_mode.currentData() == "batch" and self.preset.currentData() == "custom"
         indexes, value = clip.preset if custom and clip.preset else (
             [w.currentIndex() for w in self.widgets()], self.value.value())
@@ -1161,16 +1184,19 @@ class EditorPage(QWidget):
             self.start([([self.clip], target)])
 
     def export_sections(self, segments) -> None:
+        clip = self.clip
+        if clip is None:
+            return
         folder = QFileDialog.getExistingDirectory(self, "Save sections into folder")
         if not folder:
             return
-        stem, ext = Path(self.clip.info.path).stem, self.container.currentData()
+        stem, ext = Path(clip.info.path).stem, self.container.currentData()
         jobs, number = [], 0
         for segment in segments:
             number += 1
             while (target := Path(folder) / f"{stem}_part{number}.{ext}").exists():
                 number += 1
-            part = copy(self.clip)
+            part = copy(clip)
             part.segments = lambda piece=segment: [piece]
             jobs.append(([part], target))
         self.start(jobs)
@@ -1239,14 +1265,20 @@ class EditorPage(QWidget):
         process.start(command[0], command[1:])
 
     def read_progress(self) -> None:
-        text = bytes(self._process.readAllStandardOutput()).decode(errors="replace")
+        process = self._process
+        if process is None:
+            return
+        text = bytes(process.readAllStandardOutput().data()).decode(errors="replace")
         for line in text.splitlines():
             key, _, value = line.partition("=")
             if key == "out_time_us" and value.isdigit():
                 self.progress.setValue(min(99, int(int(value) / 1e4 / self._total)))
 
     def read_errors(self) -> None:
-        text = bytes(self._process.readAllStandardError()).decode(errors="replace")
+        process = self._process
+        if process is None:
+            return
+        text = bytes(process.readAllStandardError().data()).decode(errors="replace")
         self._log = (self._log + text)[-1500:]
 
     def job_error(self, error) -> None:

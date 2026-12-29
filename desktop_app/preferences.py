@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QSettings
 
@@ -30,7 +31,7 @@ class Preferences:
     def __init__(self, path: str | Path) -> None:
         self._store = QSettings(str(path), QSettings.Format.IniFormat)
 
-    def get(self, key: str):
+    def get(self, key: str) -> Any:
         default = DEFAULTS[key]
         try:
             return self._store.value(key, default, type=type(default))
