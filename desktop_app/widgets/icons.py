@@ -127,6 +127,20 @@ def _draw(p: QPainter, name: str, ink: QColor) -> None:
     elif name == "plus":
         line((12, 5), (12, 19))
         line((5, 12), (19, 12))
+    elif name == "moon":
+        disc, bite = QPainterPath(), QPainterPath()
+        disc.addEllipse(QPointF(11.5, 12.5), 8.5, 8.5)
+        bite.addEllipse(QPointF(17, 7.5), 7.5, 7.5)
+        p.setBrush(ink)
+        p.drawPath(disc.subtracted(bite))
+    elif name == "sun":
+        p.setBrush(ink)
+        circle(12, 12, 3.8)
+        for start, end in (((12, 2.5), (12, 4.5)), ((12, 19.5), (12, 21.5)),
+                           ((2.5, 12), (4.5, 12)), ((19.5, 12), (21.5, 12)),
+                           ((5.3, 5.3), (6.7, 6.7)), ((17.3, 17.3), (18.7, 18.7)),
+                           ((5.3, 18.7), (6.7, 17.3)), ((17.3, 6.7), (18.7, 5.3))):
+            line(start, end)
     elif name == "settings":
         for y, knob in ((6, 15), (12, 8), (18, 13)):
             line((4, y), (knob - 2.5, y))

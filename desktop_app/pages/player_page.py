@@ -31,7 +31,7 @@ from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
 from desktop_app.widgets.library_dialog import LibraryDialog
-from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, icon
+from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, add_shadow, icon
 from desktop_app.widgets.preferences_dialog import PreferencesDialog
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
@@ -97,9 +97,11 @@ class PlayerPage(QWidget):
     fullscreen_requested = Signal()
     exit_fullscreen_requested = Signal()
     preferences_changed = Signal()
+    screenshot_done = Signal(object, str)  # file, error text ("" when saved)
 
     def __init__(self, parent: QWidget | None = None, state_file: Path | None = None) -> None:
         super().__init__(parent)
+        self.screenshot_done.connect(self._on_screenshot_done)
         self.controller: LibMPVController | None = None
         self.current_file: Path | None = None
         self._engine_start_attempted = False
@@ -279,6 +281,13 @@ class PlayerPage(QWidget):
                        self.speed_button, self.audio_button, self.subtitle_button,
                        self.playlist_button):
             widget.setProperty("pill", True)
+        self.playlist_button.setIcon(icon("playlist", on="#3fe0b0"))  # colour shows "open"
+        for widget in (self.camera_button, self.previous_button, self.back_button,
+                       self.play_button, self.forward_button, self.next_button,
+                       self.mute_button, self.volume_slider, self.speed_button,
+                       self.fullscreen_button, self.audio_button, self.subtitle_button,
+                       self.playlist_button, self.file_label, self.status_label, times):
+            add_shadow(widget)
         self.video_menu = QMenu("Video track", self)
 
         # Keys always reach the shortcuts, never a focused slider or button.
@@ -827,10 +836,16 @@ class PlayerPage(QWidget):
         try:
             pictures = QStandardPaths.writableLocation(
                 QStandardPaths.StandardLocation.PicturesLocation)
-            target = self.video.screenshot(media, controller.position, pictures)
-            self.toast.announce(f"Screenshot saved to {target.parent.name}: {target.name}")
+            target = self.video.screenshot(media, controller.position, pictures,
+                                           self.screenshot_done.emit)
+            self.toast.announce(f"Snapshot taken: {target.parent.name}/{target.name}")
         except Exception as exc:
             self._show_error("Screenshot failed", exc)
+
+    def _on_screenshot_done(self, target: Path, error: str) -> None:
+        if error and not self._shut_down:
+            self.toast.hide()
+            self._show_error("Screenshot failed", RuntimeError(error))
 
     @staticmethod
     def _track_label(track: dict[str, Any]) -> str:

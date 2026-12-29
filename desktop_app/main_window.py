@@ -3,8 +3,8 @@ from __future__ import annotations
 
 
 from PySide6.QtGui import QColor, QLinearGradient, QPainter
-from PySide6.QtCore import QEvent, QObject, Qt
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow,
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
 
 from desktop_app.pages.editor_page import EditorPage
@@ -29,6 +29,17 @@ class _NoWheelChange(QObject):
         return False
 
 
+class _RoundedMenus(QObject):
+    """Menus need a clear, frameless window, or their round corners show as a box."""
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Polish and isinstance(obj, QMenu):
+            obj.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+            obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+            obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        return False
+
+
 class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -41,6 +52,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
 
         self._no_wheel = _NoWheelChange(self)
         QApplication.instance().installEventFilter(self._no_wheel)
+        self._rounded_menus = _RoundedMenus(self)
+        QApplication.instance().installEventFilter(self._rounded_menus)
         self.stack = QStackedWidget(self)
         self.setCentralWidget(self.stack)
 
@@ -119,10 +132,14 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.switch_button.setIcon(icon("scissors"))
         self.settings_button.setIcon(icon("settings", "#1c2430" if theme == "light" else "#eaf0f7"))
         self.update()
-        self.nav_theme.setText("☾" if theme == "light" else "☀")
+        mode, ink = ("moon", "#1c2430") if theme == "light" else ("sun", "#eaf0f7")
+        self.nav_theme.setIcon(icon(mode, ink))
+        self.nav_theme.setIconSize(QSize(18, 18))
         self.nav_theme.setToolTip("Switch to dark mode" if theme == "light" else "Switch to light mode")
         for page in (self.home_page,):
-            page.theme_button.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
+            page.theme_button.setIcon(icon(mode, ink))
+            page.theme_button.setIconSize(QSize(18, 18))
+            page.theme_button.setText("Dark mode" if theme == "light" else "Light mode")
 
 
     def show_about(self) -> None:

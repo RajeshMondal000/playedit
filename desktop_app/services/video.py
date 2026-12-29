@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 from datetime import timedelta
 from pathlib import Path
 
@@ -35,6 +36,7 @@ class VideoService(Service):
         super().__init__(saved)
         self.geometry = dict(self.GEOMETRY)
         self.ab: list[float | None] = [None, None]
+        self._saving: set[Path] = set()  # names taken by snapshots still being written
 
     def apply(self) -> None:
         for name in (*IMAGE, "sharpen", "deinterlace"):
@@ -96,21 +98,35 @@ class VideoService(Service):
         self._set("ab-loop-a", "no")
         self._set("ab-loop-b", "no")
 
-    def screenshot(self, media: Path, position: float, pictures: str = "") -> Path:
+    def screenshot(self, media: Path, position: float, pictures: str, done) -> Path:
+        """Start saving and return at once; done(file, error) is called from another thread."""
         folder = Path(self.state["screenshot_dir"] or pictures or Path.home() / "Pictures")
         folder.mkdir(parents=True, exist_ok=True)
         stamp = str(timedelta(seconds=int(position))).replace(":", "-").zfill(8)
         stem, suffix = f"{Path(media).stem}_{stamp}", self.state["screenshot_format"]
         target, number = folder / f"{stem}.{suffix}", 1
-        while target.exists():
+        while target.exists() or target in self._saving:
             number += 1
             target = folder / f"{stem}_{number}.{suffix}"
+        def finish(failed: bool) -> None:
+            def check() -> None:
+                error = ""
+                try:
+                    if failed or not target.is_file():
+                        grab_frame(media, position, target)
+                except Exception as exc:
+                    error = str(exc)
+                self._saving.discard(target)
+                done(target, error)
+
+            threading.Thread(target=check, daemon=True).start()
+
+        self._saving.add(target)
         try:
-            self.backend.command("screenshot-to-file", str(target), "video")
+            self.backend.screenshot(str(target), finish)
         except Exception:
             logging.warning("libmpv screenshot failed; using FFmpeg", exc_info=True)
-        if not target.is_file():
-            grab_frame(media, position, target)
+            finish(True)
         return target
 
     def diagnostics(self) -> list[tuple[str, str]]:

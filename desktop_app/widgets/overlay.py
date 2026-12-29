@@ -9,8 +9,9 @@ import time
 
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QGraphicsDropShadowEffect, QWidget
 
+from desktop_app.styles import menu_style
 from desktop_app.widgets.icons import icon  # noqa: F401  (re-exported for the pages)
 
 STYLE = """
@@ -21,33 +22,27 @@ QPushButton:hover, QToolButton:hover { background: rgba(255,255,255,40); }
 QPushButton:checked { background: rgba(255,255,255,55); }
 QPushButton:disabled, QToolButton:disabled { color: #777777; background: transparent; }
 QToolButton::menu-indicator { image: none; }
-QMenu { background: #212121; border: 1px solid #3d3d3d; padding: 5px; }
-QMenu::item { padding: 6px 24px; }
-QMenu::item:selected { background: #3d3d3d; }
 QSlider { min-height: 18px; }
 QSlider::groove:horizontal { height: 4px; background: rgba(255,255,255,80); border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #14997a; border-radius: 2px; }
 QSlider::handle:horizontal { background: #14997a; width: 13px; margin: -5px 0; border-radius: 6px; }
 """
 
-# Player only: no shadow, so each control carries its own translucent backing.
-PILL_STYLE = """
-QPushButton[pill="true"], QToolButton[pill="true"], QLabel[pill="true"] {
-    background: rgba(0,0,0,140); border-radius: 8px; }
+# Player only: no boxes behind the controls; a soft shadow keeps them readable.
+PLAIN_STYLE = """
+QPushButton[pill="true"]:hover, QToolButton[pill="true"]:hover { background: rgba(255,255,255,35); }
+QPushButton[pill="true"]:checked { background: transparent; }
+QPushButton[pill="true"]:checked:hover { background: rgba(255,255,255,35); }
 QLabel[pill="true"] { padding: 3px 8px; }
-QFrame#times { background: rgba(0,0,0,140); border-radius: 8px; }
-QPushButton[pill="true"]:hover, QToolButton[pill="true"]:hover { background: rgba(0,0,0,200); }
-QPushButton[pill="true"]:checked { background: rgba(20,153,122,200); }
 """
-MENU_COLORS = {"dark": ("#16202e", "#eaf0f7", "#2a3950"), "light": ("#ffffff", "#1c2430", "#e3e9f1")}
 
 
-def menu_style(theme: str) -> str:
-    back, text, hover = MENU_COLORS.get(theme, MENU_COLORS["dark"])
-    return (f"QMenu {{ background: {back}; color: {text}; border: 1px solid {hover}; padding: 5px; }}"
-            f"QMenu::item {{ padding: 6px 24px; color: {text}; }}"
-            f"QMenu::item:selected {{ background: {hover}; }}"
-            f"QMenu::item:disabled {{ color: #8a94a3; }}")
+def add_shadow(widget: QWidget) -> None:
+    shadow = QGraphicsDropShadowEffect(widget)
+    shadow.setBlurRadius(8)
+    shadow.setOffset(0, 1)
+    shadow.setColor(QColor(0, 0, 0, 230))
+    widget.setGraphicsEffect(shadow)
 
 
 class ControlsOverlay(QWidget):
@@ -71,7 +66,7 @@ class ControlsOverlay(QWidget):
 
     def set_theme(self, theme: str) -> None:
         """The bar stays white-on-video; only its popup menus follow the theme."""
-        self.setStyleSheet(STYLE + ("" if self._shade else PILL_STYLE) + menu_style(theme))
+        self.setStyleSheet(STYLE + ("" if self._shade else PLAIN_STYLE) + menu_style(theme))
 
     def poke(self) -> None:
         """Show the controls for a moment (mouse or keyboard activity)."""

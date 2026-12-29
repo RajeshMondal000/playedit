@@ -64,6 +64,8 @@ class LibMPVController(QObject):
                 input_default_bindings=False, input_vo_keyboard=False,
                 terminal="no", idle="yes", keep_open="yes", vo="gpu",
                 hwdec="auto", osd_level=0, msg_level="all=warn",
+                # Quicker snapshots: light PNG compression, 8-bit.
+                screenshot_png_compression=1, screenshot_high_bit_depth="no",
             )
             self._mpv.register_event_callback(self._on_event)
             for name in OBSERVED:
@@ -256,6 +258,12 @@ class LibMPVController(QObject):
 
     def command(self, *args: Any) -> None:
         self._run(lambda player: player.command(*args))
+
+    def screenshot(self, target: str, done) -> None:
+        """Save the frame without blocking; done(failed) runs on libmpv's thread."""
+        self._run(lambda player: player.command_async(
+            "screenshot-to-file", target, "video",
+            callback=lambda error, _result: done(bool(error))))
 
     # --- cached state ---
     @property
