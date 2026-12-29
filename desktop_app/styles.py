@@ -100,6 +100,24 @@ _LIGHT = {
 }
 
 
+_LIGHT.update({"#0f1115": "#f4f6fa", "#e6e6e6": "#1b2430", "#151922": "#ffffff", "#2a2f3a": "#d3dae6", "#202633": "#ffffff", "#3a4252": "#c3cddd", "#0f0f0f": "#ffffff", "#f1f1f1": "#16202c", "#272727": "#e8ecf3", "#3f3f3f": "#d8deea", "#2d2d2d": "#dbe7f8", "#1f1f1f": "#eef2f8", "#aaaaaa": "#5a687c", "#717171": "#8a94a6", "#34445a": "#c3cddd", "#1c2939": "#eaf2fd", "#202b3a": "#eef2f8", "#35465c": "#c3cddd", "#9eb5d0": "#4a607c", "#83b9f5": "#1f5fae", "#f4f7fc": "#101722", "#a8b5c6": "#4d5b70", "#a5ceff": "#1f5fae", "#3a404b": "#c3cddd"})
+_current = "dark"
+
+
+def color(value: str) -> str:
+    """A dark-theme colour as it should look in the active theme."""
+    return _LIGHT.get(value, value) if _current == "light" else value
+
+
+def themed(css: str) -> str:
+    return re.sub("#[0-9a-f]{6}", lambda m: color(m[0]), css)
+
+
+def set_theme(theme: str) -> None:
+    global _current
+    _current = "light" if theme == "light" else "dark"
+
+
 def stylesheet(theme: str) -> str:
     if theme != "light":
         return APP_STYLESHEET

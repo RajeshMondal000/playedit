@@ -11,12 +11,13 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QListWidgetItem, QScrollArea, QSlider,
+    QCheckBox, QFileDialog, QFrame, QHBoxLayout, QListWidgetItem, QScrollArea, QSlider,
     QLabel, QListWidget, QMenu, QScrollBar, QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QTabWidget, QWidget)
 
 from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
 from desktop_app.runtime import data_dir
+from desktop_app.widgets.option_group import OptionGroup
 from desktop_app.services.projects import load_slots, save_slot
 from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
@@ -42,7 +43,7 @@ QFrame#card QLabel { border:0; }
 QPushButton#blue { background:#2b6cb0; border-radius:5px; padding:7px 11px; font-weight:bold; }
 QPushButton#blue:hover { background:#2c5282; }
 QPushButton#plain { background:#202633; border:1px solid #3a4252; border-radius:4px; padding:5px 10px; }
-QComboBox, QSpinBox, QListWidget { background:#202633; border:1px solid #3a4252; border-radius:4px; padding:3px; }
+QSpinBox, QListWidget { background:#202633; border:1px solid #3a4252; border-radius:4px; padding:3px; }
 QSlider::groove:horizontal { height:6px; background:#2a2f3a; border-radius:3px; }
 QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; background:#4ea7ff; }
 QScrollArea { border:0; }
@@ -51,6 +52,9 @@ QTabBar::tab { background:#151922; padding:9px 6px; border:0; border-bottom:2px 
 QSplitter::handle:horizontal { background:#2a2f3a; margin:0 3px; }
 QPushButton::menu-indicator { image:none; }
 QTabBar::tab:selected { border-bottom:2px solid #4ea7ff; font-weight:bold; }
+QPushButton#blue { color:#ffffff; }
+QPushButton#option { background:#202633; border:1px solid #3a4252; border-radius:5px; padding:6px 8px; }
+QPushButton#option:checked { background:#2b6cb0; border:1px solid #4ea7ff; color:#ffffff; }
 """
 
 
@@ -78,6 +82,7 @@ class Clip:
 class EditorPage(QWidget):
     home_requested = Signal()
     player_requested = Signal()
+    theme_requested = Signal()
     open_in_player = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -107,12 +112,13 @@ class EditorPage(QWidget):
             column.addWidget(box)
             return layout
 
-        def combo(label, items, layout):
-            widget = QComboBox()
+        def combo(label, items, layout, columns=2):
+            widget = OptionGroup(columns)
             for text, value in items:
                 widget.addItem(text, value)
             if label:
-                layout.addWidget(QLabel(label))
+                widget.label = QLabel(label)
+                layout.addWidget(widget.label)
             layout.addWidget(widget)
             return widget
 
@@ -145,6 +151,7 @@ class EditorPage(QWidget):
         button("⌂  Home", self.home_requested.emit, bar, "plain")
         button("▶  Player", self.player_requested.emit, bar)
         bar.addStretch(1)
+        self.theme_button = button("", self.theme_requested.emit, bar, "plain")
         button("Add Video", self.add_dialog, bar)
         self.project_button = QPushButton("Project ▾")
         self.project_button.setObjectName("blue")
@@ -266,14 +273,14 @@ class EditorPage(QWidget):
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         info_tab.addWidget(self.details)
         info_tab.addStretch(1)
-        self.job_mode = combo("Mode:", [("Single / Merge", "single"), ("Batch processing", "batch")], mode_tab)
+        self.job_mode = combo("Mode:", [("Single / Merge", "single"), ("Batch processing", "batch")], mode_tab, 1)
         upload = card("Upload Video", mode_tab)
         button("Choose Files", self.add_dialog, upload, "plain")
         self.info_label = QLabel("No file chosen")
         self.info_label.setWordWrap(True)
         upload.addWidget(self.info_label)
         self.preset = combo("Batch preset:", [("Single preset (all videos)", "single"),
-                                              ("Custom per video", "custom")], upload)
+                                              ("Custom per video", "custom")], upload, 1)
         self.split = QCheckBox("Save kept sections as separate files")
         mode_tab.addWidget(self.split)
         box = card("", video_tab)
@@ -282,17 +289,17 @@ class EditorPage(QWidget):
             ("VP9", "libvpx-vp9"), ("AV1", "libaom-av1"), ("ProRes", "prores_ks"),
             ("DNxHD / DNxHR", "dnxhd")], box)
         self.container = combo("Container:", [(x.upper() if x != "webm" else "WebM", x)
-                                              for x in ("mp4", "mov", "webm", "mkv")], box)
+                                              for x in ("mp4", "mov", "webm", "mkv")], box, 4)
         box = card("", audio_tab)
         self.audio_codec = combo("Audio codec:", [
             ("AAC", "aac"), ("MP3", "libmp3lame"), ("Opus", "libopus"),
             ("Vorbis", "libvorbis"), ("FLAC (lossless)", "flac")], box)
         self.audio_kbps = combo("Audio bitrate:", [("Original (source)", 0)] + [
-            (f"{n} kbps", n) for n in (32, 64, 96, 128, 160, 192, 256, 320)], box)
+            (f"{n} kbps", n) for n in (32, 64, 96, 128, 160, 192, 256, 320)], box, 3)
         box = card("", compression_tab)
         self.compress = combo("Mode:", [
             ("Copy (no re-encode)", "copy"), ("Quality % (higher is better)", "quality"),
-            ("Target File Size (MB)", "size"), ("Advanced: CRF", "crf")], box)
+            ("Target File Size (MB)", "size"), ("Advanced: CRF", "crf")], box, 1)
         self.compress.setCurrentIndex(1)
         self.resolution = combo("Resolution:", [("Original", 0)] + [
             (f"{w}x{h} ({h}p)", h) for w, h in
@@ -443,6 +450,7 @@ class EditorPage(QWidget):
         self.clip = None
         self.clips.clear()
         self.list.clear()
+        self.arrange()
         saved = {c["path"]: c for c in project["clips"]}
         missing = [p for p in saved if not Path(p).is_file()]
         self.add_files([p for p in saved if p not in missing],
@@ -501,6 +509,7 @@ class EditorPage(QWidget):
         item = QListWidgetItem(QIcon(image), path.name)
         item.setData(Qt.ItemDataRole.UserRole, self.clips[-1])
         self.list.addItem(item)
+        self.arrange()
         if self.list.currentRow() < 0:
             self.list.setCurrentRow(len(self.clips) - 1)
 
@@ -534,10 +543,14 @@ class EditorPage(QWidget):
             self.clip = None
             del self.clips[row]
             self.list.takeItem(row)
+            self.arrange()
             self.select(self.list.currentRow())
 
     def arrange(self) -> None:
-        self.preset.setEnabled(self.job_mode.currentData() == "batch")
+        # A preset choice only means something for a batch of two or more videos.
+        shown = self.job_mode.currentData() == "batch" and len(self.clips) > 1
+        self.preset.label.setVisible(shown)
+        self.preset.setVisible(shown)
 
     def reordered(self) -> None:
         self.clips = [self.list.item(i).data(Qt.ItemDataRole.UserRole)

@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, Q
                                QListWidgetItem, QMenu, QStyle, QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
 
+from desktop_app.styles import color
+
 from desktop_app.runtime import find_tool
 
 
@@ -82,7 +84,7 @@ class _Card(QStyledItemDelegate):
         back = "#2d2d2d" if current or selected else "#1f1f1f" if hover else None
         p.setPen(Qt.PenStyle.NoPen)
         if back:
-            p.setBrush(QColor(back))
+            p.setBrush(QColor(color(back)))
             p.drawRoundedRect(card, 10, 10)
         if current:
             p.setBrush(QColor("#ff0033"))
@@ -92,7 +94,7 @@ class _Card(QStyledItemDelegate):
         clip = QPainterPath()
         clip.addRoundedRect(box, 7, 7)
         p.setClipPath(clip)
-        p.fillRect(box, QColor("#272727"))
+        p.fillRect(box, QColor(color("#272727")))
         image = index.data(THUMB)
         if image is not None and not image.isNull():
             scaled = image.size().scaled(box.size(), Qt.AspectRatioMode.KeepAspectRatio)
@@ -100,7 +102,7 @@ class _Card(QStyledItemDelegate):
             target.moveCenter(box.center())
             p.drawPixmap(target, image)
         else:
-            p.setPen(QColor("#717171"))
+            p.setPen(QColor(color("#717171")))
             p.drawText(box, Qt.AlignmentFlag.AlignCenter, "▶")
         font = QFont(option.font)
         font.setPointSizeF(8)
@@ -126,7 +128,7 @@ class _Card(QStyledItemDelegate):
         lines = [name[:cut]]
         if cut < len(name):
             lines.append(metrics.elidedText(name[cut:], Qt.TextElideMode.ElideMiddle, width))
-        p.setPen(QColor("#f1f1f1"))
+        p.setPen(QColor(color("#f1f1f1")))
         y = card.top() + 8
         for line in lines:
             p.drawText(QRect(left, y, width, 18), Qt.AlignmentFlag.AlignVCenter, line)
@@ -135,7 +137,7 @@ class _Card(QStyledItemDelegate):
         font.setPointSizeF(8.5)
         p.setFont(font)
         detail = index.data(DETAIL)
-        p.setPen(QColor("#ff6b6b" if detail == "Missing file" else "#aaaaaa"))
+        p.setPen(QColor(color("#ff6b6b" if detail == "Missing file" else "#aaaaaa")))
         p.drawText(QRect(left, y + 2, width, 16), Qt.AlignmentFlag.AlignVCenter, detail)
         p.restore()
 

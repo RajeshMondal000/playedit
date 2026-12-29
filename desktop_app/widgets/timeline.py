@@ -9,6 +9,8 @@ from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
+from desktop_app.styles import color
+
 GAP = 0.1  # seconds between markers
 MIN_SPAN = 1.0  # most zoomed-in view
 TICKS = (0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600)
@@ -93,7 +95,7 @@ class Timeline(QWidget):
         bounds = [0.0, *self.markers, self.duration]
         for i, chosen in enumerate(self.selected):
             box = QRectF(self._x(bounds[i]), 30, self._x(bounds[i + 1]) - self._x(bounds[i]), 30)
-            p.fillRect(box, QColor("#2fa84f" if chosen else "#3a404b"))
+            p.fillRect(box, QColor(color("#2fa84f" if chosen else "#3a404b")))
             if chosen:
                 p.setPen(QPen(QColor("#ffffff"), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)

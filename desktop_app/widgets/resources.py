@@ -9,6 +9,8 @@ from PySide6.QtCore import QPointF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
+from desktop_app.styles import color as shade
+
 try:
     import psutil
 except ImportError:  # optional: the rest of the app works without it
@@ -80,7 +82,7 @@ class Graph(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         w, h = self.width() - 1, self.height() - 1
-        painter.setPen(QColor("#2a2f3a"))
+        painter.setPen(QColor(shade("#2a2f3a")))
         for i in range(1, 4):
             painter.drawLine(0, h * i // 4, w, h * i // 4)
         for i in range(1, 6):

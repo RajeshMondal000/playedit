@@ -9,7 +9,8 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxL
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
-from desktop_app.styles import stylesheet
+from desktop_app.widgets.overlay import ControlsOverlay
+from desktop_app.styles import set_theme, stylesheet, themed
 
 
 class _NoWheelChange(QObject):
@@ -55,6 +56,8 @@ class MainWindow(QMainWindow):
         self._create_menus()
         self._create_nav_buttons()
         self.player_page.preferences_changed.connect(self.apply_theme)
+        self.home_page.theme_requested.connect(self.toggle_theme)
+        self.editor_page.theme_requested.connect(self.toggle_theme)
         self.apply_theme()
         geometry = self.player_page.preferences.blob("geometry")
         if geometry:
@@ -203,9 +206,26 @@ class MainWindow(QMainWindow):
         else:
             self.edit_current()
 
+    def toggle_theme(self) -> None:
+        preferences = self.player_page.preferences
+        preferences.set("theme", "dark" if preferences.get("theme") == "light" else "light")
+        preferences.sync()
+        self.apply_theme()
+
     def apply_theme(self) -> None:
-        QApplication.instance().setStyleSheet(
-            stylesheet(self.player_page.preferences.get("theme")))
+        theme = self.player_page.preferences.get("theme")
+        set_theme(theme)
+        QApplication.instance().setStyleSheet(stylesheet(theme))
+        for widget in (self, *self.findChildren(QWidget)):
+            if isinstance(widget.window(), ControlsOverlay):
+                continue  # controls on top of the video stay dark
+            original = widget.property("darkStyle") or widget.styleSheet()
+            if original:
+                widget.setProperty("darkStyle", original)
+                widget.setStyleSheet(themed(original))
+            widget.update()
+        for page in (self.home_page, self.editor_page):
+            page.theme_button.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
 
     def show_home(self) -> None:
         self._leave_player()

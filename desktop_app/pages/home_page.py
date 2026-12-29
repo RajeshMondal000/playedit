@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QFrame,
+    QPushButton, QFrame,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
@@ -160,6 +160,7 @@ class DestinationCard(QFrame):
 class HomePage(QWidget):
     open_player_requested = Signal()
     open_editor_requested = Signal()
+    theme_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -191,6 +192,9 @@ class HomePage(QWidget):
         version.setObjectName("muted")
         version.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         header.addWidget(version)
+        self.theme_button = QPushButton()
+        self.theme_button.clicked.connect(lambda _=False: self.theme_requested.emit())
+        header.addWidget(self.theme_button, 0, Qt.AlignmentFlag.AlignTop)
         root.addLayout(header)
 
         section_title = QLabel("Choose where you want to start")
