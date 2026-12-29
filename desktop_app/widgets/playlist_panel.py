@@ -24,6 +24,7 @@ def dropped_paths(event) -> list[str]:
 class _List(QListWidget):
     reordered = Signal(list)
     files_dropped = Signal(list)
+    delete_requested = Signal(int)
 
     def event(self, event):
         # Keep arrow keys for list navigation instead of the volume shortcuts.
@@ -32,6 +33,19 @@ class _List(QListWidget):
             event.accept()
             return True
         return super().event(event)
+
+    @staticmethod
+    def delete_rect(rect: QRect) -> QRect:
+        return QRect(rect.right() - 30, rect.center().y() - 12, 24, 24)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        item = self.itemAt(event.position().toPoint())
+        if item is not None and event.button() == Qt.MouseButton.LeftButton:
+            if self.delete_rect(self.visualItemRect(item)).contains(event.position().toPoint()):
+                self.delete_requested.emit(self.row(item))
+                event.accept()
+                return
+        super().mousePressEvent(event)
 
     def dragEnterEvent(self, event):  # noqa: N802
         if event.mimeData().hasUrls():
@@ -118,7 +132,7 @@ class _Card(QStyledItemDelegate):
         p.setClipping(False)
 
         left = box.right() + 10
-        width = card.right() - left - 6
+        width = card.right() - left - 38
         font.setPointSizeF(9.5)
         font.setBold(True)
         p.setFont(font)
@@ -140,6 +154,22 @@ class _Card(QStyledItemDelegate):
         detail = index.data(DETAIL)
         p.setPen(QColor(color("#ff6b6b" if detail == "Missing file" else "#aaaaaa")))
         p.drawText(QRect(left, y + 2, width, 16), Qt.AlignmentFlag.AlignVCenter, detail)
+
+        remove = _List.delete_rect(card)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(150, 48, 48, 205))
+        p.drawEllipse(remove)
+        p.setPen(QColor("#ffffff"))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRect(remove.left() + 7, remove.top() + 8, 10, 10), 1, 1)
+        p.drawLine(remove.left() + 6, remove.top() + 6,
+                   remove.right() - 5, remove.top() + 6)
+        p.drawLine(remove.left() + 9, remove.top() + 4,
+                   remove.right() - 8, remove.top() + 4)
+        p.drawLine(remove.left() + 10, remove.top() + 10,
+                   remove.left() + 10, remove.bottom() - 4)
+        p.drawLine(remove.left() + 14, remove.top() + 10,
+                   remove.left() + 14, remove.bottom() - 4)
         p.restore()
 
 
@@ -176,23 +206,28 @@ class PlaylistPanel(QFrame):
             row.addWidget(widget)
             return widget
 
-        tool("✕", "Close playlist", header).clicked.connect(lambda _=False: self.close_requested.emit())
+        add = tool("+ Add", "Add media", header)
+        add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        add_menu = QMenu(add)
+        add_menu.addAction("Add files…").triggered.connect(self.add_files_requested)
+        add_menu.addAction("Add folder…").triggered.connect(self.add_folder_requested)
+        add.setMenu(add_menu)
+
         self.title = QLabel("Playlist")
         self.title.setStyleSheet("font-size: 12pt; font-weight: 700;")
+        self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self.title, 1)
-        for text, tip, entries in (
-                ("＋ Add", "Add media", (("Add files…", self.add_files_requested.emit),
-                                        ("Add folder…", self.add_folder_requested.emit))),
-                ("⋯", "Playlist options", (("Load playlist…", self.load_requested.emit),
-                                           ("Save playlist…", self.save_requested.emit),
-                                           ("Remove selected", self._remove_selected),
-                                           ("Clear all", self.clear_requested.emit)))):
-            button = tool(text, tip, header)
-            button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = QMenu(button)
-            for label, slot in entries:
-                menu.addAction(label).triggered.connect(lambda _=False, run=slot: run())
-            button.setMenu(menu)
+        close = tool("×", "Close playlist", header)
+        close.clicked.connect(lambda _=False: self.close_requested.emit())
+
+        options = QMenu(self.title)
+        options.addAction("Load playlist…").triggered.connect(self.load_requested)
+        options.addAction("Save playlist…").triggered.connect(self.save_requested)
+        options.addSeparator()
+        options.addAction("Clear all", self.clear_requested)
+        self.title.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.title.customContextMenuRequested.connect(
+            lambda point: options.exec(self.title.mapToGlobal(point)))
 
         self.list = _List()
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -206,6 +241,7 @@ class PlaylistPanel(QFrame):
             lambda item: self.play_requested.emit(self.list.row(item)))
         self.list.reordered.connect(self.reorder_requested)
         self.list.files_dropped.connect(self.files_dropped)
+        self.list.delete_requested.connect(lambda row: self.remove_requested.emit([row]))
         layout.addWidget(self.list, 1)
 
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.list)

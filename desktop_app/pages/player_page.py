@@ -226,11 +226,15 @@ class PlayerPage(QWidget):
         self.audio_menu.setTitle("Audio Track")
         self.subtitle_button, self.subtitle_menu = menu_button("CC", "Subtitles")
         self.subtitle_menu.setTitle("Subtitle Track")
-        _, gear = menu_button("settings", "Settings")
-        speed_menu = gear.addMenu("Playback speed")
+        self.camera_button = button("camera", self.take_screenshot, "Take snapshot (C)")
+        self.speed_button = QToolButton()
+        self.speed_button.setText(self.speed_combo.currentText())
+        self.speed_button.setToolTip("Playback speed")
+        self.speed_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        speed_menu = QMenu(self.speed_button)
+        self.speed_button.setMenu(speed_menu)
+        row.addWidget(self.speed_button)
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
-        gear.addAction("Audio, video and subtitle settings…").triggered.connect(
-            lambda _=False: self.show_settings())
         self.playlist_button = button("playlist", lambda: None, "Playlist")
         self.playlist_button.setCheckable(True)
         self.playlist_button.setChecked(True)
@@ -310,7 +314,8 @@ class PlayerPage(QWidget):
 
     def _set_media_controls_enabled(self, enabled: bool) -> None:
         for widget in (self.back_button, self.forward_button,
-                       self.audio_button, self.subtitle_button, self.seek_slider):
+                       self.audio_button, self.subtitle_button, self.camera_button,
+                       self.seek_slider):
             widget.setEnabled(enabled)
 
     def _set_state(self, state: str, detail: str = "") -> None:
@@ -551,6 +556,7 @@ class PlayerPage(QWidget):
             self._show_error("Seek failed", exc)
 
     def change_speed(self, text: str) -> None:
+        self.speed_button.setText(text)
         if self.controller is None:
             return
         try:

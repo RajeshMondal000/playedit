@@ -280,12 +280,9 @@ class HomePage(QWidget):
 
         top = QHBoxLayout()
         top.addStretch(1)
-        version = QLabel("DESKTOP PREVIEW  ·  0.1.0")
-        version.setObjectName("muted")
         self.theme_button = QPushButton()
         self.theme_button.setObjectName("theme")
         self.theme_button.clicked.connect(lambda *_: self.theme_requested.emit())
-        top.addWidget(version)
         top.addWidget(self.theme_button)
         top.addWidget(WindowButtons())
         root.addLayout(top)

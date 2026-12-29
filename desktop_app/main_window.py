@@ -222,13 +222,12 @@ class MainWindow(QMainWindow):
         self.switch_button = make("✂  Edit Video", self._switch_page, "", "accent")
         self.settings_button = make("⚙\ufe0e  Settings", self.player_page.show_preferences)
         self.nav_theme = make("", self.toggle_theme, "", "icon")
-        self.version_pill = QLabel("DESKTOP PREVIEW · 0.1.0")
         self.tail = QWidget()
         end = QHBoxLayout(self.tail)
         end.setContentsMargins(0, 0, 0, 0)
         end.setSpacing(8)
         end.addStretch(1)
-        for widget in (self.nav_theme, self.version_pill, WindowButtons()):
+        for widget in (self.nav_theme, WindowButtons()):
             end.addWidget(widget)
         line.addWidget(self.tail)
         self.editor_page.surface.installEventFilter(self)
@@ -338,8 +337,7 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
-        if hasattr(self, "version_pill"):
-            self._align_header()
+        self._align_header()
 
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()
@@ -366,13 +364,10 @@ class MainWindow(QMainWindow):
         self.switch_button.setToolTip("Edit Video")
         self.settings_button.setText("⚙\ufe0e" if narrow else "⚙\ufe0e  Settings")
         self.settings_button.setToolTip("Settings")
-        self.version_pill.setVisible(self.width() >= 1300)
         if editor:
             surface = self.editor_page.surface
             right = self.top.mapFromGlobal(surface.mapToGlobal(QPoint(surface.width(), 0))).x()
             width = self.top.width() - right - 14  # header margin + spacing
-            # hide the version label if the settings column is too narrow for it
-            self.version_pill.setVisible(width >= 340)
             width = max(180, min(width, self.top.width() // 2))
             self.tail.setMinimumWidth(width)
         self.tail.setMaximumWidth(width)

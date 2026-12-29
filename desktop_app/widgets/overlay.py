@@ -76,6 +76,13 @@ def icon(name: str) -> QIcon:
     elif name == "playlist":
         for y in (6, 12, 18):
             line((4, y), (14 if y == 18 else 20, y))
+    elif name == "camera":
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(3, 7, 18, 14), 2, 2)
+        fill((7, 7), (9, 4), (15, 4), (17, 7))
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QRectF(9, 10, 6, 6))
     elif name == "settings":
         p.setPen(QPen(white, 3, Qt.PenStyle.DotLine))
         p.drawEllipse(QRectF(4, 4, 16, 16))
