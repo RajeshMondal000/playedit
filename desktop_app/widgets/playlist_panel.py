@@ -56,7 +56,8 @@ class _List(QListWidget):
 
 
 PANEL_STYLE = """
-QFrame#playlist, QFrame#playlist QLabel { background: #0f0f0f; color: #f1f1f1; }
+QFrame#playlist { background: #0f0f0f; }
+QFrame#playlist QLabel { background: transparent; color: #f1f1f1; }
 QFrame#playlist QListWidget { background: #0f0f0f; border: none; padding: 0; }
 QFrame#playlist QToolButton { background: #272727; color: #f1f1f1; border: none;
     border-radius: 15px; padding: 0 10px; min-height: 30px; min-width: 12px; font-weight: 600; }

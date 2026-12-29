@@ -38,11 +38,12 @@ def clock(seconds: float) -> str:
 
 STYLE = """
 QWidget { background:#101413; color:#e6e6e6; font-family:Arial; }
-QFrame#card, QFrame#card QLabel { background:#17201d; }
+QFrame#card { background:#17201d; }
+QFrame#card QLabel { background:transparent; }
 QFrame#card { border:1px solid #2c3834; border-radius:6px; }
 QFrame#card QLabel { border:0; }
-QPushButton#blue { background:#f5852f; border-radius:5px; padding:7px 11px; font-weight:bold; }
-QPushButton#blue:hover { background:#d96f1c; }
+QPushButton#blue { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); border-radius:5px; padding:7px 11px; font-weight:bold; }
+QPushButton#blue:hover { background:#cf5f0d; }
 QPushButton#plain { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:5px 10px; }
 QSpinBox, QListWidget { background:#22312c; border:1px solid #3d4f4a; border-radius:4px; padding:3px; }
 QSlider::groove:horizontal { height:6px; background:#2c3834; border-radius:3px; }
@@ -54,8 +55,10 @@ QSplitter::handle:horizontal { background:#2c3834; margin:0 3px; }
 QPushButton::menu-indicator { image:none; }
 QTabBar::tab:selected { border-bottom:2px solid #f5852f; font-weight:bold; }
 QPushButton#blue { color:#ffffff; }
+QDialog { background:#111a17; }
+QComboBox QAbstractItemView { background:#1e2e29; }
 QPushButton#option { background:#22312c; border:1px solid #3d4f4a; border-radius:5px; padding:6px 8px; }
-QPushButton#option:checked { background:#f5852f; border:1px solid #f5852f; color:#ffffff; }
+QPushButton#option:checked { background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); border:1px solid #f5852f; color:#ffffff; }
 """
 
 

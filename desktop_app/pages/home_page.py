@@ -46,8 +46,8 @@ STYLE = """
 #home QPushButton#chip:hover {{ border-color: {orange}; }}
 #home QPushButton#play, #home QPushButton#edit {{ color: white; border: none; border-radius: 8px;
     padding: 10px; font-weight: 700; }}
-#home QPushButton#play {{ background: {green}; }}
-#home QPushButton#edit {{ background: {orange}; }}
+#home QPushButton#play {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0f8f6c, stop:1 #1fb58a); }}
+#home QPushButton#edit {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); }}
 #home QToolButton {{ background: {chip}; border: 1px solid {line}; border-radius: 8px; padding: 0; }}
 #home QToolButton:hover, #home QToolButton:focus, #home QPushButton:focus {{ border: 2px solid {text}; }}
 """

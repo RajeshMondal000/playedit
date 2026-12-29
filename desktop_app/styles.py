@@ -4,8 +4,8 @@ import re
 from desktop_app.runtime import bundle_root
 
 APP_STYLESHEET = r"""
-QMainWindow, QWidget {
-    background: #111a17;
+QWidget {
+    background: transparent;
     color: #eaf3f0;
     font-family: "Segoe UI";
     font-size: 10pt;
@@ -25,7 +25,7 @@ QMenu {
     padding: 5px;
 }
 QMenu::item { padding: 7px 26px 7px 12px; border-radius: 4px; }
-QMenu::item:selected { background: #1d6756; }
+QMenu::item:selected { background: #13805f; color: #ffffff; }
 QPushButton, QToolButton, QComboBox {
     background: #233530;
     color: #eaf3f0;
@@ -38,18 +38,18 @@ QPushButton:hover, QToolButton:hover, QComboBox:hover { background: #2e4941; }
 QPushButton:pressed, QToolButton:pressed { background: #1a2e28; }
 QPushButton:disabled, QToolButton:disabled { color: #6d837c; background: #1c2824; }
 QPushButton#primaryButton {
-    background: #19876e;
-    border-color: #1aa585;
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0f8f6c, stop:1 #1fb58a);
+    border-color: #1fb58a;
     color: #ffffff;
     font-weight: 650;
 }
-QPushButton#primaryButton:hover { background: #1b9e7f; }
+QPushButton#primaryButton:hover { background: #17a87e; }
 QPushButton#secondaryButton { background: #1d2b27; }
 QLabel#brandTitle { color: #f6faf9; font-size: 25pt; font-weight: 750; letter-spacing: 1px; }
 QLabel#pageTitle { color: #f3f9f7; font-size: 19pt; font-weight: 700; }
 QLabel#sectionTitle { color: #eaf3f0; font-size: 12pt; font-weight: 650; }
 QLabel#muted { color: #95afa7; }
-QLabel#eyebrow { color: #1bdcaf; font-size: 9pt; font-weight: 700; letter-spacing: 1.5px; }
+QLabel#eyebrow { color: #1fb58a; font-size: 9pt; font-weight: 700; letter-spacing: 1.5px; }
 QLabel#fileLabel { color: #e8f4f0; font-weight: 650; }
 QLabel#timeLabel { color: #cadcd7; font-family: Consolas; font-size: 9pt; min-width: 76px; }
 QFrame#surfaceCard {
@@ -68,7 +68,7 @@ QFrame#heroAccent {
     border-radius: 16px;
 }
 QSlider::groove:horizontal { height: 5px; background: #344b44; border-radius: 2px; }
-QSlider::sub-page:horizontal { background: #18bf98; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #1fb58a; border-radius: 2px; }
 QSlider::handle:horizontal {
     background: #f5fefb;
     border: 1px solid #1bdbae;
@@ -79,11 +79,12 @@ QSlider::handle:horizontal {
 QComboBox QAbstractItemView {
     background: #1e2e29;
     color: #eaf3f0;
-    selection-background-color: #1d6756;
+    selection-background-color: #13805f;
+    selection-color: #ffffff;
     border: 1px solid #3a554d;
 }
 QPushButton#transport { padding: 8px 9px; }
-QPushButton:checked { background: #1d6756; border-color: #18bf98; }
+QPushButton:checked { background: #13805f; color: #ffffff; border-color: #1fb58a; }
 QListWidget { background: #16211e; border: 1px solid #2f4740; border-radius: 10px; padding: 4px; }
 QListWidget::item { padding: 6px; border-radius: 6px; }
 QListWidget::item:selected { background: #2b473f; }
@@ -91,24 +92,14 @@ QFrame#videoSurface[fullscreen="true"] { border: none; border-radius: 0; backgro
 QStatusBar { background: #16211e; color: #97ada6; border-top: 1px solid #2a403a; }
 """
 
-_LIGHT = {
-    "#111a17": "#f5f9f8", "#eaf3f0": "#1e2d29", "#16211e": "#ffffff", "#deede8": "#1e2d29",
-    "#2a403a": "#d5e4df", "#2b463e": "#dff4ee", "#1d2d28": "#ffffff", "#38524a": "#c6dad4",
-    "#233530": "#ffffff", "#3a554d": "#c6dad4", "#2e4941": "#e9f8f4", "#1a2e28": "#d9f1ea",
-    "#6d837c": "#9db2ac", "#1c2824": "#edf3f1", "#1d2b27": "#ffffff", "#f6faf9": "#12201c",
-    "#f3f9f7": "#12201c", "#eaf3f0": "#1e2d29", "#95afa7": "#5e7870", "#e8f4f0": "#1e2d29",
-    "#cadcd7": "#3f5750", "#1a2924": "#ffffff", "#2f4740": "#d5e4df", "#204036": "#e6f9f3",
-    "#344b44": "#cfe0db", "#1e2e29": "#ffffff", "#2b473f": "#dff4ee", "#97ada6": "#5e7870",
-}
-
-
-_LIGHT.update({"#101413": "#f5f9f8", "#e6e6e6": "#1e2d29", "#17201d": "#ffffff", "#2c3834": "#d5e4df", "#22312c": "#ffffff", "#3d4f4a": "#c6dad4", "#0f0f0f": "#ffffff", "#f1f1f1": "#192924", "#272727": "#e9f2ef", "#3f3f3f": "#dae8e4", "#2d2d2d": "#dff4ee", "#1f1f1f": "#eff7f4", "#aaaaaa": "#5e7870", "#717171": "#8da39c", "#39554d": "#c6dad4", "#20352f": "#ecfbf6", "#233731": "#eff7f4", "#3a574e": "#c6dad4", "#a4cabe": "#50766b", "#1de3b5": "#157660", "#f5fbf9": "#12201c", "#acc2bc": "#516c64", "#b0f4e0": "#157660", "#3c4945": "#c6dad4"})
+GRADIENTS = {"dark": ("#122635", "#0f1626", "#30201c"), "light": ("#dcf4eb", "#f6f2e8", "#fde2cf")}
+_THEMES = {'dark': {'#111a17': '#121c2a', '#eaf3f0': '#eef5f4', '#deede8': '#eef5f4', '#f6faf9': '#eef5f4', '#f3f9f7': '#eef5f4', '#e8f4f0': '#eef5f4', '#e6e6e6': '#eef5f4', '#f1f1f1': '#eef5f4', '#f5fbf9': '#eef5f4', '#95afa7': '#a5b6bb', '#cadcd7': '#a5b6bb', '#97ada6': '#a5b6bb', '#aaaaaa': '#a5b6bb', '#acc2bc': '#a5b6bb', '#a4cabe': '#a5b6bb', '#6d837c': '#66767d', '#717171': '#66767d', '#16211e': 'rgba(255,255,255,12)', '#1a2924': 'rgba(255,255,255,12)', '#17201d': 'rgba(255,255,255,12)', '#0f0f0f': 'rgba(255,255,255,12)', '#233530': 'rgba(255,255,255,22)', '#22312c': 'rgba(255,255,255,22)', '#1d2b27': 'rgba(255,255,255,22)', '#1c2824': 'rgba(255,255,255,22)', '#204036': 'rgba(255,255,255,22)', '#20352f': 'rgba(255,255,255,22)', '#233731': 'rgba(255,255,255,22)', '#2e4941': 'rgba(70,200,160,55)', '#1a2e28': 'rgba(70,200,160,55)', '#2b463e': 'rgba(70,200,160,55)', '#3f3f3f': 'rgba(70,200,160,55)', '#2b473f': 'rgba(70,200,160,55)', '#2a403a': 'rgba(255,255,255,38)', '#2f4740': 'rgba(255,255,255,38)', '#3a554d': 'rgba(255,255,255,38)', '#38524a': 'rgba(255,255,255,38)', '#3d4f4a': 'rgba(255,255,255,38)', '#39554d': 'rgba(255,255,255,38)', '#3a574e': 'rgba(255,255,255,38)', '#2c3834': '#34454f', '#3c4945': '#34454f', '#344b44': '#34454f', '#1d2d28': '#172433', '#1e2e29': '#172433', '#1de3b5': '#4fdcb0', '#b0f4e0': '#4fdcb0', '#2d2d2d': '#22323f', '#1f1f1f': '#22323f', '#272727': '#22323f', '#101413': 'transparent'}, 'light': {'#111a17': '#f4f3ea', '#eaf3f0': '#17241f', '#deede8': '#17241f', '#f6faf9': '#17241f', '#f3f9f7': '#17241f', '#e8f4f0': '#17241f', '#e6e6e6': '#17241f', '#f1f1f1': '#17241f', '#f5fbf9': '#17241f', '#95afa7': '#4f665f', '#cadcd7': '#4f665f', '#97ada6': '#4f665f', '#aaaaaa': '#4f665f', '#acc2bc': '#4f665f', '#a4cabe': '#4f665f', '#6d837c': '#93a59f', '#717171': '#93a59f', '#16211e': 'rgba(255,255,255,140)', '#1a2924': 'rgba(255,255,255,140)', '#17201d': 'rgba(255,255,255,140)', '#0f0f0f': 'rgba(255,255,255,140)', '#233530': 'rgba(255,255,255,195)', '#22312c': 'rgba(255,255,255,195)', '#1d2b27': 'rgba(255,255,255,195)', '#1c2824': 'rgba(255,255,255,195)', '#204036': 'rgba(255,255,255,195)', '#20352f': 'rgba(255,255,255,195)', '#233731': 'rgba(255,255,255,195)', '#2e4941': 'rgba(23,168,122,50)', '#1a2e28': 'rgba(23,168,122,50)', '#2b463e': 'rgba(23,168,122,50)', '#3f3f3f': 'rgba(23,168,122,50)', '#2b473f': 'rgba(23,168,122,50)', '#2a403a': 'rgba(30,80,65,55)', '#2f4740': 'rgba(30,80,65,55)', '#3a554d': 'rgba(30,80,65,55)', '#38524a': 'rgba(30,80,65,55)', '#3d4f4a': 'rgba(30,80,65,55)', '#39554d': 'rgba(30,80,65,55)', '#3a574e': 'rgba(30,80,65,55)', '#2c3834': '#cbdcd4', '#3c4945': '#cbdcd4', '#344b44': '#cbdcd4', '#1d2d28': '#fffaf4', '#1e2e29': '#fffaf4', '#1de3b5': '#0f7a59', '#b0f4e0': '#0f7a59', '#2d2d2d': '#e8eee7', '#1f1f1f': '#e8eee7', '#272727': '#e8eee7', '#101413': 'transparent'}}
 _current = "dark"
 
 
 def color(value: str) -> str:
-    """A dark-theme colour as it should look in the active theme."""
-    return _LIGHT.get(value, value) if _current == "light" else value
+    """A source colour as it should look in the active theme."""
+    return _THEMES[_current].get(value, value)
 
 
 def themed(css: str) -> str:
@@ -118,6 +109,11 @@ def themed(css: str) -> str:
 def set_theme(theme: str) -> None:
     global _current
     _current = "light" if theme == "light" else "dark"
+
+
+def gradient() -> str:
+    start, middle, end = GRADIENTS[_current]
+    return f"qlineargradient(x1:0, y1:0, x2:1, y2:0.7, stop:0 {start}, stop:0.5 {middle}, stop:1 {end})"
 
 
 def checkbox_style() -> str:
@@ -130,8 +126,8 @@ def checkbox_style() -> str:
 
 
 def stylesheet(theme: str) -> str:
-    if theme != "light":
-        return APP_STYLESHEET + checkbox_style()
-    text = re.sub("#[0-9a-f]{6}", lambda m: _LIGHT.get(m[0], m[0]), APP_STYLESHEET)
-    # Selected menu rows and checked buttons need white text on blue.
-    return text + "QMenu::item:selected, QPushButton:checked { color: #ffffff; }" + checkbox_style()
+    set_theme(theme)
+    # Only windows paint the gradient; the widgets on top are clear or frosted.
+    return (themed(APP_STYLESHEET) + f"QMainWindow, QDialog {{ background: {gradient()}; }}"
+            + themed("QToolTip { background: #1d2d28; color: #eaf3f0; border: 1px solid #2c3834; }")
+            + checkbox_style())

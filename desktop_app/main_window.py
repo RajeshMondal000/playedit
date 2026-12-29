@@ -192,9 +192,9 @@ class MainWindow(QMainWindow):
             return button
 
         self.menuBar().setMinimumHeight(40)
-        self.home_button = make(Qt.Corner.TopLeftCorner, "#334741", self.show_home)
+        self.home_button = make(Qt.Corner.TopLeftCorner, "#13805f", self.show_home)
         self.home_button.setText("⌂  Home")
-        self.switch_button = make(Qt.Corner.TopRightCorner, "#f5852f", self._switch_page)
+        self.switch_button = make(Qt.Corner.TopRightCorner, "#e8741c", self._switch_page)
         self.stack.currentChanged.connect(lambda _: self._update_nav())
         self._update_nav()
 
