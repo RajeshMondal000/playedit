@@ -63,7 +63,7 @@ class PreferencesDialog(QDialog):
         folder.clicked.connect(lambda _=False: choose())
         form.addRow("Screenshot folder", folder)
         appearance = QPushButton("Subtitle and audio settings…")
-        appearance.clicked.connect(lambda _=False: (self.reject(), page.show_settings()))
+        appearance.clicked.connect(lambda _=False: (self.reject(), page.show_settings("subtitles")))
         form.addRow(appearance)
         tabs.addTab(general, "General")
 

@@ -28,6 +28,25 @@ QSlider::sub-page:horizontal { background: #14997a; border-radius: 2px; }
 QSlider::handle:horizontal { background: #14997a; width: 13px; margin: -5px 0; border-radius: 6px; }
 """
 
+# Player only: no shadow, so each control carries its own translucent backing.
+PILL_STYLE = """
+QPushButton[pill="true"], QToolButton[pill="true"], QLabel[pill="true"] {
+    background: rgba(0,0,0,140); border-radius: 8px; }
+QLabel[pill="true"] { padding: 3px 8px; }
+QFrame#times { background: rgba(0,0,0,140); border-radius: 8px; }
+QPushButton[pill="true"]:hover, QToolButton[pill="true"]:hover { background: rgba(0,0,0,200); }
+QPushButton[pill="true"]:checked { background: rgba(20,153,122,200); }
+"""
+MENU_COLORS = {"dark": ("#16202e", "#eaf0f7", "#2a3950"), "light": ("#ffffff", "#1c2430", "#e3e9f1")}
+
+
+def menu_style(theme: str) -> str:
+    back, text, hover = MENU_COLORS.get(theme, MENU_COLORS["dark"])
+    return (f"QMenu {{ background: {back}; color: {text}; border: 1px solid {hover}; padding: 5px; }}"
+            f"QMenu::item {{ padding: 6px 24px; color: {text}; }}"
+            f"QMenu::item:selected {{ background: {hover}; }}"
+            f"QMenu::item:disabled {{ color: #8a94a3; }}")
+
 
 def icon(name: str) -> QIcon:
     """White 24x24 transport icons, drawn so no font or image files are needed."""
@@ -103,12 +122,13 @@ class ControlsOverlay(QWidget):
     HIDE_AFTER = 2.5  # seconds without mouse movement while playing
 
     def __init__(self, page: QWidget, surface: QWidget, is_playing,
-                 top: bool = False) -> None:
+                 top: bool = False, shade: bool = True) -> None:
         super().__init__(page, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setStyleSheet(STYLE)
+        self._shade = shade
+        self.set_theme("dark")
         self._page, self._surface, self._is_playing = page, surface, is_playing
         self.always_visible = False
         self._top = top  # pinned to the top edge of the video instead of the bottom
@@ -116,6 +136,10 @@ class ControlsOverlay(QWidget):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.sync)
         self._timer.start(50)
+
+    def set_theme(self, theme: str) -> None:
+        """The bar stays white-on-video; only its popup menus follow the theme."""
+        self.setStyleSheet(STYLE + ("" if self._shade else PILL_STYLE) + menu_style(theme))
 
     def poke(self) -> None:
         """Show the controls for a moment (mouse or keyboard activity)."""
@@ -148,6 +172,9 @@ class ControlsOverlay(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
+        if not self._shade:  # invisible, but keeps clicks from falling through the icons
+            painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+            return
         shade = QLinearGradient(0, 0, 0, self.height())
         shade.setColorAt(int(self._top), QColor(0, 0, 0, 0))
         shade.setColorAt(int(not self._top), QColor(0, 0, 0, 215))

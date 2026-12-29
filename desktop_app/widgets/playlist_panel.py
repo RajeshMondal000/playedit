@@ -4,7 +4,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QProcess, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMenu, QStyle, QStyledItemDelegate,
+                               QListWidgetItem, QMenu, QSizePolicy, QStyle,
+                               QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
 
 from desktop_app.styles import color
@@ -73,8 +74,9 @@ PANEL_STYLE = """
 QFrame#playlist { background: #0f0f0f; }
 QFrame#playlist QLabel { background: transparent; color: #f1f1f1; }
 QFrame#playlist QListWidget { background: #0f0f0f; border: none; padding: 0; }
-QFrame#playlist QToolButton { background: #272727; color: #f1f1f1; border: none;
-    border-radius: 15px; padding: 0 10px; min-height: 30px; min-width: 12px; font-weight: 600; }
+QFrame#playlist QToolButton { background: #272727; color: #f1f1f1; border: 1px solid #3f3f3f;
+    border-radius: 8px; padding: 0 12px; min-height: 30px; min-width: 14px; font-weight: 600; }
+QFrame#playlist QToolButton:pressed { background: #2d2d2d; }
 QFrame#playlist QToolButton:hover { background: #3f3f3f; }
 QToolButton::menu-indicator { image: none; }
 """
@@ -156,10 +158,13 @@ class _Card(QStyledItemDelegate):
         p.drawText(QRect(left, y + 2, width, 16), Qt.AlignmentFlag.AlignVCenter, detail)
 
         remove = _List.delete_rect(card)
+        ink = QColor(color("#f1f1f1"))  # white in dark mode, black in light
+        back = QColor(ink)
+        back.setAlpha(28)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(150, 48, 48, 205))
-        p.drawEllipse(remove)
-        p.setPen(QColor("#ffffff"))
+        p.setBrush(back)
+        p.drawRoundedRect(remove, 6, 6)
+        p.setPen(ink)
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(QRect(remove.left() + 7, remove.top() + 8, 10, 10), 1, 1)
         p.drawLine(remove.left() + 6, remove.top() + 6,
@@ -243,6 +248,14 @@ class PlaylistPanel(QFrame):
         self.list.files_dropped.connect(self.files_dropped)
         self.list.delete_requested.connect(lambda row: self.remove_requested.emit([row]))
         layout.addWidget(self.list, 1)
+        footer = QHBoxLayout()
+        layout.addLayout(footer)
+        for text, tip, signal in (("Load", "Load a playlist", self.load_requested),
+                                  ("Save", "Save this playlist", self.save_requested),
+                                  ("Clear", "Remove every item", self.clear_requested)):
+            widget = tool(text, tip, footer)
+            widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            widget.clicked.connect(lambda _=False, emit=signal.emit: emit())
 
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)

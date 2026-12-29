@@ -111,6 +111,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
                 widget.setStyleSheet(themed(original))
             widget.update()
         self.home_page.apply_theme(theme)
+        for overlay in (self.player_page.overlay, self.player_page.top_overlay):
+            overlay.set_theme(theme)
         self.editor_page.apply_theme(theme)
         self._style_header(theme)
         self.update()

@@ -53,6 +53,14 @@ SEEK_STEPS = (5, 10, 30, 60)
 SUBTITLE_FILTER = "Subtitle files (*.srt *.ass *.ssa *.vtt *.sup *.idx);;All files (*.*)"
 
 
+class NoticeLabel(QLabel):
+    """Takes no room (and draws no backing) while there is nothing to say."""
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        super().setText(text)
+        self.setVisible(bool(text))
+
+
 class SeekSlider(QSlider):
     """Jumps to the clicked position, then drags normally."""
 
@@ -156,13 +164,16 @@ class PlayerPage(QWidget):
 
         # Controls hide whenever the mouse rests, once something is loaded.
         has_media = lambda: self.current_file is not None
-        self.overlay = ControlsOverlay(self, self.video_surface, has_media)
-        self.top_overlay = ControlsOverlay(self, self.video_surface, has_media, top=True)
+        self.overlay = ControlsOverlay(self, self.video_surface, has_media, shade=False)
+        self.top_overlay = ControlsOverlay(self, self.video_surface, has_media, top=True,
+                                           shade=False)
         self.badge = SideBadge(self, self.video_surface)
         top_row = QHBoxLayout(self.top_overlay)
         top_row.setContentsMargins(14, 8, 14, 24)
         top_row.setSpacing(4)
-        self.status_label = QLabel("")  # short notices only, not Playing / Paused
+        self.status_label = NoticeLabel()  # short notices only, not Playing / Paused
+        self.status_label.setProperty("pill", True)
+        self.status_label.hide()
         top_row.addWidget(self.status_label)
         top_row.addStretch(1)
         bar = QVBoxLayout(self.overlay)
@@ -171,11 +182,18 @@ class PlayerPage(QWidget):
         info = QHBoxLayout()
         self.file_label = QLabel("")
         self.file_label.setMinimumWidth(1)
-        info.addWidget(self.file_label, 1)
+        self.file_label.setProperty("pill", True)
+        info.addWidget(self.file_label)
+        info.addStretch(1)
+        times = QFrame()
+        times.setObjectName("times")
+        time_row = QHBoxLayout(times)
+        time_row.setContentsMargins(8, 3, 8, 3)
         self.position_label = QLabel("00:00:00")
         self.duration_label = QLabel("00:00:00")
         for label in (self.position_label, QLabel("/"), self.duration_label):
-            info.addWidget(label)
+            time_row.addWidget(label)
+        info.addWidget(times)
         bar.addLayout(info)
         self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 10000)
@@ -253,6 +271,13 @@ class PlayerPage(QWidget):
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
         self.fullscreen_button = button(right, "fullscreen", self.fullscreen_requested.emit,
                                         "Fullscreen (F)")
+
+        for widget in (self.camera_button, self.previous_button, self.back_button,
+                       self.play_button, self.forward_button, self.next_button,
+                       self.speed_button, self.audio_button, self.subtitle_button,
+                       self.playlist_button):
+            widget.setProperty("pill", True)
+        self.video_menu = QMenu("Video track", self)
 
         # Keys always reach the shortcuts, never a focused slider or button.
         for kind in (QPushButton, QToolButton, QSlider, QComboBox):
@@ -724,16 +749,45 @@ class PlayerPage(QWidget):
         self.preferences_changed.emit()
 
     # --- settings, frames, A-B loop, screenshots ---
-    def show_settings(self) -> None:
+    def show_settings(self, section: str | None = None) -> None:
+        """Open one advanced-settings window; with no section, ask which."""
+        if section is None:
+            menu = QMenu(self)
+            for key, title in SettingsDialog.TITLES.items():
+                menu.addAction(f"{title}…").triggered.connect(
+                    lambda _=False, k=key: self.show_settings(k))
+            menu.exec(QCursor.pos())
+            menu.deleteLater()
+            return
         self._initialize_controller()
         if self.controller is None:
             return
         if self._settings is None:
-            self._settings = SettingsDialog(self)
+            self._settings = SettingsDialog(self, section)
         else:
-            self._settings.rebuild()
+            self._settings.rebuild(section)
         self._settings.show()
         self._settings.raise_()
+
+    def jump_to_time(self) -> None:
+        if not self._need_media() or self.controller is None:
+            return
+        text, accepted = QInputDialog.getText(self, "Jump to time", "Time (hh:mm:ss or mm:ss):",
+                                              text=self.position_label.text())
+        if not accepted:
+            return
+        try:
+            seconds = 0.0
+            for part in text.split(":"):
+                seconds = seconds * 60 + float(part)
+        except ValueError:
+            self.status_label.setText("Not a valid time")
+            return
+        self.run("Jump", self.controller.seek, max(0.0, seconds), False, True)
+
+    def step_chapter(self, step: int) -> None:
+        if self._need_media() and self.controller is not None:
+            self.run("Chapter", self.controller.command, "add", "chapter", step)
 
     def remember_delay(self) -> None:
         if self.current_file:
@@ -799,6 +853,8 @@ class PlayerPage(QWidget):
         return " · ".join(parts)
 
     def _build_empty_track_menus(self) -> None:
+        self.video_menu.clear()
+        self.video_menu.addAction("No video tracks loaded").setEnabled(False)
         self.audio_menu.clear()
         self.subtitle_menu.clear()
         audio_none = self.audio_menu.addAction("No audio tracks loaded")
@@ -813,6 +869,13 @@ class PlayerPage(QWidget):
         self._build_empty_track_menus()
         if not tracks:
             return
+
+        video = [t for t in tracks if t.get("type") == "video"]
+        if video:
+            self.video_menu.clear()
+            for track in video:
+                self._add_track_action(self.video_menu, track,
+                                       lambda i: self.select_track("vid", i))
 
         self.audio_menu.clear()
         audio = [t for t in tracks if t.get("type") == "audio"]

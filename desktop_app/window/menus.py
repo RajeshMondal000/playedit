@@ -49,6 +49,22 @@ class MenusMixin:
         menu.addSeparator()
         add(menu, "Exit", self.close, "Ctrl+Q", player=False)
 
+        def choices(menu, title, options, current, pick):
+            sub = menu.addMenu(title)
+
+            def fill():
+                sub.clear()
+                for value, label in options():
+                    action = sub.addAction(label)
+                    action.setCheckable(True)
+                    action.setChecked(value == current())
+                    action.triggered.connect(lambda _=False, v=value: pick(v))
+
+            sub.aboutToShow.connect(fill)
+
+        def settings(menu, key, text):
+            add(menu, text, lambda: page.show_settings(key))
+
         menu = bar.addMenu("&Playback")
         add(menu, "Play / Pause\tSpace", page.toggle_play)
         add(menu, "Stop", page.stop)
@@ -58,6 +74,11 @@ class MenusMixin:
         add(menu, "Jump forward\tRight", page.forward_button.click)
         speed = menu.addMenu("Speed")
         speed.aboutToShow.connect(lambda: page.fill_speed_menu(speed))
+        add(menu, "Jump to specific time…", page.jump_to_time, "Ctrl+T")
+        chapter = menu.addMenu("Chapter")
+        add(chapter, "Previous chapter", lambda: page.step_chapter(-1))
+        add(chapter, "Next chapter", lambda: page.step_chapter(1))
+        add(menu, "Add bookmark…\tB", page.add_bookmark)
         menu.addSeparator()
         add(menu, "Set loop A\t[", lambda: page.mark_loop(0))
         add(menu, "Set loop B\t]", lambda: page.mark_loop(1))
@@ -73,11 +94,23 @@ class MenusMixin:
         menu.addMenu(page.audio_menu)
         add(menu, "Load audio file…", page.open_external_audio)
         add(menu, "Remove audio file", lambda: page.remove_external("audio"))
+        choices(menu, "Audio device", page.audio.devices,
+                lambda: page.audio.state["audio-device"],
+                lambda v: page.run("Audio", page.audio.set, "audio-device", v))
+        choices(menu, "Stereo mode",
+                lambda: (("auto-safe", "Automatic"), ("stereo", "Stereo"), ("mono", "Mono")),
+                lambda: page.audio.state["audio-channels"],
+                lambda v: page.run("Audio", page.audio.set, "audio-channels", v))
         menu.addSeparator()
+        volume = page.volume_slider
+        add(menu, "Increase volume", lambda: volume.setValue(volume.value() + 5))
+        add(menu, "Decrease volume", lambda: volume.setValue(volume.value() - 5))
         add(menu, "Mute\tM", page.toggle_mute)
-        add(menu, "Audio settings…", page.show_settings)
+        menu.addSeparator()
+        settings(menu, "audio", "Advanced audio settings…")
 
         menu = bar.addMenu("V&ideo")
+        menu.addMenu(page.video_menu)
         add(menu, "Fullscreen\tF", self.toggle_fullscreen, "F11", player=False)
         add(menu, "Take screenshot\tC", page.take_screenshot)
         add(menu, "Next frame\t.", page.step_frame)
@@ -90,9 +123,16 @@ class MenusMixin:
         for value in ("None", "16:9", "4:3", "21:9", "1:1"):
             add(crop, value, lambda v=value: page.video_action("set", "crop", v))
         add(menu, "Rotate 90°", lambda: page.video_action("rotate"))
-        add(menu, "Zoom in", lambda: page.video_action("zoom", 0.1))
-        add(menu, "Zoom out", lambda: page.video_action("zoom", -0.1))
+        zoom = menu.addMenu("Zoom")
+        add(zoom, "Zoom in", lambda: page.video_action("zoom", 0.1))
+        add(zoom, "Zoom out", lambda: page.video_action("zoom", -0.1))
+        add(zoom, "Reset zoom", lambda: page.video_action("set", "zoom", 0.0))
+        check(menu, "Deinterlace",
+              lambda: page.video_action("set", "deinterlace", not page.video.state["deinterlace"]),
+              lambda: page.video.state["deinterlace"])
         add(menu, "Reset picture", lambda: page.video_action("reset"))
+        menu.addSeparator()
+        settings(menu, "video", "Advanced video settings…")
 
         menu = bar.addMenu("&Subtitle")
         menu.addMenu(page.subtitle_menu)
@@ -100,12 +140,12 @@ class MenusMixin:
         add(menu, "Remove subtitle file", lambda: page.remove_external("sub"))
         add(menu, "Earlier\tZ", lambda: page.shift_subtitles(-0.1))
         add(menu, "Later\tX", lambda: page.shift_subtitles(0.1))
-        add(menu, "Subtitle settings…", page.show_settings)
+        settings(menu, "subtitles", "Advanced subtitle settings…")
 
         menu = bar.addMenu("&Tools")
         add(menu, "Video editor", self.show_editor, "Ctrl+2", player=False)
         add(menu, "Edit current video", self.edit_current, "Ctrl+E", player=False)
-        add(menu, "Add bookmark…\tB", page.add_bookmark)
+        settings(menu, "info", "Media information…")
         add(menu, "Favorite\tD", page.toggle_favorite)
         add(menu, "Library…", page.show_library, "Ctrl+L")
         add(menu, "Preferences…", page.show_preferences, "Ctrl+,")

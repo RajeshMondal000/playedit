@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox, QFrame, QScrollArea,
                                QFileDialog, QFontComboBox, QFormLayout, QGridLayout,
                                QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox,
-                               QTabWidget, QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget)
 
 from desktop_app.services.audio import BANDS, PRESETS
 from desktop_app.services.video import CROPS, IMAGE
@@ -67,32 +67,31 @@ def _delay_row(service, after=lambda: None):
 
 
 class SettingsDialog(QDialog):
-    TABS = ("Subtitles", "Audio", "Video", "Info")
+    TITLES = {"audio": "Advanced audio settings", "video": "Advanced video settings",
+              "subtitles": "Advanced subtitle settings", "info": "Media information"}
 
-    def __init__(self, page) -> None:
+    def __init__(self, page, section: str = "video") -> None:
         super().__init__(page.window())
         self.page = page
-        self.setWindowTitle("Playback settings")
         self.resize(560, 520)
         layout = QVBoxLayout(self)
-        self.tabs = QTabWidget()
-        layout.addWidget(self.tabs)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        layout.addWidget(self.scroll)
+        self.section, self._info_label = section, None
         self.rebuild()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._update_info)
         self._timer.start(1000)
 
-    def rebuild(self, tab: int | None = None) -> None:
-        tab = self.tabs.currentIndex() if tab is None else tab
-        while self.tabs.count():
-            widget = self.tabs.widget(0)
-            self.tabs.removeTab(0)
-            widget.deleteLater()
-        for name, build in zip(self.TABS, (self._subtitles, self._audio, self._video, self._info)):
-            widget = QWidget()
-            build(QFormLayout(widget))
-            self.tabs.addTab(widget, name)
-        self.tabs.setCurrentIndex(max(0, tab))
+    def rebuild(self, section: str | None = None) -> None:
+        self.section = section or self.section
+        self.setWindowTitle(self.TITLES[self.section])
+        self._info_label = None
+        widget = QWidget()
+        getattr(self, f"_{self.section}")(QFormLayout(widget))
+        self.scroll.setWidget(widget)  # deletes the previous page
 
     def _color(self, key):
         subs = self.page.subtitles
@@ -249,6 +248,8 @@ class SettingsDialog(QDialog):
         self._update_info()
 
     def _update_info(self):
+        if self._info_label is None:
+            return
         if not self.isVisible() and self._info_label.text():
             return  # no polling while the window is closed
         if self.page.controller is None or self.page.current_file is None:
