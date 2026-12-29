@@ -1,6 +1,7 @@
 """Native video editor: libmpv preview, cut timeline and FFmpeg export."""
 from __future__ import annotations
 
+import json
 import time
 from bisect import bisect
 from copy import copy
@@ -20,7 +21,8 @@ from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
 from desktop_app.runtime import data_dir
 from desktop_app.services.recent import add_editor_recent
 from desktop_app.widgets.option_group import OptionGroup
-from desktop_app.services.projects import load_slots, save_slot
+from desktop_app.services.projects import load_slots, pick_slot, save_slot
+from desktop_app.widgets.project_dialog import ProjectDialog
 from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
 from desktop_app.services.export import UNSUPPORTED, Settings, build_command, estimate_mb, kept_segments
@@ -225,12 +227,19 @@ class EditorPage(QWidget):
         self.add_button.clicked.connect(lambda *_: self.add_dialog())
         self.project_button = QPushButton("Projects ▾")
         projects = QMenu(self.project_button)
-        projects.aboutToShow.connect(lambda: self.fill_project_menu(projects))
+        projects.addAction("📂  Load").triggered.connect(lambda _=False: self.show_projects(False))
+        save_action = projects.addAction("💾  Save")
+        save_action.triggered.connect(lambda _=False: self.show_projects(True))
+        projects.aboutToShow.connect(lambda: save_action.setEnabled(bool(self.clips)))
         self.project_button.setMenu(projects)
         self.info_button = QPushButton("Info")
         left.addWidget(self.loading_row)
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
+        self._saved_state = None  # what the open project's slot already holds
+        self._autosave = QTimer(self)
+        self._autosave.timeout.connect(self.autosave)
+        self._autosave.start(3000)
         self.surface = VideoSurface()
         self.surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
         self.surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
@@ -489,6 +498,8 @@ class EditorPage(QWidget):
         return self._process is not None
 
     def shutdown(self) -> None:
+        self.autosave()
+        self._autosave.stop()
         self.cancel()
         self.ingest.shutdown()
         if self.controller is not None:
@@ -501,41 +512,46 @@ class EditorPage(QWidget):
         super().hideEvent(event)
 
     # --- projects ---
-    def fill_project_menu(self, menu: QMenu) -> None:
-        menu.clear()
+    def show_projects(self, saving: bool) -> None:
+        self.autosave()
+        dialog = ProjectDialog(self, saving)
+        if dialog.exec() and dialog.chosen is not None:
+            (self.save_project if saving else self.load_project)(dialog.chosen)
+        dialog.deleteLater()
+
+    def project_state(self, data: dict) -> str:
+        return json.dumps({k: v for k, v in data.items() if k not in ("saved", "stamp", "auto")})
+
+    def autosave(self, keep: int | None = None) -> None:
+        """Store unsaved changes; ``keep`` is a slot that must not be replaced."""
+        if not self.clips or self._applying or self._after_load or self.ingest.pending():
+            return  # nothing to save, or a project is only partly loaded
+        data = self.project_data()
+        state = self.project_state(data)
+        if state == self._saved_state:
+            return
         slots = load_slots(self.project_file)
-
-        def title(number, project):
-            return f"Project {number + 1}: " + (
-                f"{project.get('name', '?')}  ({project.get('saved', '')})" if project else "empty")
-
-        for heading, slot_action, needs_project in (
-                ("Save to", self.save_project, False), ("Open", self.load_project, True),
-                ("Delete", self.delete_project, True)):
-            sub = menu.addMenu(heading)
-            for number, project in enumerate(slots):
-                action = sub.addAction(title(number, project))
-                action.setEnabled(bool(project) if needs_project else bool(self.clips))
-                action.triggered.connect(lambda _=False, n=number, run=slot_action: run(n))
+        slot = self._slot if self._slot is not None else pick_slot(slots, keep)
+        data["auto"] = self._slot is None or bool(slots[slot] and slots[slot].get("auto"))
+        try:
+            save_slot(self.project_file, slot, data)
+        except OSError:
+            return  # try again on the next tick
+        self._slot, self._saved_state = slot, state
+        self.project_button.setText(f"Project {slot + 1} ▾")
 
     def quick_save(self) -> None:
-        """Ctrl+S: the open project, otherwise the first empty slot."""
-        slot = self._slot
-        if slot is None:
-            empty = [n for n, p in enumerate(load_slots(self.project_file)) if not p]
-            if not empty:
-                QMessageBox.information(self, "All slots are full",
-                                        "Use Project ▾ > Save to and pick one to replace.")
-                return
-            slot = empty[0]
-        self.save_project(slot)
+        """Ctrl+S: the open project, otherwise a free (or the oldest) slot."""
+        if self.clips:
+            self.save_project(self._slot if self._slot is not None
+                              else pick_slot(load_slots(self.project_file)))
 
     def project_data(self) -> dict:
         self.store_preset()
         first = Path(self.clips[0].info.path).stem
         more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
         return {
-            "name": first[:40] + more, "saved": datetime.now().strftime("%d %b %H:%M"),
+            "name": first[:40] + more, "saved": datetime.now().strftime("%d %b %H:%M"), "stamp": time.time(),
             "current": self.clips.index(self.clip) if self.clip in self.clips else 0,
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
@@ -546,17 +562,23 @@ class EditorPage(QWidget):
     def save_project(self, slot: int) -> None:
         if not self.clips:
             return
-        old = load_slots(self.project_file)[slot]
+        slots = load_slots(self.project_file)
+        old, previous = slots[slot], self._slot
         if old and slot != self._slot and QMessageBox.question(
                 self, "Replace project", f"Replace \"{old.get('name')}\"?") \
                 != QMessageBox.StandardButton.Yes:
             return
+        data = self.project_data()
+        data["auto"] = False
         try:
-            save_slot(self.project_file, slot, self.project_data())
+            save_slot(self.project_file, slot, data)
+            # Saving elsewhere: drop the automatic copy so it is not listed twice.
+            if previous not in (None, slot) and slots[previous] and slots[previous].get("auto"):
+                save_slot(self.project_file, previous, None)
         except OSError as exc:
             QMessageBox.warning(self, "Could not save project", str(exc))
             return
-        self._slot = slot
+        self._slot, self._saved_state = slot, self.project_state(data)
         self.project_button.setText(f"Project {slot + 1} ✓ ▾")
 
     def delete_project(self, slot: int) -> None:
@@ -571,16 +593,16 @@ class EditorPage(QWidget):
         if slot == self._slot:
             self._slot = None
             self.project_button.setText("Projects ▾")
+            if self.clips:  # do not bring it straight back; save again after the next change
+                self._saved_state = self.project_state(self.project_data())
 
     def load_project(self, slot: int) -> None:
         project = load_slots(self.project_file)[slot]
         if not project or self._process is not None:
             return
-        if self.clips and QMessageBox.question(
-                self, "Open project", "Replace the clips now in the editor?") \
-                != QMessageBox.StandardButton.Yes:
-            return
+        self.autosave(keep=slot)  # the clips being replaced stay recoverable
         self.cancel_loading()
+        self._slot = None
         self.clip = None
         self.clips.clear()
         self.list.clear()
@@ -619,6 +641,9 @@ class EditorPage(QWidget):
         if missing:
             self._slot = None  # do not silently overwrite the project with fewer clips
             self.project_button.setText("Projects ▾")
+        if self.clips:
+            self._saved_state = self.project_state(self.project_data())
+        if missing:
             QMessageBox.warning(self, "Files not found", "\n".join(missing))
 
     # --- clips ---
@@ -683,6 +708,9 @@ class EditorPage(QWidget):
             self.list.takeItem(row)
             self.arrange()
             self.select(self.list.currentRow())
+            if not self.clips:  # the next video starts a new project
+                self._slot = self._saved_state = None
+                self.project_button.setText("Projects ▾")
 
     def arrange(self) -> None:
         # A preset choice only means something for a batch of two or more videos.
