@@ -17,6 +17,7 @@ from desktop_app.window.menus import MenusMixin
 from desktop_app.window.frame import FrameMixin
 from desktop_app.window.navigation import NavigationMixin
 
+from desktop_app.widgets.icons import icon
 
 class _NoWheelChange(QObject):
     """Scrolling must not silently change a dropdown or number box."""
@@ -115,6 +116,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
             overlay.set_theme(theme)
         self.editor_page.apply_theme(theme)
         self._style_header(theme)
+        self.switch_button.setIcon(icon("scissors"))
+        self.settings_button.setIcon(icon("settings", "#1c2430" if theme == "light" else "#eaf0f7"))
         self.update()
         self.nav_theme.setText("☾" if theme == "light" else "☀")
         self.nav_theme.setToolTip("Switch to dark mode" if theme == "light" else "Switch to light mode")

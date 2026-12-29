@@ -53,6 +53,9 @@ class OptionGroup(QWidget):
     def setItemText(self, index: int, text: str) -> None:  # noqa: N802
         self._group.button(index).setText(text)
 
+    def setItemIcon(self, index: int, image) -> None:  # noqa: N802
+        self._group.button(index).setIcon(image)
+
     def count(self) -> int:
         return len(self._data)
 

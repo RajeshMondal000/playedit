@@ -31,9 +31,9 @@ class NavigationMixin:
         self.tail.setMinimumWidth(0)
         narrow = self.width() < 1200  # keep every menu visible in small windows
         self.home_button.setText("" if narrow else "PlayEdit")
-        self.switch_button.setText("✂" if narrow else "✂  Edit Video")
+        self.switch_button.setText("" if narrow else "Edit Video")
         self.switch_button.setToolTip("Edit Video")
-        self.settings_button.setText("⚙\ufe0e" if narrow else "⚙\ufe0e  Settings")
+        self.settings_button.setText("" if narrow else "Settings")
         self.settings_button.setToolTip("Settings")
         if editor:
             surface = self.editor_page.surface

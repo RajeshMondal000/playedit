@@ -1,13 +1,28 @@
 """Display geometry, image adjustments, frames, screenshots, A-B loop, diagnostics."""
 from __future__ import annotations
 
+import logging
+import subprocess
 from datetime import timedelta
 from pathlib import Path
 
 from desktop_app.services.base import Service
+from desktop_app.runtime import find_tool
+from desktop_app.services.export import NO_WINDOW
 
 IMAGE = ("brightness", "contrast", "saturation", "gamma", "hue")
 CROPS = {"None": None, "16:9": (16, 9), "4:3": (4, 3), "21:9": (21, 9), "1:1": (1, 1)}
+
+
+def grab_frame(media: Path, position: float, target: Path) -> None:
+    """Fallback for when libmpv cannot read back the frame (some GPU decoders)."""
+    ffmpeg = find_tool("ffmpeg")
+    if ffmpeg:
+        subprocess.run([ffmpeg, "-v", "error", "-ss", f"{position:.3f}", "-i", str(media),
+                        "-frames:v", "1", str(target)], capture_output=True,
+                       stdin=subprocess.DEVNULL, timeout=30, creationflags=NO_WINDOW)
+    if not target.is_file():
+        raise RuntimeError("No screenshot was written.")
 
 
 class VideoService(Service):
@@ -81,8 +96,8 @@ class VideoService(Service):
         self._set("ab-loop-a", "no")
         self._set("ab-loop-b", "no")
 
-    def screenshot(self, media: Path, position: float) -> Path:
-        folder = Path(self.state["screenshot_dir"] or Path.home() / "Pictures")
+    def screenshot(self, media: Path, position: float, pictures: str = "") -> Path:
+        folder = Path(self.state["screenshot_dir"] or pictures or Path.home() / "Pictures")
         folder.mkdir(parents=True, exist_ok=True)
         stamp = str(timedelta(seconds=int(position))).replace(":", "-").zfill(8)
         stem, suffix = f"{Path(media).stem}_{stamp}", self.state["screenshot_format"]
@@ -90,9 +105,12 @@ class VideoService(Service):
         while target.exists():
             number += 1
             target = folder / f"{stem}_{number}.{suffix}"
-        self.backend.command("screenshot-to-file", str(target), "video")
+        try:
+            self.backend.command("screenshot-to-file", str(target), "video")
+        except Exception:
+            logging.warning("libmpv screenshot failed; using FFmpeg", exc_info=True)
         if not target.is_file():
-            raise RuntimeError("No screenshot was written (is a video frame visible?).")
+            grab_frame(media, position, target)
         return target
 
     def diagnostics(self) -> list[tuple[str, str]]:

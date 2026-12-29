@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
+
+from desktop_app.widgets.icons import icon  # noqa: F401  (re-exported for the pages)
 
 STYLE = """
 QWidget { background: transparent; color: #ffffff; }
@@ -46,76 +48,6 @@ def menu_style(theme: str) -> str:
             f"QMenu::item {{ padding: 6px 24px; color: {text}; }}"
             f"QMenu::item:selected {{ background: {hover}; }}"
             f"QMenu::item:disabled {{ color: #8a94a3; }}")
-
-
-def icon(name: str) -> QIcon:
-    """White 24x24 transport icons, drawn so no font or image files are needed."""
-    pixmap = QPixmap(48, 48)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pixmap)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.scale(2, 2)
-    white = QColor("#ffffff")
-    pen = QPen(white, 2)
-
-    def fill(*points):
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(white)
-        p.drawPolygon(QPolygonF([QPointF(*point) for point in points]))
-
-    def line(*points):
-        p.setPen(pen)
-        p.drawPolyline(QPolygonF([QPointF(*point) for point in points]))
-
-    if name == "play":
-        fill((7, 4), (20, 12), (7, 20))
-    elif name == "pause":
-        p.fillRect(QRectF(6, 4, 4, 16), white)
-        p.fillRect(QRectF(14, 4, 4, 16), white)
-    elif name == "next":
-        fill((5, 5), (16, 12), (5, 19))
-        p.fillRect(QRectF(16, 5, 3, 14), white)
-    elif name == "previous":
-        fill((19, 5), (8, 12), (19, 19))
-        p.fillRect(QRectF(5, 5, 3, 14), white)
-    elif name in ("volume", "muted"):
-        fill((3, 9), (7, 9), (13, 4), (13, 20), (7, 15), (3, 15))
-        if name == "muted":
-            line((16, 9), (22, 15))
-            line((22, 9), (16, 15))
-        else:
-            p.setPen(pen)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawArc(QRectF(9, 7, 10, 10), -60 * 16, 120 * 16)
-            p.drawArc(QRectF(7, 3, 16, 18), -60 * 16, 120 * 16)
-    elif name == "fullscreen":
-        for corner in (((4, 9), (4, 4), (9, 4)), ((15, 4), (20, 4), (20, 9)),
-                       ((20, 15), (20, 20), (15, 20)), ((9, 20), (4, 20), (4, 15))):
-            line(*corner)
-    elif name == "playlist":
-        for y in (6, 12, 18):
-            line((4, y), (14 if y == 18 else 20, y))
-    elif name == "camera":
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRoundedRect(QRectF(3, 7, 18, 14), 2, 2)
-        fill((7, 7), (9, 4), (15, 4), (17, 7))
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawEllipse(QRectF(9, 10, 6, 6))
-    elif name == "settings":
-        p.setPen(QPen(white, 3, Qt.PenStyle.DotLine))
-        p.drawEllipse(QRectF(4, 4, 16, 16))
-        p.setPen(pen)
-        p.drawEllipse(QRectF(7, 7, 10, 10))
-    else:  # short text such as "CC"
-        font = QFont()
-        font.setBold(True)
-        font.setPixelSize(12)
-        p.setFont(font)
-        p.setPen(white)
-        p.drawText(QRect(0, 0, 24, 24), Qt.AlignmentFlag.AlignCenter, name)
-    p.end()
-    return QIcon(pixmap)
 
 
 class ControlsOverlay(QWidget):
@@ -209,3 +141,22 @@ class SideBadge(QWidget):
         painter.drawRoundedRect(QRectF(self.rect()), 17, 17)
         painter.setPen(QColor("#ffffff"))
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)
+
+
+class Toast(SideBadge):
+    """A short confirmation near the top of the video that fades out by itself."""
+
+    def __init__(self, page: QWidget, surface: QWidget) -> None:
+        super().__init__(page, surface)
+        self._hide = QTimer(self)
+        self._hide.setSingleShot(True)
+        self._hide.timeout.connect(self.hide)
+
+    def announce(self, text: str) -> None:
+        self.text = text
+        self.resize(self.fontMetrics().horizontalAdvance(text) + 48, 36)
+        origin = self._surface.mapToGlobal(QPoint(0, 0))
+        self.move(origin.x() + (self._surface.width() - self.width()) // 2, origin.y() + 56)
+        self.show()
+        self.update()
+        self._hide.start(2500)

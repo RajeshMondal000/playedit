@@ -15,6 +15,7 @@ from desktop_app.editor.export_manager import ExportMixin
 from desktop_app.editor.models import RIGHT_PANEL_MIN_WIDTH
 from desktop_app.editor.theme import STYLE, LIGHT_STYLE
 
+from desktop_app.widgets.icons import icon
 
 class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin, ExportMixin, QWidget):
     home_requested = Signal()
@@ -36,6 +37,13 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
                            + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
                            "QTabBar::tab { padding:10px 6px; font-size:9pt; }"
                            "QSplitter::handle:horizontal { background:transparent; }")
+        ink = "#1c2430" if light else "#eaf0f7"
+        for button, name in self._icon_buttons:
+            button.setIcon(icon(name, ink))
+        for index, name in enumerate(("keep", "scissors")):
+            self.mode.setItemIcon(index, icon(name, ink, on="#ffffff"))
+        self._ink = ink
+        self.sync_result_button()
         self.update()
 
     def show_info(self) -> None:
@@ -53,9 +61,9 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         self._narrow = narrow
         for widget, full, short in self._short_labels:
             widget.setText(short if narrow else full)
-        self.mode.setItemText(0, "■" if narrow else "■  Keep Selected")
-        self.mode.setItemText(1, "✂" if narrow else "✂  Cut Selected")
-        self.cut_card.setStyleSheet("QPushButton { padding-left:6px; padding-right:6px; }" if narrow else "")
+        self.mode.setItemText(0, "" if narrow else "Keep Selected")
+        self.mode.setItemText(1, "" if narrow else "Cut Selected")
+        self.cut_card.setStyleSheet("QPushButton { padding-left:6px; padding-right:6px; }" if narrow else "QPushButton { padding-left:8px; padding-right:8px; }")
         self.sync_result_button()
 
     def activate(self) -> None:

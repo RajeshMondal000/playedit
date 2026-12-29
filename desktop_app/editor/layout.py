@@ -20,6 +20,7 @@ from desktop_app.editor.models import Clip, RIGHT_PANEL_MIN_WIDTH
 from desktop_app.editor.theme import STYLE
 from desktop_app.widgets.settings_tabs import SettingsTabs
 
+from desktop_app.widgets.icons import icon
 
 class LayoutMixin:
     """Part of EditorPage."""
@@ -88,7 +89,8 @@ class LayoutMixin:
         left.setContentsMargins(0, 0, 0, 0)
         columns.addWidget(left_pane)
         # Placed in the window's single header line by MainWindow.
-        self.add_button = QPushButton("＋  Add Video")
+        self.add_button = QPushButton("Add Video")
+        self.add_button.setIcon(icon("plus"))
         self.add_button.clicked.connect(lambda *_: self.add_dialog())
         self.project_button = QPushButton("Projects ▾")
         projects = QMenu(self.project_button)
@@ -119,6 +121,7 @@ class LayoutMixin:
         assert isinstance(cut_card, QFrame)
         cut_card.setObjectName("card")
         self.cut_card = cut_card
+        self.cut_card.setStyleSheet("QPushButton { padding-left:8px; padding-right:8px; }")
         self._narrow, self._short_labels = False, []
         tools = QHBoxLayout()
         box.addLayout(tools)
@@ -127,28 +130,30 @@ class LayoutMixin:
         lower.addLayout(controls, 1)
         lower.addStretch(1)
 
-        def tool(text, slot, tip):
+        self._icon_buttons = []  # (button, icon name); recoloured with the theme
+
+        def tool(text, slot, tip, image):
             widget = button(text, slot, tools, "plain")
+            self._icon_buttons.append((widget, image))
             widget.setToolTip(tip)
-            short = {"＋ Marker": "＋M", "－ Marker": "－M", "‹ Frame": "‹F", "Frame ›": "F›"}.get(text)
-            if short:
-                self._short_labels.append((widget, text, short))
+            if text in ("Marker", "Frame"):  # words dropped when the row is narrow
+                self._short_labels.append((widget, text, ""))
             return widget
 
-        tool("＋ Marker", self.add_range, "Add marker at the playhead (A)")
-        tool("－ Marker", self.delete_range, "Remove the nearest marker (Delete)")
-        tool("|◀", lambda: self.jump(False), "Previous marker (Up)")
-        tool("▶|", lambda: self.jump(True), "Next marker (Down)")
-        tool("‹ Frame", lambda: self.step_frame(True), "Previous frame (,)")
-        tool("Frame ›", lambda: self.step_frame(False), "Next frame (.)")
-        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)")
-        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)")
-        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], tools, 2)
+        tool("Marker", self.add_range, "Add marker at the playhead (A)", "marker-add")
+        tool("Marker", self.delete_range, "Remove the nearest marker (Delete)", "marker-remove")
+        tool("", lambda: self.jump(False), "Previous marker (Up)", "marker-previous")
+        tool("", lambda: self.jump(True), "Next marker (Down)", "marker-next")
+        tool("Frame", lambda: self.step_frame(True), "Previous frame (,)", "frame-previous")
+        tool("Frame", lambda: self.step_frame(False), "Next frame (.)", "frame-next")
+        tool("", lambda: self.step(False), "Undo (Ctrl+Z)", "undo")
+        tool("", lambda: self.step(True), "Redo (Ctrl+Y)", "redo")
+        self.mode = combo("", [("Keep Selected", "keep"), ("Cut Selected", "cut")], tools, 2)
         self.mode.activated.connect(self.change_mode)
-        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)")
-        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)")
-        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)")
-        more = QPushButton("More ▾")
+        tool("", lambda: self.timeline.zoom(2), "Zoom out timeline (-)", "zoom-out")
+        tool("", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)", "zoom-in")
+        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)", "fit")
+        more = QPushButton("More")
         more.setObjectName("plain")
         menu = QMenu(more)
         for text, slot in (("Select all sections", lambda: self.select_sections(lambda _: True)),
@@ -159,10 +164,11 @@ class LayoutMixin:
                            ("Keyboard and mouse help", self.show_help)):
             menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
         more.setMenu(menu)
+        self._icon_buttons.append((more, "more"))
         tools.addWidget(more)
         box.addLayout(lower)
 
-        self.result_button = button("▶  Preview Result", self.play_result, controls, "plain")
+        self.result_button = button("Preview Result", self.play_result, controls, "plain")
         self.result = SeekSlider(Qt.Orientation.Horizontal)
         self.result.setRange(0, 1000)
         for signal in (self.result.sliderMoved, self.result.sliderReleased):

@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QWidget)
 
 from desktop_app.widgets.window_frame import WindowButtons
+from desktop_app.widgets.icons import icon
 
 
 class MenusMixin:
@@ -182,7 +183,8 @@ class MenusMixin:
         self.home_button.setIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "logo.png")))
         self.home_button.setIconSize(QSize(28, 28))
         line.addSpacing(6)
-        self.back_button = make("▶  Player", self.show_player, "", "accent")
+        self.back_button = make("Player", self.show_player, "", "accent")
+        self.back_button.setIcon(icon("play"))
         line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
         line.addStretch(1)
         self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button,
@@ -191,8 +193,8 @@ class MenusMixin:
             widget.setObjectName(name)
             widget.setCursor(Qt.CursorShape.PointingHandCursor)
             line.addWidget(widget)
-        self.switch_button = make("✂  Edit Video", self._switch_page, "", "accent")
-        self.settings_button = make("⚙\ufe0e  Settings", self.player_page.show_preferences)
+        self.switch_button = make("Edit Video", self._switch_page, "", "accent")
+        self.settings_button = make("Settings", self.player_page.show_preferences)
         self.nav_theme = make("", self.toggle_theme, "", "icon")
         self.tail = QWidget()
         end = QHBoxLayout(self.tail)

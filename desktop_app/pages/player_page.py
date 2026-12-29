@@ -31,7 +31,7 @@ from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
 from desktop_app.widgets.library_dialog import LibraryDialog
-from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, icon
+from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, icon
 from desktop_app.widgets.preferences_dialog import PreferencesDialog
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
@@ -168,6 +168,7 @@ class PlayerPage(QWidget):
         self.top_overlay = ControlsOverlay(self, self.video_surface, has_media, top=True,
                                            shade=False)
         self.badge = SideBadge(self, self.video_surface)
+        self.toast = Toast(self, self.video_surface)
         top_row = QHBoxLayout(self.top_overlay)
         top_row.setContentsMargins(14, 8, 14, 24)
         top_row.setSpacing(4)
@@ -180,7 +181,8 @@ class PlayerPage(QWidget):
         bar.setContentsMargins(14, 28, 14, 8)
         bar.setSpacing(2)
         info = QHBoxLayout()
-        self.file_label = QLabel("")
+        self.file_label = NoticeLabel()
+        self.file_label.hide()
         self.file_label.setMinimumWidth(1)
         self.file_label.setProperty("pill", True)
         info.addWidget(self.file_label)
@@ -234,11 +236,11 @@ class PlayerPage(QWidget):
         self.camera_button = button(left, "camera", self.take_screenshot, "Take snapshot (C)")
         left.addStretch(1)
         self.previous_button = button(middle, "previous", self.play_previous, "Previous (P)")
-        self.back_button = button(middle, "", lambda: self._seek_relative(-self._seek_step),
-                                  "Back", "−10s")
+        self.back_button = button(middle, "back:10", lambda: self._seek_relative(-self._seek_step),
+                                  "Back")
         self.play_button = button(middle, "play", self.toggle_play, "Play / pause (Space)")
-        self.forward_button = button(middle, "", lambda: self._seek_relative(self._seek_step),
-                                     "Forward", "+10s")
+        self.forward_button = button(middle, "forward:10", lambda: self._seek_relative(self._seek_step),
+                                     "Forward")
         self.next_button = button(middle, "next", self.play_next, "Next (N)")
         right.addStretch(1)
         self.mute_button = button(right, "volume", self.toggle_mute, "Mute (M)")
@@ -254,9 +256,9 @@ class PlayerPage(QWidget):
         self.speed_combo.setCurrentText("1.0×")
         self.speed_combo.currentTextChanged.connect(self.change_speed)
         self.speed_combo.hide()
-        self.audio_button, self.audio_menu = menu_button(top_row, "♪", "Audio track")
+        self.audio_button, self.audio_menu = menu_button(top_row, "audio", "Audio track")
         self.audio_menu.setTitle("Audio Track")
-        self.subtitle_button, self.subtitle_menu = menu_button(top_row, "CC", "Subtitles")
+        self.subtitle_button, self.subtitle_menu = menu_button(top_row, "subtitles", "Subtitles")
         self.subtitle_menu.setTitle("Subtitle Track")
         self.playlist_button = button(top_row, "playlist", lambda: None, "Playlist")
         self.playlist_button.setCheckable(True)
@@ -823,9 +825,10 @@ class PlayerPage(QWidget):
         if media is None or controller is None:
             return
         try:
-            target = self.video.screenshot(media, controller.position)
-            self.status_label.setText(f"Saved {target.name}")
-            self.status_label.setToolTip(str(target))
+            pictures = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.PicturesLocation)
+            target = self.video.screenshot(media, controller.position, pictures)
+            self.toast.announce(f"Screenshot saved to {target.parent.name}: {target.name}")
         except Exception as exc:
             self._show_error("Screenshot failed", exc)
 
@@ -1085,8 +1088,8 @@ class PlayerPage(QWidget):
 
     def _set_seek_step(self, seconds: int) -> None:
         self._seek_step = seconds
-        self.back_button.setText(f"−{seconds}s")
-        self.forward_button.setText(f"+{seconds}s")
+        self.back_button.setIcon(icon(f"back:{seconds}"))
+        self.forward_button.setIcon(icon(f"forward:{seconds}"))
 
     def fill_speed_menu(self, menu: QMenu) -> None:
         menu.clear()
@@ -1212,6 +1215,7 @@ class PlayerPage(QWidget):
     def shutdown(self) -> None:
         self._shut_down = True
         self.badge.hide()
+        self.toast.hide()
         self.panel.shutdown()
         self._watch_timer.stop()
         self._redraw.stop()

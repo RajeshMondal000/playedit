@@ -14,6 +14,8 @@ from desktop_app.pages.player_page import SeekSlider
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.editor.models import clock
 
+from desktop_app.services.video import grab_frame
+from desktop_app.widgets.overlay import Toast
 
 class PreviewMixin:
     """Part of EditorPage."""
@@ -27,8 +29,13 @@ class PreviewMixin:
             self, "Save frame", str(source.with_name(name)), "PNG image (*.png)")
         if chosen:
             try:
-                self.controller.command("screenshot-to-file",
-                                        str(Path(chosen).with_suffix(".png")), "video")
+                target = Path(chosen).with_suffix(".png")
+                self.controller.command("screenshot-to-file", str(target), "video")
+                if not target.is_file():
+                    grab_frame(source, self.timeline.position, target)
+                if not hasattr(self, "toast"):
+                    self.toast = Toast(self, self.video_surface)
+                self.toast.announce(f"Frame saved: {target.name}")
             except Exception as exc:
                 QMessageBox.warning(self, "Could not save frame", str(exc))
 
@@ -109,9 +116,10 @@ class PreviewMixin:
     def sync_result_button(self) -> None:
         playing = (self.preview.isChecked() and self.controller is not None
                    and self.controller.is_loaded and not self.controller.is_paused)
-        text = "❚❚  Pause Preview" if playing else "▶  Preview Result"
-        self.result_button.setText(text.split()[0] if self._narrow else text)
-        self.result_button.setToolTip(text[3:].strip())
+        text = "Pause Preview" if playing else "Preview Result"
+        self.result_button.setText("" if self._narrow else text)
+        self.result_button.setToolTip(text)
+        self.result_button.setIcon(icon("pause" if playing else "play", getattr(self, "_ink", "#eaf0f7")))
 
     def video_clicked(self) -> None:
         # Qt and libmpv may both report one click; act once.
