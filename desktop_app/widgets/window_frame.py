@@ -1,7 +1,7 @@
 """Minimise, maximise and close buttons for the frameless window."""
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QMenuBar, QWidget
 
 from desktop_app.styles import color
 
@@ -78,3 +78,18 @@ class WindowButtons(QWidget):
     def set_ink(self, ink: str | None) -> None:
         for button in self.findChildren(_Button):
             button.set_ink(ink)
+
+
+class ChevronMenuBar(QMenuBar):
+    """A menu bar that draws a centred chevron beside the actions marked "chevron"."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(color("#eaf3f0")), 1.5))
+        for action in self.actions():
+            if action.data() == "chevron" and action.isVisible():
+                box = self.actionGeometry(action)
+                x, y = box.right() - 13, box.center().y() + 1
+                p.drawPolyline([QPoint(x - 4, y - 2), QPoint(x, y + 2), QPoint(x + 4, y - 2)])

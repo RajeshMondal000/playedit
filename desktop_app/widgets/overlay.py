@@ -102,6 +102,7 @@ class ControlsOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setStyleSheet(STYLE)
         self._page, self._surface, self._is_playing = page, surface, is_playing
+        self.always_visible = False
         self._cursor, self._moved = QPoint(), 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.sync)
@@ -124,7 +125,7 @@ class ControlsOverlay(QWidget):
             if video.contains(cursor):
                 self.poke()
         hovered = self.isVisible() and self.geometry().contains(cursor)
-        if not (hovered or not self._is_playing() or QApplication.activePopupWidget()
+        if not (self.always_visible or hovered or not self._is_playing() or QApplication.activePopupWidget()
                 or time.monotonic() - self._moved < self.HIDE_AFTER):
             self.hide()
             return

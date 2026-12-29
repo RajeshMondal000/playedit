@@ -11,9 +11,9 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QCheckBox, QFileDialog, QFrame, QHBoxLayout, QListWidgetItem, QScrollArea, QSlider,
+    QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QListWidgetItem, QScrollArea, QSlider,
     QLabel, QListWidget, QMenu, QScrollBar, QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
-    QSplitter, QTabWidget, QWidget)
+    QSplitter, QTabBar, QTabWidget, QWidget)
 
 from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
@@ -29,6 +29,28 @@ from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.widgets.timeline import GAP, Timeline
 
 VIDEO_FILTER = "Video files (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.flv *.ts);;All files (*.*)"
+RIGHT_PANEL_MIN_WIDTH = 400
+
+
+class FullWidthTabBar(QTabBar):
+    """Keep readable tab widths, then spread any remaining width evenly."""
+
+    def tabSizeHint(self, index: int) -> QSize:  # noqa: N802
+        hint = super().tabSizeHint(index)
+        parent = self.parentWidget()
+        count = self.count()
+        if parent is None or count == 0:
+            return hint
+        natural_width = sum(QTabBar.tabSizeHint(self, i).width() for i in range(count))
+        extra = max(0, parent.width() - natural_width)
+        width, remainder = divmod(extra, count)
+        return QSize(hint.width() + width + (1 if index < remainder else 0), hint.height())
+
+
+class SettingsTabs(QTabWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setTabBar(FullWidthTabBar(self))
 
 
 def clock(seconds: float) -> str:
@@ -201,6 +223,7 @@ class EditorPage(QWidget):
         projects = QMenu(self.project_button)
         projects.aboutToShow.connect(lambda: self.fill_project_menu(projects))
         self.project_button.setMenu(projects)
+        self.info_button = QPushButton("Info")
         left.addWidget(self.loading_row)
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
@@ -280,18 +303,20 @@ class EditorPage(QWidget):
         right_pane = QFrame()
         right_pane.setObjectName("card")
         right = QVBoxLayout(right_pane)
-        right.setContentsMargins(12, 8, 12, 12)
+        right.setContentsMargins(4, 4, 4, 8)
         columns.addWidget(right_pane)
-        columns.setStretchFactor(0, 7)
-        columns.setStretchFactor(1, 3)
-        columns.setSizes([70, 30])
-        tabs = QTabWidget()
-        tabs.tabBar().setExpanding(True)
+        columns.setStretchFactor(0, 3)
+        columns.setStretchFactor(1, 1)
+        columns.setSizes([75, 25])
+        tabs = SettingsTabs()
+        tabs.tabBar().setExpanding(False)
         right.addWidget(tabs, 1)
 
         def page(title):
             content = QWidget()
             layout = QVBoxLayout(content)
+            layout.setContentsMargins(6, 6, 6, 6)
+            layout.setSpacing(8)
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(content)
@@ -300,11 +325,11 @@ class EditorPage(QWidget):
             tabs.addTab(scroll, title)
             return layout
 
-        mode_tab, info_tab, video_tab, audio_tab, compression_tab, merge_tab = map(
-            page, ("Mode", "Info", "Video", "Audio", "Compression", "Merge"))
+        mode_tab, video_tab, audio_tab, compression_tab, merge_tab = map(
+            page, ("Mode", "Video", "Audio", "Compression", "Merge"))
         tabs.addTab(ResourcePanel(), "Usage")
         tabs.tabBar().ensurePolished()
-        right_pane.setMinimumWidth(max(440, tabs.tabBar().sizeHint().width() + 16))
+        right_pane.setMinimumWidth(RIGHT_PANEL_MIN_WIDTH)
 
         self.list = QListWidget()
         self.list.setIconSize(QSize(96, 54))
@@ -321,8 +346,23 @@ class EditorPage(QWidget):
         self.details.setWordWrap(True)
         self.details.setTextFormat(Qt.TextFormat.RichText)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        info_tab.addWidget(self.details)
-        info_tab.addStretch(1)
+        self.info_dialog = QDialog(self)
+        self.info_dialog.setWindowTitle("Video information")
+        self.info_dialog.setMinimumSize(520, 460)
+        info_layout = QVBoxLayout(self.info_dialog)
+        info_layout.setContentsMargins(20, 18, 20, 18)
+        info_title = QLabel("Video information")
+        info_title.setStyleSheet("font-size:16pt; font-weight:700;")
+        info_layout.addWidget(info_title)
+        info_scroll = QScrollArea()
+        info_scroll.setWidgetResizable(True)
+        info_scroll.setWidget(self.details)
+        info_layout.addWidget(info_scroll, 1)
+        info_close = QPushButton("Close")
+        info_close.setObjectName("plain")
+        info_close.clicked.connect(self.info_dialog.close)
+        info_layout.addWidget(info_close, 0, Qt.AlignmentFlag.AlignRight)
+        self.info_button.clicked.connect(self.show_info)
         self.job_mode = combo("Mode:", [("Single / Merge", "single"), ("Batch processing", "batch")], mode_tab, 1)
         upload = card("Upload Video", mode_tab)
         button("Choose Files", self.add_dialog, upload, "plain")
@@ -353,7 +393,7 @@ class EditorPage(QWidget):
         self.compress.setCurrentIndex(1)
         self.resolution = combo("Resolution:", [("Original", 0)] + [
             (f"{w}x{h} ({h}p)", h) for w, h in
-            ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box)
+            ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
         self.value_label = QLabel()
         box.addWidget(self.value_label)
         self.value = QSpinBox()
@@ -403,8 +443,14 @@ class EditorPage(QWidget):
                       ("rgba(10,18,30,110)", "rgba(255,255,255,30)"))
         self.setStyleSheet((LIGHT_STYLE if light else STYLE)
                            + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
-                           "QTabBar::tab { padding:10px 7px; }")
+                           "QTabBar::tab { padding:10px 6px; font-size:9pt; }"
+                           "QSplitter::handle:horizontal { background:transparent; }")
         self.update()
+
+    def show_info(self) -> None:
+        self.info_dialog.show()
+        self.info_dialog.raise_()
+        self.info_dialog.activateWindow()
 
     def activate(self) -> None:
         self.setFocus()
@@ -656,7 +702,7 @@ class EditorPage(QWidget):
         self.value_label.setText({"quality": "Quality %", "size": "Target size (MB)",
                                   "crf": "CRF (lower is better)"}.get(mode, ""))
         sound = not copying and (not self.clips or any(c.info.has_audio for c in self.clips))
-        self.tabs.setTabVisible(3, sound)
+        self.tabs.setTabVisible(2, sound)
         lossless = self.audio_codec.currentData() == "flac"
         self.audio_kbps.label.setVisible(not lossless)
         self.audio_kbps.setVisible(not lossless)
@@ -798,6 +844,7 @@ class EditorPage(QWidget):
     def build_overlay(self) -> None:
         self.overlay = ControlsOverlay(self, self.surface, lambda: bool(
             self.controller and self.controller.is_loaded and not self.controller.is_paused))
+        self.overlay.always_visible = True
         bar = QVBoxLayout(self.overlay)
         bar.setContentsMargins(12, 24, 12, 6)
         self.seek_bar = SeekSlider(Qt.Orientation.Horizontal)

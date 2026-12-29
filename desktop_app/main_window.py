@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from pathlib import Path
+from PySide6.QtCore import QPoint, QRectF, QTimer
+from PySide6.QtGui import QPainterPath, QRegion
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -17,7 +19,7 @@ from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.overlay import ControlsOverlay
-from desktop_app.widgets.window_frame import WindowButtons, toggle_maximized
+from desktop_app.widgets.window_frame import ChevronMenuBar, WindowButtons, toggle_maximized
 from desktop_app.styles import set_theme, stylesheet, themed
 
 
@@ -65,7 +67,7 @@ class MainWindow(QMainWindow):
         self.editor_page.player_requested.connect(self.show_player)
 
         self._was_maximized = False
-        self.bar = QMenuBar()
+        self.bar = ChevronMenuBar()
         self.bar.setNativeMenuBar(False)
         self._create_menus()
         self._create_nav_buttons()
@@ -189,6 +191,7 @@ class MainWindow(QMainWindow):
         bar = self.bar
         self.top = QWidget()
         self.top.setObjectName("playerTop")
+        self.top.setFixedHeight(56)  # same on both pages
         line = QHBoxLayout(self.top)
         line.setContentsMargins(10, 6, 6, 6)
         line.setSpacing(8)
@@ -207,22 +210,34 @@ class MainWindow(QMainWindow):
         self.home_button.setIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "logo.png")))
         self.home_button.setIconSize(QSize(28, 28))
         line.addSpacing(6)
+        self.back_button = make("▶  Player", self.show_player, "", "accent")
         line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button)
-        for widget, name in zip(self.editor_tools, ("accent", "")):
+        line.addStretch(1)
+        self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button,
+                             self.editor_page.info_button)
+        for widget, name in zip(self.editor_tools, ("accent", "", "")):
             widget.setObjectName(name)
             widget.setCursor(Qt.CursorShape.PointingHandCursor)
             line.addWidget(widget)
-        line.addStretch(1)
-        self.switch_button = make("", self._switch_page, "", "accent")
+        self.switch_button = make("✂  Edit Video", self._switch_page, "", "accent")
         self.settings_button = make("⚙\ufe0e  Settings", self.player_page.show_preferences)
         self.nav_theme = make("", self.toggle_theme, "", "icon")
         self.version_pill = QLabel("DESKTOP PREVIEW · 0.1.0")
-        line.addWidget(self.version_pill)
-        line.addWidget(WindowButtons())
+        self.tail = QWidget()
+        end = QHBoxLayout(self.tail)
+        end.setContentsMargins(0, 0, 0, 0)
+        end.setSpacing(8)
+        end.addStretch(1)
+        for widget in (self.nav_theme, self.version_pill, WindowButtons()):
+            end.addWidget(widget)
+        line.addWidget(self.tail)
+        self.editor_page.surface.installEventFilter(self)
+        self.editor_page.overlay.installEventFilter(self)
         for action in bar.actions():
             title = action.text().replace("&", "").replace("  ⌄", "")
-            action.setText(title + "  ⌄" if title in ("Media", "Audio", "Video") else title)
+            drop = title in ("Media", "Audio", "Video")
+            action.setText(title + "      " if drop else title)  # room for the chevron
+            action.setData("chevron" if drop else None)
         bar.installEventFilter(self)
         self.top.installEventFilter(self)
         self.setMenuWidget(self.top)
@@ -298,6 +313,13 @@ class MainWindow(QMainWindow):
         super().mousePressEvent(event)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        page = getattr(self, "editor_page", None)
+        if page and watched in (page.surface, page.overlay) and event.type() in (
+                QEvent.Type.Resize, QEvent.Type.Move):
+            shape = QPainterPath()
+            shape.addRoundedRect(QRectF(watched.rect()), 14, 14)
+            watched.setMask(QRegion(shape.toFillPolygon().toPolygon()))
+            QTimer.singleShot(0, self._align_header)
         kinds = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
         if (watched in (getattr(self, "bar", None), getattr(self, "top", None)) and watched and event.type() in kinds
                 and event.button() == Qt.MouseButton.LeftButton
@@ -318,7 +340,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         if hasattr(self, "version_pill"):
-            self.version_pill.setVisible(self.width() >= 1300)
+            self._align_header()
 
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()
@@ -326,11 +348,29 @@ class MainWindow(QMainWindow):
         for action in self.bar.actions():  # menus belong to the player only
             action.setVisible(player)
         self.bar.setVisible(player)
+        self.back_button.setVisible(editor)
+        self.switch_button.setVisible(player)
         for widget in self.editor_tools:
             widget.setVisible(editor)
         self.settings_button.setVisible(player)
         self.top.setVisible((player or editor) and not self.isFullScreen())
-        self.switch_button.setText("▶  Player" if editor else "✂  Edit Video")
+        QTimer.singleShot(0, self._align_header)
+
+    def _align_header(self) -> None:
+        """In the editor, end Add Video / Projects at the right edge of the video."""
+        editor = self.stack.currentWidget() is self.editor_page
+        width = 16777215
+        self.tail.setMinimumWidth(0)
+        self.version_pill.setVisible(self.width() >= 1300)
+        if editor:
+            surface = self.editor_page.surface
+            right = self.top.mapFromGlobal(surface.mapToGlobal(QPoint(surface.width(), 0))).x()
+            width = self.top.width() - right - 14  # header margin + spacing
+            # hide the version label if the settings column is too narrow for it
+            self.version_pill.setVisible(width >= 340)
+            width = max(180, min(width, self.top.width() // 2))
+            self.tail.setMinimumWidth(width)
+        self.tail.setMaximumWidth(width)
 
     def _switch_page(self) -> None:
         if self.stack.currentWidget() is self.editor_page:
