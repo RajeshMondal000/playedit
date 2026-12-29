@@ -1,0 +1,196 @@
+"""Menu bar, shortcuts and header buttons."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QWidget)
+
+from desktop_app.widgets.window_frame import WindowButtons
+
+
+class MenusMixin:
+    """Part of MainWindow."""
+
+    def _create_menus(self) -> None:
+        """VLC-style menu bar. Key hints after a tab are handled by the player page."""
+        page = self.player_page
+
+        def add(menu, text, slot, key="", player=True):
+            action = QAction(text, self)
+            if key:
+                action.setShortcut(QKeySequence(key))
+                self.addAction(action)  # keeps working when the menu bar is hidden
+
+            def run(_=False):
+                if player:
+                    self.show_player()
+                slot()
+
+            action.triggered.connect(run)
+            menu.addAction(action)
+            return action
+
+        def check(menu, text, slot, state):
+            action = add(menu, text, slot)
+            action.setCheckable(True)
+            menu.aboutToShow.connect(lambda: action.setChecked(state()))
+
+        bar = self.bar
+        menu = bar.addMenu("&Media")
+        add(menu, "Open files…", page.open_media_dialog, "Ctrl+O")
+        add(menu, "Open folder…", page.open_folder_dialog, "Ctrl+F")
+        add(menu, "Add to playlist…", page.add_files_dialog)
+        add(menu, "Load playlist…", page.load_playlist_dialog)
+        add(menu, "Save playlist…", page.save_playlist_dialog)
+        menu.addSeparator()
+        add(menu, "Exit", self.close, "Ctrl+Q", player=False)
+
+        menu = bar.addMenu("&Playback")
+        add(menu, "Play / Pause\tSpace", page.toggle_play)
+        add(menu, "Stop", page.stop)
+        add(menu, "Previous\tP", page.play_previous)
+        add(menu, "Next\tN", page.play_next)
+        add(menu, "Jump back\tLeft", page.back_button.click)
+        add(menu, "Jump forward\tRight", page.forward_button.click)
+        speed = menu.addMenu("Speed")
+        speed.aboutToShow.connect(lambda: page.fill_speed_menu(speed))
+        menu.addSeparator()
+        add(menu, "Set loop A\t[", lambda: page.mark_loop(0))
+        add(menu, "Set loop B\t]", lambda: page.mark_loop(1))
+        add(menu, "Clear loop", page.clear_loop)
+        menu.addSeparator()
+        check(menu, "Shuffle", page._toggle_shuffle, lambda: page.playlist.shuffle)
+        repeat = add(menu, "Repeat", page._cycle_repeat)
+        menu.aboutToShow.connect(lambda: repeat.setText(f"Repeat: {page.playlist.repeat}"))
+        check(menu, "Stop after current", page._toggle_stop_after,
+              lambda: page.playlist.stop_after_current)
+
+        menu = bar.addMenu("&Audio")
+        menu.addMenu(page.audio_menu)
+        add(menu, "Load audio file…", page.open_external_audio)
+        add(menu, "Remove audio file", lambda: page.remove_external("audio"))
+        menu.addSeparator()
+        add(menu, "Mute\tM", page.toggle_mute)
+        add(menu, "Audio settings…", page.show_settings)
+
+        menu = bar.addMenu("V&ideo")
+        add(menu, "Fullscreen\tF", self.toggle_fullscreen, "F11", player=False)
+        add(menu, "Take screenshot\tC", page.take_screenshot)
+        add(menu, "Next frame\t.", page.step_frame)
+        add(menu, "Previous frame\t,", lambda: page.step_frame(True))
+        menu.addSeparator()
+        aspect = menu.addMenu("Aspect ratio")
+        for value in ("Original", "16:9", "4:3", "21:9", "1:1"):
+            add(aspect, value, lambda v=value: page.video_action("set_aspect", v))
+        crop = menu.addMenu("Crop")
+        for value in ("None", "16:9", "4:3", "21:9", "1:1"):
+            add(crop, value, lambda v=value: page.video_action("set", "crop", v))
+        add(menu, "Rotate 90°", lambda: page.video_action("rotate"))
+        add(menu, "Zoom in", lambda: page.video_action("zoom", 0.1))
+        add(menu, "Zoom out", lambda: page.video_action("zoom", -0.1))
+        add(menu, "Reset picture", lambda: page.video_action("reset"))
+
+        menu = bar.addMenu("&Subtitle")
+        menu.addMenu(page.subtitle_menu)
+        add(menu, "Load subtitle file…", page.open_external_subtitle)
+        add(menu, "Remove subtitle file", lambda: page.remove_external("sub"))
+        add(menu, "Earlier\tZ", lambda: page.shift_subtitles(-0.1))
+        add(menu, "Later\tX", lambda: page.shift_subtitles(0.1))
+        add(menu, "Subtitle settings…", page.show_settings)
+
+        menu = bar.addMenu("&Tools")
+        add(menu, "Video editor", self.show_editor, "Ctrl+2", player=False)
+        add(menu, "Edit current video", self.edit_current, "Ctrl+E", player=False)
+        add(menu, "Add bookmark…\tB", page.add_bookmark)
+        add(menu, "Favorite\tD", page.toggle_favorite)
+        add(menu, "Library…", page.show_library, "Ctrl+L")
+        add(menu, "Preferences…", page.show_preferences, "Ctrl+,")
+
+        menu = bar.addMenu("Vie&w")
+        add(menu, "Home", self.show_home, "Ctrl+H", player=False)
+        add(menu, "Video player", self.show_player, "Ctrl+1", player=False)
+        check(menu, "Playlist", page.playlist_button.toggle, page.playlist_button.isChecked)
+
+        menu = bar.addMenu("&Help")
+        add(menu, "About", self.show_about, player=False)
+
+    def _create_nav_buttons(self) -> None:
+        """One header line for the player and the editor; the logo goes Home."""
+        bar = self.bar
+        self.top = QWidget()
+        self.top.setObjectName("playerTop")
+        self.top.setFixedHeight(46)  # same on both pages
+        line = QHBoxLayout(self.top)
+        line.setContentsMargins(10, 4, 6, 4)
+        line.setSpacing(8)
+
+        def make(text, slot, tip="", name=""):
+            button = QPushButton(text)
+            button.setObjectName(name)
+            button.setToolTip(tip)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(lambda _=False: slot())
+            line.addWidget(button)
+            return button
+
+        self.home_button = make("PlayEdit", self.show_home, "Home (Ctrl+H)", "brand")
+        self.home_button.setIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "logo.png")))
+        self.home_button.setIconSize(QSize(28, 28))
+        line.addSpacing(6)
+        self.back_button = make("▶  Player", self.show_player, "", "accent")
+        line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        line.addStretch(1)
+        self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button,
+                             self.editor_page.info_button)
+        for widget, name in zip(self.editor_tools, ("accent", "", "")):
+            widget.setObjectName(name)
+            widget.setCursor(Qt.CursorShape.PointingHandCursor)
+            line.addWidget(widget)
+        self.switch_button = make("✂  Edit Video", self._switch_page, "", "accent")
+        self.settings_button = make("⚙\ufe0e  Settings", self.player_page.show_preferences)
+        self.nav_theme = make("", self.toggle_theme, "", "icon")
+        self.tail = QWidget()
+        end = QHBoxLayout(self.tail)
+        end.setContentsMargins(0, 0, 0, 0)
+        end.setSpacing(8)
+        end.addStretch(1)
+        for widget in (self.nav_theme, WindowButtons()):
+            end.addWidget(widget)
+        line.addWidget(self.tail)
+        self.editor_page.surface.installEventFilter(self)
+        self.editor_page.overlay.installEventFilter(self)
+        for action in bar.actions():
+            title = action.text().replace("&", "").replace("  ⌄", "")
+            action.setText(title)
+            action.setData(None)
+        bar.installEventFilter(self)
+        self.top.installEventFilter(self)
+        self.setMenuWidget(self.top)
+        self.stack.currentChanged.connect(lambda _: self._update_nav())
+        self._update_nav()
+
+    def _style_header(self, theme: str) -> None:
+        ink, fill, line, hover = (("#eef5f4", "rgba(255,255,255,20)", "rgba(255,255,255,40)", "rgba(255,255,255,45)")
+                                  if theme != "light" else
+                                  ("#17241f", "rgba(255,255,255,150)", "rgba(30,80,65,50)", "rgba(255,255,255,230)"))
+        self.top.setStyleSheet(f"""
+            QWidget#playerTop {{ background: transparent; }}
+            QMenuBar {{ background: transparent; border: none; color: {ink}; }}
+            QMenuBar::item {{ background: transparent; padding: 7px 9px; border-radius: 6px; }}
+            QMenuBar::item:selected {{ background: {hover}; }}
+            QPushButton {{ background: {fill}; color: {ink}; border: 1px solid {line}; border-radius: 8px;
+                padding: 5px 14px; min-height: 20px; font-weight: 600; }}
+            QPushButton:hover {{ background: {hover}; }}
+            QPushButton#accent {{ color: white; border: none; background: qlineargradient(
+                x1:0, y1:0, x2:1, y2:0, stop:0 #e96a12, stop:1 #ff9438); }}
+            QPushButton#brand {{ background: transparent; border: none; font-size: 14pt;
+                font-weight: 800; padding: 2px 6px; }}
+            QPushButton#brand:hover {{ background: {hover}; }}
+            QPushButton#icon {{ padding: 5px 0; min-width: 36px; font-size: 13pt; }}
+            QPushButton::menu-indicator {{ width: 0; }}
+            QLabel {{ color: {ink}; background: transparent; font-size: 8pt; padding: 0 8px; }}""")

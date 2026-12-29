@@ -9,7 +9,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtWidgets import QApplication
 
-from desktop_app.pages.editor_page import Clip
+from desktop_app.editor.models import Clip
 from desktop_app.runtime import find_tool
 from desktop_app.services.export import Settings, build_command, kept_segments, probe
 from desktop_app.services.ingest import MediaIngestion

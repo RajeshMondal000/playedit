@@ -26,7 +26,7 @@ def setup_logging() -> None:
         data_dir().mkdir(parents=True, exist_ok=True)
         log = RotatingFileHandler(data_dir() / "app.log", maxBytes=1_000_000,
                                   backupCount=3, encoding="utf-8")
-        logging.basicConfig(handlers=[log], level=logging.INFO,
+        logging.basicConfig(handlers=[log], level=logging.INFO, force=True,
                             format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     except OSError:
         pass
@@ -76,11 +76,11 @@ def self_test() -> int:
 
 
 def main() -> int:
-    if "--self-test" not in sys.argv:
-        migrate_old_data()  # before anything creates the new folders
-    setup_logging()
     if "--self-test" in sys.argv:
+        setup_logging()
         return self_test()
+    migrate_old_data()  # before anything creates the new folders
+    setup_logging()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv)

@@ -1,0 +1,323 @@
+"""Builds the editor widgets."""
+from __future__ import annotations
+
+
+from PySide6.QtCore import QProcess, QSize, Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox, QDialog, QFrame, QHBoxLayout, QScrollArea, QSlider,
+    QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
+    QSplitter, QWidget)
+
+from desktop_app.player.mpv_controller import LibMPVController
+from desktop_app.runtime import data_dir
+from desktop_app.widgets.option_group import OptionGroup
+from desktop_app.widgets.resources import ResourcePanel
+from desktop_app.services.ingest import MediaIngestion
+from desktop_app.pages.player_page import SeekSlider, VideoSurface
+from desktop_app.widgets.timeline import Timeline
+from desktop_app.editor.models import Clip, RIGHT_PANEL_MIN_WIDTH
+from desktop_app.editor.theme import STYLE
+from desktop_app.widgets.settings_tabs import SettingsTabs
+
+
+class LayoutMixin:
+    """Part of EditorPage."""
+
+    def build_ui(self) -> None:
+        self.clips: list[Clip] = []
+        self.clip: Clip | None = None
+        self.controller: LibMPVController | None = None
+        self._engine_failed = False
+        self._jobs: list = []
+        self._process: QProcess | None = None
+        self._applying = False
+
+        self.setStyleSheet(STYLE)
+
+        def button(text, slot, row, name="blue"):
+            widget = QPushButton(text)
+            widget.setObjectName(name)
+            widget.clicked.connect(lambda *_: slot())
+            row.addWidget(widget)
+            return widget
+
+        def card(title, column):
+            box = QFrame()
+            box.setObjectName("section")
+            layout = QVBoxLayout(box)
+            if title:
+                layout.addWidget(QLabel(f"<b>{title}</b>"))
+            column.addWidget(box)
+            return layout
+
+        def combo(label, items, layout, columns=3):
+            widget = OptionGroup(columns)
+            for text, value in items:
+                widget.addItem(text, value)
+            if label:
+                widget.label = QLabel(label)
+                layout.addWidget(widget.label)
+            layout.addWidget(widget)
+            return widget
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 0, 8, 8)  # start right under the header, like the player
+        self.ingest = MediaIngestion(self)
+        self._after_load, self._load_errors = [], []
+        self.ingest.loaded.connect(self.media_loaded)
+        self.ingest.failed.connect(lambda p, e: self._load_errors.append(f"{p.name}: {e}"))
+        self.ingest.progress.connect(self.media_progress)
+        self.ingest.idle.connect(self.media_idle)
+        self.loading_row = QWidget()
+        row = QHBoxLayout(self.loading_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.loading = QLabel()
+        row.addWidget(self.loading, 1)
+        button("Cancel loading", self.cancel_loading, row, "plain")
+        self.loading_row.hide()
+        columns = QSplitter(Qt.Orientation.Horizontal)
+        columns.setChildrenCollapsible(False)
+        columns.setHandleWidth(8)
+        self.columns = columns
+        root.addWidget(columns, 1)
+
+        # Left pane: metrics, preview with overlay controls, cutting
+        left_pane = QWidget()
+        left = QVBoxLayout(left_pane)
+        left.setContentsMargins(0, 0, 0, 0)
+        columns.addWidget(left_pane)
+        # Placed in the window's single header line by MainWindow.
+        self.add_button = QPushButton("＋  Add Video")
+        self.add_button.clicked.connect(lambda *_: self.add_dialog())
+        self.project_button = QPushButton("Projects ▾")
+        projects = QMenu(self.project_button)
+        projects.addAction("📂  Load").triggered.connect(lambda _=False: self.show_projects(False))
+        save_action = projects.addAction("💾  Save")
+        save_action.triggered.connect(lambda _=False: self.show_projects(True))
+        projects.aboutToShow.connect(lambda: save_action.setEnabled(bool(self.clips)))
+        self.project_button.setMenu(projects)
+        self.info_button = QPushButton("Info")
+        left.addWidget(self.loading_row)
+        self._slot: int | None = None
+        self.project_file = data_dir() / "projects.json"
+        self._saved_state = None  # what the open project's slot already holds
+        self._autosave = QTimer(self)
+        self._autosave.timeout.connect(self.autosave)
+        self._autosave.start(3000)
+        self.surface = VideoSurface()
+        self.surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.surface.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors)
+        self.surface.setStyleSheet("background: black;")
+        self.surface.setMinimumSize(420, 260)
+        self.surface.clicked.connect(self.video_clicked)
+        left.addWidget(self.surface, 1)
+        self._clicked_at = 0.0
+        self.build_overlay()
+        box = card("", left)
+        cut_card = box.parentWidget()
+        assert isinstance(cut_card, QFrame)
+        cut_card.setObjectName("card")
+        self.cut_card = cut_card
+        self._narrow, self._short_labels = False, []
+        tools = QHBoxLayout()
+        box.addLayout(tools)
+        # Row 2: result preview on the left half, right half kept free for future tools.
+        lower, controls = QHBoxLayout(), QHBoxLayout()
+        lower.addLayout(controls, 1)
+        lower.addStretch(1)
+
+        def tool(text, slot, tip):
+            widget = button(text, slot, tools, "plain")
+            widget.setToolTip(tip)
+            short = {"＋ Marker": "＋M", "－ Marker": "－M", "‹ Frame": "‹F", "Frame ›": "F›"}.get(text)
+            if short:
+                self._short_labels.append((widget, text, short))
+            return widget
+
+        tool("＋ Marker", self.add_range, "Add marker at the playhead (A)")
+        tool("－ Marker", self.delete_range, "Remove the nearest marker (Delete)")
+        tool("|◀", lambda: self.jump(False), "Previous marker (Up)")
+        tool("▶|", lambda: self.jump(True), "Next marker (Down)")
+        tool("‹ Frame", lambda: self.step_frame(True), "Previous frame (,)")
+        tool("Frame ›", lambda: self.step_frame(False), "Next frame (.)")
+        tool("↩", lambda: self.step(False), "Undo (Ctrl+Z)")
+        tool("↪", lambda: self.step(True), "Redo (Ctrl+Y)")
+        self.mode = combo("", [("■  Keep Selected", "keep"), ("✂  Cut Selected", "cut")], tools, 2)
+        self.mode.activated.connect(self.change_mode)
+        tool("－", lambda: self.timeline.zoom(2), "Zoom out timeline (-)")
+        tool("＋", lambda: self.timeline.zoom(0.5), "Zoom in timeline (+)")
+        tool("Fit", lambda: self.timeline.fit(), "Show the whole video (0)")
+        more = QPushButton("More ▾")
+        more.setObjectName("plain")
+        menu = QMenu(more)
+        for text, slot in (("Select all sections", lambda: self.select_sections(lambda _: True)),
+                           ("Unselect all sections", lambda: self.select_sections(lambda _: False)),
+                           ("Invert selection", lambda: self.select_sections(lambda on: not on)),
+                           ("Remove all markers", self.clear_markers),
+                           ("Save current frame as image…\tS", self.save_frame),
+                           ("Keyboard and mouse help", self.show_help)):
+            menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
+        more.setMenu(menu)
+        tools.addWidget(more)
+        box.addLayout(lower)
+
+        self.result_button = button("▶  Preview Result", self.play_result, controls, "plain")
+        self.result = SeekSlider(Qt.Orientation.Horizontal)
+        self.result.setRange(0, 1000)
+        for signal in (self.result.sliderMoved, self.result.sliderReleased):
+            signal.connect(lambda *_: self.seek_result(self.result.value()))
+        controls.addWidget(self.result, 1)
+        self.result_label = QLabel("00:00:00 / 00:00:00")
+        controls.addWidget(self.result_label)
+        self.preview = QCheckBox()  # on while playing the final result
+        self.preview.toggled.connect(lambda *_: self.sync_result_button())
+        self.timeline = Timeline()
+        self.timeline.seek.connect(self.seek)
+        self.timeline.marker_requested.connect(self.add_range)
+        self.timeline.edit_started.connect(self.snapshot)
+        self.timeline.edited.connect(self.refresh)
+        box.addWidget(self.timeline)
+        self.scrollbar = QScrollBar(Qt.Orientation.Horizontal)
+        self.scrollbar.valueChanged.connect(lambda v: self.timeline.set_view(v / 1000))
+        self.timeline.view_changed.connect(self.sync_scrollbar)
+        box.addWidget(self.scrollbar)
+        self.scrollbar.hide()
+
+        # Right pane: settings tabs with the process button underneath
+        right_pane = QFrame()
+        right_pane.setObjectName("card")
+        right = QVBoxLayout(right_pane)
+        right.setContentsMargins(4, 4, 4, 8)
+        columns.addWidget(right_pane)
+        self.right_pane = right_pane
+        columns.handle(1).setEnabled(False)  # width follows the window, not the mouse
+        columns.setStretchFactor(0, 3)
+        columns.setStretchFactor(1, 1)
+        tabs = SettingsTabs()
+        self.tabs = tabs
+        tabs.tabBar().setExpanding(False)
+        tabs.tabBar().setDrawBase(False)  # no stray white line above the tabs
+        right.addWidget(tabs, 1)
+
+        def page(title):
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            layout.setContentsMargins(6, 6, 6, 6)
+            layout.setSpacing(8)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(content)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            tabs.addTab(scroll, title)
+            return layout
+
+        mode_tab, video_tab, audio_tab, compression_tab, merge_tab = map(
+            page, ("Mode", "Video", "Audio", "Compression", "Merge"))
+        tabs.addTab(ResourcePanel(), "Usage")
+        tabs.tabBar().ensurePolished()
+        right_pane.setFixedWidth(RIGHT_PANEL_MIN_WIDTH)
+
+        self.list = QListWidget()
+        self.list.setIconSize(QSize(96, 54))
+        self.list.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.list.currentRowChanged.connect(self.select)
+        self.list.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self.reordered))
+        button("＋ Add videos", self.add_dialog, merge_tab)
+        merge_tab.addWidget(self.list, 1)
+        hint = QLabel("Two or more videos are merged in this order. Drag to reorder.")
+        hint.setWordWrap(True)
+        merge_tab.addWidget(hint)
+        button("✕ Remove selected", self.remove_clip, merge_tab, "plain")
+        self.details = QLabel("No video selected")
+        self.details.setWordWrap(True)
+        self.details.setTextFormat(Qt.TextFormat.RichText)
+        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.info_dialog = QDialog(self)
+        self.info_dialog.setWindowTitle("Video information")
+        self.info_dialog.setMinimumSize(520, 460)
+        info_layout = QVBoxLayout(self.info_dialog)
+        info_layout.setContentsMargins(20, 18, 20, 18)
+        info_title = QLabel("Video information")
+        info_title.setStyleSheet("font-size:16pt; font-weight:700;")
+        info_layout.addWidget(info_title)
+        info_scroll = QScrollArea()
+        info_scroll.setWidgetResizable(True)
+        info_scroll.setWidget(self.details)
+        info_layout.addWidget(info_scroll, 1)
+        info_close = QPushButton("Close")
+        info_close.setObjectName("plain")
+        info_close.clicked.connect(self.info_dialog.close)
+        info_layout.addWidget(info_close, 0, Qt.AlignmentFlag.AlignRight)
+        self.info_button.clicked.connect(self.show_info)
+        self.job_mode = combo("Mode:", [("Single / Merge", "single"), ("Batch processing", "batch")], mode_tab, 1)
+        upload = card("Upload Video", mode_tab)
+        button("Choose Files", self.add_dialog, upload, "plain")
+        self.info_label = QLabel("No file chosen")
+        self.info_label.setWordWrap(True)
+        upload.addWidget(self.info_label)
+        self.preset = combo("Batch preset:", [("Single preset (all videos)", "single"),
+                                              ("Custom per video", "custom")], upload, 1)
+        self.split = QCheckBox("Save kept sections as separate files")
+        mode_tab.addWidget(self.split)
+        box = card("", video_tab)
+        self.video_codec = combo("Video codec:", [
+            ("H.264 (AVC)", "libx264"), ("H.265 (HEVC)", "libx265"), ("VP8", "libvpx"),
+            ("VP9", "libvpx-vp9"), ("AV1", "libaom-av1"), ("ProRes", "prores_ks"),
+            ("DNxHD / DNxHR", "dnxhd")], box)
+        self.container = combo("Container:", [(x.upper() if x != "webm" else "WebM", x)
+                                              for x in ("mp4", "mov", "webm", "mkv")], box, 4)
+        box = card("", audio_tab)
+        self.audio_codec = combo("Audio codec:", [
+            ("AAC", "aac"), ("MP3", "libmp3lame"), ("Opus", "libopus"),
+            ("Vorbis", "libvorbis"), ("FLAC (lossless)", "flac")], box)
+        self.audio_kbps = combo("Audio bitrate:", [("Original (source)", 0)] + [
+            (f"{n} kbps", n) for n in (32, 64, 96, 128, 160, 192, 256, 320)], box, 3)
+        box = card("", compression_tab)
+        self.compress = combo("Mode:", [
+            ("Copy (no re-encode)", "copy"), ("Quality % (higher is better)", "quality"),
+            ("Target File Size (MB)", "size"), ("Advanced: CRF", "crf")], box, 1)
+        self.compress.setCurrentIndex(1)
+        self.resolution = combo("Resolution:", [("Original", 0)] + [
+            (f"{w}x{h} ({h}p)", h) for w, h in
+            ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
+        self.value_label = QLabel()
+        box.addWidget(self.value_label)
+        self.value = QSpinBox()
+        self.value.setRange(0, 100000)
+        self.value.setValue(75)
+        box.addWidget(self.value)
+        self.compress.currentIndexChanged.connect(lambda *_: self.value.setValue(
+            {"quality": 75, "size": 100, "crf": 23}.get(self.compress.currentData(), 0)))
+        self.compress.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
+        self.value.valueChanged.connect(lambda *_: self.clip and self.refresh())
+        for widget in (self.video_codec, self.resolution):
+            widget.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
+        for layout in (mode_tab, video_tab, audio_tab, compression_tab):
+            layout.addStretch(1)
+        self.export_buttons = [button("Process Video", self.process, right)]
+        self.progress = QProgressBar()
+        right.addWidget(self.progress)
+        self.cancel_button = button("Cancel", self.cancel, right, "plain")
+        self.cancel_button.setEnabled(False)
+        self.job_mode.currentIndexChanged.connect(lambda *_: self.arrange())
+        for widget in (self.compress, self.video_codec, self.container, self.audio_codec):
+            widget.currentIndexChanged.connect(lambda *_: self.sync_options())
+        self.arrange()
+
+        for kind in (QPushButton, QSlider):  # keys always reach the shortcuts
+            for widget in self.findChildren(kind):
+                widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        for keys, slot in (
+                ("Space", self.toggle_play), ("A|M", self.add_range), ("Delete", self.delete_range),
+                ("Ctrl+Z", lambda: self.step(False)), ("Ctrl+Y|Ctrl+Shift+Z", lambda: self.step(True)),
+                ("Left", lambda: self.nudge(-1)), ("Right", lambda: self.nudge(1)),
+                ("Shift+Left", lambda: self.nudge(-10)), ("Shift+Right", lambda: self.nudge(10)),
+                (",", lambda: self.step_frame(True)), (".", lambda: self.step_frame(False)),
+                ("Up", lambda: self.jump(False)), ("Down", lambda: self.jump(True)),
+                ("+|=", lambda: self.timeline.zoom(0.5)), ("-", lambda: self.timeline.zoom(2)),
+                ("0", lambda: self.timeline.fit()), ("S", self.save_frame), ("Ctrl+S", self.quick_save)):
+            for key in keys.split("|"):
+                shortcut = QShortcut(QKeySequence(key), self)
+                shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+                shortcut.activated.connect(slot)

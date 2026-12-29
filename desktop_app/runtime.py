@@ -1,6 +1,7 @@
 """Where bundled tools and writable data live, in development and in the EXE."""
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import sys
@@ -32,8 +33,8 @@ def migrate_old_data() -> None:
         if base and (Path(base) / source).is_dir() and not (Path(base) / target).exists():
             try:
                 shutil.copytree(Path(base) / source, Path(base) / target)
-            except OSError:
-                pass  # start fresh rather than fail to open
+            except OSError:  # start fresh rather than fail to open; the old folder is kept
+                logging.exception("Could not copy old data from %s", Path(base) / source)
 
 
 def find_tool(name: str) -> str | None:

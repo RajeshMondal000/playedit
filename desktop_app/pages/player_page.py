@@ -1,6 +1,7 @@
 """Player page backed by the reusable libmpv controller."""
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 from typing import Any, cast
@@ -473,7 +474,7 @@ class PlayerPage(QWidget):
             if self._state_file.is_file():
                 self._queue_probes(self.playlist.load(self._state_file))
         except OSError:
-            pass
+            logging.warning("Could not read or write player data", exc_info=True)
         self._refresh_playlist()
 
     def _queue_probes(self, items: list[Item]) -> None:
@@ -1137,7 +1138,7 @@ class PlayerPage(QWidget):
                 "subtitles": self.subtitles.state, "audio": self.audio.state,
                 "video": self.video.state})
         except OSError:
-            pass
+            logging.warning("Could not read or write player data", exc_info=True)
         if self._settings is not None:
             self._settings.close()
         if self._probe is not None:
@@ -1148,7 +1149,7 @@ class PlayerPage(QWidget):
             self._state_file.parent.mkdir(parents=True, exist_ok=True)
             self.playlist.save(self._state_file)
         except OSError:
-            pass
+            logging.warning("Could not read or write player data", exc_info=True)
         if self.controller is not None:
             self.controller.close()
             self.controller = None

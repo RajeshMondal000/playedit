@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -49,6 +50,30 @@ def collect_mpv():
         shutil.copy2(file, target / file.name)
 
 
+def check_ffmpeg():
+    """Fail early if the collected binaries cannot run, encode and read back a clip."""
+    folder = ROOT / "resources" / "ffmpeg" / "bin"
+    with tempfile.TemporaryDirectory() as work:
+        clip = Path(work) / "check.mp4"
+        for command in ([folder / "ffmpeg.exe", "-version"], [folder / "ffprobe.exe", "-version"],
+                        [folder / "ffmpeg.exe", "-v", "error", "-f", "lavfi", "-i", "testsrc=d=1",
+                         "-c:v", "libx264", "-c:a", "aac", clip],
+                        [folder / "ffprobe.exe", "-v", "error", "-show_streams", clip]):
+            try:
+                subprocess.run(command, check=True, capture_output=True, timeout=60)
+            except (OSError, subprocess.SubprocessError) as exc:
+                fail(f"collected FFmpeg does not work: {exc}")
+
+
+def mpv_version():
+    code = ("from desktop_app.player.mpv_runtime import load_mpv_module as load;"
+            "p = load().MPV(vo='null', ao='null'); print(p.mpv_version, p.ffmpeg_version);"
+            "p.terminate()")
+    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
+                            text=True, timeout=60)
+    return result.stdout.strip() or "libmpv version unavailable"
+
+
 def record_versions(folder):
     """Write down exactly what went into this build."""
     ffmpeg = subprocess.run([ROOT / "resources" / "ffmpeg" / "bin" / "ffmpeg.exe", "-version"],
@@ -58,7 +83,7 @@ def record_versions(folder):
     dlls = "".join(f"{f.name}  sha256={hashlib.sha256(f.read_bytes()).hexdigest()}\n"
                    for f in sorted((ROOT / "resources" / "mpv").glob("*.dll")))
     (folder / "build-info.txt").write_text(
-        f"Python {sys.version}\n\n{ffmpeg}\n{dlls}\n{packages}", encoding="utf-8")
+        f"Python {sys.version}\n\n{ffmpeg}\n{mpv_version()}\n{dlls}\n{packages}", encoding="utf-8")
     shutil.copy2(ROOT / "THIRD_PARTY_NOTICES.md", folder)
 
 
@@ -66,6 +91,7 @@ def main():
     if os.name != "nt":
         fail("Run this on Windows.")
     collect_ffmpeg()
+    check_ffmpeg()
     collect_mpv()
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
                     "PlayEdit.spec"], cwd=ROOT, check=True)

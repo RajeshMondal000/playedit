@@ -6,7 +6,6 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
-                               QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.widgets.window_frame import WindowButtons

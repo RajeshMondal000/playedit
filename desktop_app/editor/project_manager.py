@@ -1,0 +1,157 @@
+"""Project save, load and autosave."""
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QMessageBox)
+
+from desktop_app.services.projects import load_slots, pick_slot, save_slot
+from desktop_app.widgets.project_dialog import ProjectDialog
+
+
+class ProjectsMixin:
+    """Part of EditorPage."""
+
+    # --- projects ---
+    def show_projects(self, saving: bool) -> None:
+        self.autosave()
+        dialog = ProjectDialog(self, saving)
+        if dialog.exec() and dialog.chosen is not None:
+            (self.save_project if saving else self.load_project)(dialog.chosen)
+        dialog.deleteLater()
+
+    def project_state(self, data: dict) -> str:
+        return json.dumps({k: v for k, v in data.items() if k not in ("saved", "stamp", "auto")})
+
+    def autosave(self, keep: int | None = None) -> None:
+        """Store unsaved changes; ``keep`` is a slot that must not be replaced."""
+        if not self.clips or self._applying or self._after_load:  # _after_load: restoring
+            return  # nothing to save, or a project is only partly loaded
+        data = self.project_data()
+        state = self.project_state(data)
+        if state == self._saved_state:
+            return
+        slots = load_slots(self.project_file)
+        slot = self._slot if self._slot is not None else pick_slot(slots, keep)
+        saved = slots[slot]
+        data["auto"] = self._slot is None or (saved is not None and bool(saved.get("auto")))
+        try:
+            save_slot(self.project_file, slot, data)
+        except OSError:
+            return  # try again on the next tick
+        self._slot, self._saved_state = slot, state
+        self.project_button.setText(f"Project {slot + 1} ▾")
+
+    def quick_save(self) -> None:
+        """Ctrl+S: the open project, otherwise a free (or the oldest) slot."""
+        if self.clips:
+            self.save_project(self._slot if self._slot is not None
+                              else pick_slot(load_slots(self.project_file)))
+
+    def project_data(self) -> dict:
+        self.store_preset()
+        first = Path(self.clips[0].info.path).stem
+        more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
+        return {
+            "name": first[:40] + more, "saved": datetime.now().strftime("%d %b %H:%M"), "stamp": time.time(),
+            "current": self.clips.index(self.clip) if self.clip in self.clips else 0,
+            "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
+            "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
+            "split": self.split.isChecked(),
+            "clips": [{"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
+                       "selected": c.selected, "preset": c.preset} for c in self.clips]}
+
+    def save_project(self, slot: int) -> None:
+        if not self.clips:
+            return
+        slots = load_slots(self.project_file)
+        old, previous = slots[slot], self._slot
+        if old and slot != self._slot and QMessageBox.question(
+                self, "Replace project", f"Replace \"{old.get('name')}\"?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        data = self.project_data()
+        data["auto"] = False
+        try:
+            save_slot(self.project_file, slot, data)
+            # Saving elsewhere: drop the automatic copy so it is not listed twice.
+            previous_project = slots[previous] if previous is not None else None
+            if previous is not None and previous != slot and previous_project is not None \
+                    and previous_project.get("auto"):
+                save_slot(self.project_file, previous, None)
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not save project", str(exc))
+            return
+        self._slot, self._saved_state = slot, self.project_state(data)
+        self.project_button.setText(f"Project {slot + 1} ✓ ▾")
+
+    def delete_project(self, slot: int) -> None:
+        if QMessageBox.question(self, "Delete project", f"Delete project {slot + 1}?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            save_slot(self.project_file, slot, None)
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not delete project", str(exc))
+            return
+        if slot == self._slot:
+            self._slot = None
+            self.project_button.setText("Projects ▾")
+            if self.clips:  # do not bring it straight back; save again after the next change
+                self._saved_state = self.project_state(self.project_data())
+
+    def load_project(self, slot: int) -> None:
+        project = load_slots(self.project_file)[slot]
+        if not project or self._process is not None:
+            return
+        self.autosave(keep=slot)  # the clips being replaced stay recoverable
+        self.cancel_loading()
+        self._slot = None
+        self.clip = None
+        self.clips.clear()
+        self.list.clear()
+        self.arrange()
+        saved = {c["path"]: c for c in project["clips"]}
+        missing = [p for p in saved if not Path(p).is_file()]
+        self.add_files([p for p in saved if p not in missing],
+                       lambda: self.apply_project(slot, project, saved, missing))
+
+    def apply_project(self, slot, project, saved, missing) -> None:
+        for clip in self.clips:
+            data = saved.get(str(clip.info.path), {})
+            markers = [t for t in data.get("markers", []) if 0 < t < clip.info.duration]
+            flags = data.get("selected", [])[:len(markers) + 1]
+            clip.markers[:] = markers
+            clip.selected[:] = flags + [False] * (len(markers) + 1 - len(flags))
+            clip.mode = data.get("mode", "cut")
+            clip.preset = data.get("preset")
+        self._applying = True
+        for combo, value in ((self.job_mode, project.get("job_mode")),
+                             (self.preset, project.get("preset_mode")),
+                             *zip(self.widgets(), project.get("settings", []))):
+            index = combo.findData(value)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        self.value.setValue(project.get("value", self.value.value()))
+        self.split.setChecked(bool(project.get("split")))
+        self._applying = False
+        self.sync_options()
+        if self.clips:
+            self.clip = None
+            self.list.setCurrentRow(-1)
+            self.list.setCurrentRow(min(project.get("current", 0), len(self.clips) - 1))
+        self._slot = slot
+        self.project_button.setText(f"Project {slot + 1} ▾")
+        loaded = {str(c.info.path) for c in self.clips}
+        missing = [p for p in saved if p not in loaded]  # also files that failed to open
+        if missing:
+            self._slot = None  # do not silently overwrite the project with fewer clips
+            self.project_button.setText("Projects ▾")
+        if self.clips:
+            self._saved_state = self.project_state(self.project_data())
+        if missing:
+            QMessageBox.warning(self, "Files not restored", "\n".join(missing))
