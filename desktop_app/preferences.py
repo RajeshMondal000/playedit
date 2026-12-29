@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 
 DEFAULTS = {
-    "volume": 70, "speed": "1.0", "subtitle_language": "", "audio_language": "",
+    "volume": 70, "speed": "1.0", "hold_speed": "2.0", "subtitle_language": "", "audio_language": "",
     "subtitles_on": True, "resume": "ask", "theme": "dark", "playlist_visible": True,
     "recent_player": True, "recent_editor": True,
 }

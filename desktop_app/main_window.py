@@ -191,9 +191,9 @@ class MainWindow(QMainWindow):
         bar = self.bar
         self.top = QWidget()
         self.top.setObjectName("playerTop")
-        self.top.setFixedHeight(56)  # same on both pages
+        self.top.setFixedHeight(46)  # same on both pages
         line = QHBoxLayout(self.top)
-        line.setContentsMargins(10, 6, 6, 6)
+        line.setContentsMargins(10, 4, 6, 4)
         line.setSpacing(8)
 
         def make(text, slot, tip="", name=""):
@@ -307,7 +307,7 @@ class MainWindow(QMainWindow):
             if edges:
                 self.windowHandle().startSystemResize(edges)
                 return
-            if pos.y() < 56 and not self.isFullScreen():  # top strip of Home and the editor
+            if pos.y() < 46 and not self.isFullScreen():  # top strip of Home and the editor
                 self.windowHandle().startSystemMove()
                 return
         super().mousePressEvent(event)

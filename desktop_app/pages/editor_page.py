@@ -195,6 +195,7 @@ class EditorPage(QWidget):
             return widget
 
         root = QVBoxLayout(self)
+        root.setContentsMargins(8, 0, 8, 8)  # start right under the header, like the player
         self.ingest = MediaIngestion(self)
         self._after_load, self._load_errors = [], []
         self.ingest.loaded.connect(self.media_loaded)

@@ -65,8 +65,13 @@ class SeekSlider(QSlider):
 class VideoSurface(QFrame):
     """Mouse handling for when libmpv has no video window over the frame."""
 
+    pressed = Signal()
     clicked = Signal()
     double_clicked = Signal()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.pressed.emit()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
@@ -129,6 +134,17 @@ class PlayerPage(QWidget):
         self._click_timer.timeout.connect(self._click_play_pause)
         self._double_clicked_at = 0.0
         self.video_surface.clicked.connect(self._video_clicked)
+        # Press and hold: right half plays fast, left half rewinds.
+        self.video_surface.pressed.connect(self._video_pressed)
+        self._hold = None  # (side, was_paused) while holding
+        self._hold_side, self._hold_ended = "right", 0.0
+        self._hold_timer = QTimer(self)
+        self._hold_timer.setSingleShot(True)
+        self._hold_timer.timeout.connect(self._start_hold)
+        self._rewind_timer = QTimer(self)
+        self._rewind_timer.timeout.connect(self._rewind_step)
+        QApplication.instance().applicationStateChanged.connect(
+            lambda state: state != Qt.ApplicationState.ApplicationActive and self._end_hold())
         self.video_surface.double_clicked.connect(self._video_double_clicked)
         self.video_surface.setObjectName("videoSurface")
         self.video_surface.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
@@ -794,6 +810,7 @@ class PlayerPage(QWidget):
         self.select_track("sid", track_id)
 
     def _on_file_started(self) -> None:
+        self._end_hold()
         self._set_state("Loading")
 
     def _on_file_loaded(self) -> None:
@@ -875,14 +892,62 @@ class PlayerPage(QWidget):
         self.window().activateWindow()
         self.setFocus()
         self.overlay.poke()
-        if action == "click":
+        if action == "press":
+            self._video_pressed()
+        elif action == "click":
             self._video_clicked()
         elif action == "fullscreen":
             self._video_double_clicked()
         elif action == "context":
             self._show_context_menu()
 
+    def _video_pressed(self) -> None:
+        if (self._hold or self._hold_timer.isActive() or self.current_file is None
+                or self.controller is None or not self.controller.is_loaded):
+            return
+        x = self.video_surface.mapFromGlobal(QCursor.pos()).x()
+        self._hold_side = "right" if x >= self.video_surface.width() / 2 else "left"
+        self._hold_timer.start(400)  # shorter presses stay ordinary clicks
+
+    def _start_hold(self) -> None:
+        self._click_timer.stop()
+        speed = float(self.preferences.get("hold_speed"))
+        self._hold = (self._hold_side, self.controller.is_paused)
+        if self._hold_side == "right":
+            self.run("Fast forward", self.controller.set_speed, speed)
+            self.run("Fast forward", self.controller.play)
+            self.status_label.setText(f"▶▶ {speed:g}×")
+        else:  # libmpv cannot play most files backwards, so step back repeatedly
+            self.run("Rewind", self.controller.pause)
+            self._rewind_timer.start(200)
+            self.status_label.setText(f"◀◀ {speed:g}×")
+
+    def _rewind_step(self) -> None:
+        step = float(self.preferences.get("hold_speed")) * self._rewind_timer.interval() / 1000
+        self.run("Rewind", self.controller.seek, -step, True, True)
+
+    def _end_hold(self) -> None:
+        self._hold_timer.stop()
+        if not self._hold:
+            return
+        (side, was_paused), self._hold = self._hold, None
+        self._rewind_timer.stop()
+        self._hold_ended = time.monotonic()
+        if self.controller is None:
+            return
+        if side == "right":
+            self.run("Speed", self.controller.set_speed,
+                     float(self.speed_combo.currentText().rstrip("×")))
+        self.run("Playback", self.controller.pause if was_paused else self.controller.play)
+        self.status_label.setText("Paused" if was_paused else "Playing")
+
     def _video_clicked(self) -> None:
+        self._hold_timer.stop()
+        if self._hold:
+            self._end_hold()
+            return
+        if time.monotonic() - self._hold_ended < 0.15:
+            return  # the same release, reported a second time
         interval = QApplication.doubleClickInterval()
         if (time.monotonic() - self._double_clicked_at) * 1000 > interval:
             self._click_timer.start(interval)
@@ -1015,6 +1080,7 @@ class PlayerPage(QWidget):
 
     def deactivate(self) -> None:
         """Pause when navigating away; preserve media and its current position."""
+        self._end_hold()
         if self.controller is not None and self.current_file is not None:
             try:
                 self.controller.pause()

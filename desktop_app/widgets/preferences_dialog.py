@@ -36,6 +36,8 @@ class PreferencesDialog(QDialog):
 
         speeds = [page.speed_combo.itemText(i).rstrip("×") for i in range(page.speed_combo.count())]
         self.speed = combo("Default speed", [(s, f"{s}×") for s in speeds], prefs.get("speed"))
+        self.hold_speed = combo("Press-and-hold speed", [(s, f"{float(s):g}×") for s in
+                                ("1.25", "1.5", "2.0", "2.5", "3.0", "4.0")], prefs.get("hold_speed"))
         self.resume = combo("Previously watched files", (("ask", "Ask to resume"),
                             ("always", "Always resume"), ("never", "Start from beginning")),
                             prefs.get("resume"))
@@ -96,6 +98,7 @@ class PreferencesDialog(QDialog):
             QMessageBox.warning(self, "Shortcuts", str(exc))
             return
         for key, value in (("volume", self.volume.value()), ("speed", self.speed.currentData()),
+                           ("hold_speed", self.hold_speed.currentData()),
                            ("resume", self.resume.currentData()),
                            ("theme", self.theme.currentData()),
                            ("subtitle_language", self.subtitle_language.text().strip()),

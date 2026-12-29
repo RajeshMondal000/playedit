@@ -69,9 +69,11 @@ class LibMPVController(QObject):
             for name in OBSERVED:
                 self._mpv.observe_property(name, self._on_property)
             # The embedded video window receives the mouse, so libmpv reports it.
-            for button, action in (("MBTN_LEFT", "click"), ("MBTN_LEFT_DBL", "fullscreen"),
+            for button, action in (("MBTN_LEFT_DBL", "fullscreen"),
                                    ("MBTN_RIGHT", "context")):
                 self._mpv.command("keybind", button, f"script-message vtc {action}")
+            # script-binding reports both press and release, which press-and-hold needs.
+            self._mpv.command("keybind", "MBTN_LEFT", "script-binding py_event_handler/vtc-left")
         except Exception as exc:
             self.close()
             raise PlaybackError(f"libmpv could not initialize: {exc}") from exc
@@ -92,6 +94,8 @@ class LibMPVController(QObject):
             args = [a.decode() if isinstance(a, bytes) else a for a in event.data.args]
             if len(args) == 2 and args[0] == "vtc":
                 self._mpv_message.emit("mouse", args[1])
+            elif len(args) >= 3 and args[:2] == ["key-binding", "vtc-left"]:
+                self._mpv_message.emit("mouse", "press" if args[2][0] == "d" else "click")
 
     def _on_property(self, name: str, value: Any) -> None:
         # Strings and track data are re-read on the main thread.
