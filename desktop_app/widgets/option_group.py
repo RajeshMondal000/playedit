@@ -32,6 +32,15 @@ class OptionGroup(QWidget):
         self.setCurrentIndex(index)
         self.activated.emit(index)
 
+    def setItemVisible(self, index: int, shown: bool) -> None:  # noqa: N802
+        self._group.button(index).setVisible(shown)
+
+    def setItemText(self, index: int, text: str) -> None:  # noqa: N802
+        self._group.button(index).setText(text)
+
+    def count(self) -> int:
+        return len(self._data)
+
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802
         if not 0 <= index < len(self._data):
             return

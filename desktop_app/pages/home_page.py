@@ -1,249 +1,258 @@
-"""Home screen with the two primary application destinations.
-
-The destination cards use QFrame rather than putting a layout inside a
-QPushButton. This keeps their content layout reliable across Qt styles and
-Windows DPI settings while preserving mouse and keyboard activation.
-"""
+"""Home screen: one card each for the player and the editor."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (
-    QPushButton, QFrame,
-    QHBoxLayout,
-    QLabel,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from desktop_app.playlist.service import VIDEO_EXT
+from desktop_app.runtime import find_tool
+from desktop_app.services.recent import editor_recents
+
+PALETTES = {
+    "light": dict(bg="#f5f7f6", card="#ffffff", line="#dfe6e3", text="#17211e", muted="#596763",
+                  play_zone="#f0f6f4", edit_zone="#fdf1e7"),
+    "dark": dict(bg="#0f1a17", card="#162521", line="#29403a", text="#f2f7f5", muted="#9db2ab",
+                 play_zone="#1b2e29", edit_zone="#2a2a22"),
+}
+GREEN, ORANGE = "#14997a", "#f5852f"
+STYLE = """
+#home {{ background: {bg}; }}
+#home QLabel, #home QCheckBox, #home QWidget#plain {{ background: transparent; color: {text}; }}
+#home QLabel#muted {{ color: {muted}; }}
+#home QLabel#brand {{ font-size: 24pt; font-weight: 800; }}
+#home QLabel#title {{ font-size: 16pt; font-weight: 700; }}
+#home QFrame#card {{ background: {card}; border: 1px solid {line}; border-radius: 14px; }}
+#home QLabel#play_zone, #home QLabel#edit_zone {{ border: 2px dashed {line}; border-radius: 10px; }}
+#home QLabel#play_zone {{ background: {play_zone}; }}
+#home QLabel#edit_zone {{ background: {edit_zone}; }}
+#home QPushButton#theme {{ background: {card}; color: {text}; border: 1px solid {line};
+    border-radius: 8px; padding: 5px 12px; }}
+#home QPushButton#play, #home QPushButton#edit {{ color: white; border: none; border-radius: 9px;
+    padding: 12px; font-weight: 700; }}
+#home QPushButton#play {{ background: {green}; }}
+#home QPushButton#edit {{ background: {orange}; }}
+#home QToolButton {{ background: {line}; color: {text}; border: 2px solid {line};
+    border-radius: 8px; padding: 0; }}
+#home QToolButton:hover, #home QPushButton:focus {{ border: 2px solid {text}; }}
+"""
 
 
-class DestinationCard(QFrame):
-    """Large clickable and keyboard-accessible Home destination card."""
+class DropZone(QLabel):
+    """Click to browse, or drop videos on it."""
 
-    clicked = Signal()
+    browse = Signal()
+    dropped = Signal(list)
 
-    def __init__(
-        self,
-        *,
-        eyebrow: str,
-        title: str,
-        description: str,
-        action: str,
-        symbol: str,
-        accent: str,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setObjectName("homeDestinationCard")
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setMinimumHeight(300)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+    def __init__(self, name: str, accent: str) -> None:
+        super().__init__(f"Drag &amp; drop video here or <b style='color:{accent}'><u>browse</u></b>")
+        self.setObjectName(name)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumHeight(76)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setAccessibleName(title)
-        self.setAccessibleDescription(description)
-        self.setToolTip(action)
-        # Child labels are visual-only; let mouse clicks reach the card itself.
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
+        self.setAcceptDrops(True)
 
-        self.setStyleSheet(
-            "QFrame#homeDestinationCard {"
-            " background-color: #171f2b;"
-            " border: 1px solid #34445a;"
-            " border-radius: 18px;"
-            "}"
-            "QFrame#homeDestinationCard:hover {"
-            " background-color: #1c2939;"
-            " border: 1px solid #6098d5;"
-            "}"
-            "QFrame#homeDestinationCard:focus {"
-            " border: 2px solid #79b6ff;"
-            "}"
-        )
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.browse.emit()
 
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            event.acceptProposedAction()
+            self.dropped.emit(paths)
+
+
+class Card(QFrame):
+    opened = Signal()
+    files = Signal(list)
+
+    def __init__(self, kind: str, symbol: str, accent: str, eyebrow: str, title: str) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        self.kind = kind
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 24, 26, 24)
-        layout.setSpacing(13)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(14)
 
-        top_row = QHBoxLayout()
-        top_row.setSpacing(14)
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        badge = QLabel(symbol)
+        badge.setFixedSize(46, 46)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setStyleSheet(f"background: {accent}; color: white; border-radius: 10px; font-size: 18pt;")
+        names = QVBoxLayout()
+        small = QLabel(eyebrow)
+        small.setStyleSheet(f"color: {accent}; font-weight: 700;")
+        large = QLabel(title)
+        large.setObjectName("title")
+        names.addWidget(small)
+        names.addWidget(large)
+        head.addWidget(badge)
+        head.addLayout(names, 1)
+        layout.addLayout(head)
 
-        icon = QLabel(symbol)
-        icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        icon.setObjectName("homeCardIcon")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setFixedSize(62, 62)
-        icon.setStyleSheet(
-            f"background-color: {accent};"
-            " color: #ffffff;"
-            " border: 1px solid rgba(255,255,255,0.16);"
-            " border-radius: 16px;"
-            " font-size: 25pt;"
-            " font-weight: 700;"
-        )
-        top_row.addWidget(icon, 0, Qt.AlignmentFlag.AlignTop)
-        top_row.addStretch(1)
+        zone = DropZone(f"{kind}_zone", accent)
+        zone.browse.connect(self.browse)
+        zone.dropped.connect(self.files)
+        layout.addWidget(zone)
 
-        badge = QLabel("OPEN")
-        badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        badge.setStyleSheet(
-            "color: #9eb5d0; background: #202b3a;"
-            " border: 1px solid #35465c; border-radius: 9px;"
-            " padding: 5px 9px; font-size: 8pt; font-weight: 700;"
-            " letter-spacing: 1px;"
-        )
-        top_row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
-        layout.addLayout(top_row)
-
-        eyebrow_label = QLabel(eyebrow)
-        eyebrow_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        eyebrow_label.setStyleSheet(
-            "color: #83b9f5; font-size: 8.5pt; font-weight: 700;"
-            " letter-spacing: 1.4px; background: transparent; border: none;"
-        )
-        layout.addWidget(eyebrow_label)
-
-        title_label = QLabel(title)
-        title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        title_label.setStyleSheet(
-            "color: #f4f7fc; font-size: 22pt; font-weight: 750;"
-            " background: transparent; border: none;"
-        )
-        title_label.setWordWrap(True)
-        layout.addWidget(title_label)
-
-        description_label = QLabel(description)
-        description_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        description_label.setStyleSheet(
-            "color: #a8b5c6; font-size: 10pt; line-height: 1.4;"
-            " background: transparent; border: none;"
-        )
-        description_label.setWordWrap(True)
-        description_label.setMinimumHeight(54)
-        layout.addWidget(description_label)
-
+        self.toggle = QCheckBox("Recent Videos")
+        layout.addWidget(self.toggle)
+        self.strip = QWidget()
+        self.strip.setObjectName("plain")
+        self.strip.setFixedHeight(62)
+        self.tiles = QHBoxLayout(self.strip)
+        self.tiles.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.strip)
         layout.addStretch(1)
 
-        action_row = QHBoxLayout()
-        action_label = QLabel(action)
-        action_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        action_label.setStyleSheet(
-            "color: #a5ceff; font-size: 10pt; font-weight: 700;"
-            " background: transparent; border: none;"
-        )
-        arrow = QLabel("→")
-        arrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        arrow.setStyleSheet(
-            "color: #a5ceff; font-size: 17pt; font-weight: 700;"
-            " background: transparent; border: none;"
-        )
-        action_row.addWidget(action_label)
-        action_row.addStretch(1)
-        action_row.addWidget(arrow)
-        layout.addLayout(action_row)
+        button = QPushButton(f"Open {title}  →")
+        button.setObjectName(kind)
+        button.clicked.connect(lambda *_: self.opened.emit())
+        layout.addWidget(button)
 
-    def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.clicked.emit()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.clicked.emit()
-            event.accept()
-            return
-        super().keyPressEvent(event)
+    def browse(self) -> None:
+        patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXT))
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open video", "", f"Video ({patterns})")
+        if paths:
+            self.files.emit(paths)
 
 
 class HomePage(QWidget):
     open_player_requested = Signal()
     open_editor_requested = Signal()
+    play_files = Signal(list)
+    edit_files = Signal(list)
     theme_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.setObjectName("home")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self._preferences = self._library = None
+        self._thumbs: dict[Path, QIcon] = {}
+        self._queue: list[Path] = []
+        self._process: QProcess | None = None
         root = QVBoxLayout(self)
-        root.setContentsMargins(54, 38, 54, 34)
-        root.setSpacing(20)
+        root.setContentsMargins(36, 24, 36, 28)
+        root.setSpacing(8)
 
-        header = QHBoxLayout()
-        brand = QVBoxLayout()
-        brand.setSpacing(9)
-
-        eyebrow = QLabel("YOUR LOCAL MEDIA WORKSPACE")
-        eyebrow.setObjectName("eyebrow")
-
-        title = QLabel("PLAYEDIT")
-        title.setObjectName("brandTitle")
-        title.setTextFormat(Qt.TextFormat.PlainText)
-
-        tagline = QLabel("One workspace for watching, editing and managing your videos.")
-        tagline.setObjectName("muted")
-        tagline.setWordWrap(True)
-
-        brand.addWidget(eyebrow)
-        brand.addWidget(title)
-        brand.addWidget(tagline)
-        header.addLayout(brand, 1)
-
+        top = QHBoxLayout()
+        top.addStretch(1)
         version = QLabel("DESKTOP PREVIEW  ·  0.1.0")
         version.setObjectName("muted")
-        version.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
-        header.addWidget(version)
         self.theme_button = QPushButton()
-        self.theme_button.clicked.connect(lambda _=False: self.theme_requested.emit())
-        header.addWidget(self.theme_button, 0, Qt.AlignmentFlag.AlignTop)
-        root.addLayout(header)
+        self.theme_button.setObjectName("theme")
+        self.theme_button.clicked.connect(lambda *_: self.theme_requested.emit())
+        top.addWidget(version)
+        top.addWidget(self.theme_button)
+        root.addLayout(top)
 
-        section_title = QLabel("Choose where you want to start")
-        section_title.setObjectName("sectionTitle")
-        root.addWidget(section_title)
+        brand = QLabel("PLAYEDIT")
+        brand.setObjectName("brand")
+        tagline = QLabel("Choose where you want to start")
+        tagline.setObjectName("muted")
+        root.addWidget(brand)
+        root.addWidget(tagline)
+        root.addSpacing(16)
 
+        self.player_card = Card("play", "▶", GREEN, "WATCH & MANAGE", "Video Player")
+        self.editor_card = Card("edit", "✂", ORANGE, "CREATE & PROCESS", "Video Editor")
+        self.player_card.opened.connect(self.open_player_requested)
+        self.editor_card.opened.connect(self.open_editor_requested)
+        self.player_card.files.connect(self.play_files)
+        self.editor_card.files.connect(self.edit_files)
         cards = QHBoxLayout()
         cards.setSpacing(20)
-
-        self.player_card = DestinationCard(
-            eyebrow="WATCH & MANAGE",
-            title="Video Player",
-            description=(
-                "Play your local videos and audio, control playback, manage "
-                "subtitles and explore your media library."
-            ),
-            action="Open Video Player",
-            symbol="▶",
-            accent="#24558a",
-        )
-        self.editor_card = DestinationCard(
-            eyebrow="CREATE & PROCESS",
-            title="Video Editor",
-            description=(
-                "Trim, merge and compress videos using the existing "
-                "PlayEdit editing tools."
-            ),
-            action="Open Video Editor",
-            symbol="✂",
-            accent="#51427b",
-        )
-        self.player_card.clicked.connect(self.open_player_requested.emit)
-        self.editor_card.clicked.connect(self.open_editor_requested.emit)
-
         cards.addWidget(self.player_card, 1)
         cards.addWidget(self.editor_card, 1)
-        root.addLayout(cards, 1)
+        root.addLayout(cards)
+        root.addStretch(1)
 
-        footer = QFrame()
-        footer.setObjectName("surfaceCard")
-        footer_layout = QHBoxLayout(footer)
-        footer_layout.setContentsMargins(18, 12, 18, 12)
+    def bind(self, preferences, library) -> None:
+        self._preferences, self._library = preferences, library
+        for card, key in ((self.player_card, "recent_player"), (self.editor_card, "recent_editor")):
+            card.toggle.setChecked(preferences.get(key))
+            card.strip.setVisible(preferences.get(key))
+            card.toggle.toggled.connect(lambda on, c=card, k=key: self._show_recent(c, k, on))
 
-        footer_text = QLabel("LOCAL-FIRST MEDIA TOOLS")
-        footer_text.setObjectName("muted")
-        footer_note = QLabel("Your media stays on this computer.")
-        footer_note.setObjectName("muted")
+    def apply_theme(self, theme: str) -> None:
+        palette = PALETTES["light" if theme == "light" else "dark"]
+        self.setStyleSheet(STYLE.format(green=GREEN, orange=ORANGE, **palette))
 
-        footer_layout.addWidget(footer_text)
-        footer_layout.addStretch(1)
-        footer_layout.addWidget(footer_note)
-        root.addWidget(footer)
+    def _show_recent(self, card: Card, key: str, shown: bool) -> None:
+        self._preferences.set(key, shown)
+        self._preferences.sync()
+        card.strip.setVisible(shown)
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self._library is None:
+            return
+        self._queue = []
+        for card, paths, signal in (
+                (self.player_card, [m.path for m in self._library.media()], self.play_files),
+                (self.editor_card, editor_recents(), self.edit_files)):
+            while card.tiles.count():
+                widget = card.tiles.takeAt(0).widget()
+                if widget:
+                    widget.hide()
+                    widget.deleteLater()
+            if not card.toggle.isChecked():
+                continue
+            found = [p for p in paths if p.suffix.lower() in VIDEO_EXT and p.is_file()][:5]
+            for path in found:
+                tile = QToolButton()
+                tile.setFixedSize(92, 58)
+                tile.setIconSize(QSize(88, 54))
+                tile.setToolTip(path.name)
+                tile.setAccessibleName(path.name)
+                tile.setProperty("path", str(path))
+                if path in self._thumbs:
+                    tile.setIcon(self._thumbs[path])
+                else:
+                    tile.setText("▶")
+                    self._queue.append(path)
+                tile.clicked.connect(lambda *_, p=str(path), s=signal: s.emit([p]))
+                card.tiles.addWidget(tile)
+            if not found:
+                empty = QLabel("No recent videos yet")
+                empty.setObjectName("muted")
+                card.tiles.addWidget(empty)
+            card.tiles.addStretch(1)
+        self._next_thumbnail()
+
+    def _next_thumbnail(self) -> None:
+        ffmpeg = find_tool("ffmpeg")
+        if self._process is not None or not self._queue or not ffmpeg:
+            return
+        path = self._queue.pop(0)
+        process = self._process = QProcess(self)
+
+        def done(*_):
+            image = QPixmap()
+            image.loadFromData(bytes(process.readAllStandardOutput()))
+            self._process = None
+            process.deleteLater()
+            if not image.isNull():
+                self._thumbs[path] = QIcon(image)
+                for tile in self.findChildren(QToolButton):
+                    if tile.property("path") == str(path):
+                        tile.setText("")
+                        tile.setIcon(self._thumbs[path])
+            self._next_thumbnail()
+
+        process.finished.connect(done)
+        process.errorOccurred.connect(
+            lambda error: done() if error == QProcess.ProcessError.FailedToStart else None)
+        process.start(ffmpeg, ["-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
+                               "scale=176:108:force_original_aspect_ratio=increase,crop=176:108",
+                               "-f", "image2pipe", "-c:v", "png", "-"])

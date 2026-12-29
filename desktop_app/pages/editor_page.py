@@ -17,11 +17,12 @@ from PySide6.QtWidgets import (
 
 from desktop_app.player.mpv_controller import LibMPVController, PlaybackError
 from desktop_app.runtime import data_dir
+from desktop_app.services.recent import add_editor_recent
 from desktop_app.widgets.option_group import OptionGroup
 from desktop_app.services.projects import load_slots, save_slot
 from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
-from desktop_app.services.export import Settings, build_command, estimate_mb, kept_segments
+from desktop_app.services.export import UNSUPPORTED, Settings, build_command, estimate_mb, kept_segments
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.widgets.timeline import GAP, Timeline
@@ -93,6 +94,7 @@ class EditorPage(QWidget):
         self._engine_failed = False
         self._jobs: list = []
         self._process: QProcess | None = None
+        self._applying = False
 
         self.setStyleSheet(STYLE)
 
@@ -246,6 +248,7 @@ class EditorPage(QWidget):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(content)
+            self.tabs = tabs
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             tabs.addTab(scroll, title)
             return layout
@@ -304,7 +307,8 @@ class EditorPage(QWidget):
         self.resolution = combo("Resolution:", [("Original", 0)] + [
             (f"{w}x{h} ({h}p)", h) for w, h in
             ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box)
-        box.addWidget(QLabel("Value (quality %, size MB or CRF):"))
+        self.value_label = QLabel()
+        box.addWidget(self.value_label)
         self.value = QSpinBox()
         self.value.setRange(0, 100000)
         self.value.setValue(75)
@@ -324,6 +328,8 @@ class EditorPage(QWidget):
         self.cancel_button = button("Cancel", self.cancel, right, "plain")
         self.cancel_button.setEnabled(False)
         self.job_mode.currentIndexChanged.connect(lambda *_: self.arrange())
+        for widget in (self.compress, self.video_codec, self.container, self.audio_codec):
+            widget.currentIndexChanged.connect(lambda *_: self.sync_options())
         self.arrange()
 
         for kind in (QPushButton, QSlider):  # keys always reach the shortcuts
@@ -465,6 +471,7 @@ class EditorPage(QWidget):
             clip.selected[:] = flags + [False] * (len(markers) + 1 - len(flags))
             clip.mode = data.get("mode", "cut")
             clip.preset = data.get("preset")
+        self._applying = True
         for combo, value in ((self.job_mode, project.get("job_mode")),
                              (self.preset, project.get("preset_mode")),
                              *zip(self.widgets(), project.get("settings", []))):
@@ -473,6 +480,8 @@ class EditorPage(QWidget):
                 combo.setCurrentIndex(index)
         self.value.setValue(project.get("value", self.value.value()))
         self.split.setChecked(bool(project.get("split")))
+        self._applying = False
+        self.sync_options()
         if self.clips:
             self.clip = None
             self.list.setCurrentRow(-1)
@@ -509,6 +518,7 @@ class EditorPage(QWidget):
         item = QListWidgetItem(QIcon(image), path.name)
         item.setData(Qt.ItemDataRole.UserRole, self.clips[-1])
         self.list.addItem(item)
+        add_editor_recent(path)
         self.arrange()
         if self.list.currentRow() < 0:
             self.list.setCurrentRow(len(self.clips) - 1)
@@ -551,6 +561,51 @@ class EditorPage(QWidget):
         shown = self.job_mode.currentData() == "batch" and len(self.clips) > 1
         self.preset.label.setVisible(shown)
         self.preset.setVisible(shown)
+        self.sync_options()
+
+    def sync_options(self) -> None:
+        """Show only the settings that affect the export as it is configured now."""
+        if self._applying:
+            return  # a stored preset is being restored one control at a time
+        mode, container = self.compress.currentData(), self.container.currentData()
+        copying = mode == "copy"
+        webm = {self.video_codec: ("libvpx", "libvpx-vp9", "libaom-av1"),
+                self.audio_codec: ("libopus", "libvorbis")}
+        for group in (self.video_codec, self.audio_codec):
+            allowed = []
+            for i in range(group.count()):
+                data = group.itemData(i)
+                fits = (data in webm[group] if container == "webm"
+                        else data not in UNSUPPORTED.get(container, ()))
+                group.setItemVisible(i, fits)
+                if fits:
+                    allowed.append(i)
+            if group.currentIndex() not in allowed:
+                vp9 = group.findData("libvpx-vp9")
+                group.setCurrentIndex(vp9 if vp9 in allowed else allowed[0])
+        codec = self.video_codec.currentData()
+        fixed = codec in ("prores_ks", "dnxhd")  # these have no quality or size control
+        for data in ("size", "crf"):
+            self.compress.setItemVisible(self.compress.findData(data), not fixed)
+        self.compress.setItemText(self.compress.findData("quality"),
+                                  "Re-encode" if fixed else "Quality % (higher is better)")
+        if fixed and mode in ("size", "crf"):
+            self.compress.setCurrentIndex(self.compress.findData("quality"))
+            mode = "quality"
+        for widget in (self.video_codec, self.resolution):
+            widget.label.setVisible(not copying)
+            widget.setVisible(not copying)
+        for widget in (self.value_label, self.value):
+            widget.setVisible(not copying and not fixed)
+        self.value_label.setText({"quality": "Quality %", "size": "Target size (MB)",
+                                  "crf": "CRF (lower is better)"}.get(mode, ""))
+        sound = not copying and (not self.clips or any(c.info.has_audio for c in self.clips))
+        self.tabs.setTabVisible(3, sound)
+        lossless = self.audio_codec.currentData() == "flac"
+        self.audio_kbps.label.setVisible(not lossless)
+        self.audio_kbps.setVisible(not lossless)
+        self.split.setVisible(self.job_mode.currentData() == "single" and len(self.clips) == 1
+                              and len(self.clips[0].segments()) > 1)
 
     def reordered(self) -> None:
         self.clips = [self.list.item(i).data(Qt.ItemDataRole.UserRole)
@@ -570,9 +625,12 @@ class EditorPage(QWidget):
             return
         self.store_preset()
         if clip and clip.preset and self.preset.currentData() == "custom":
+            self._applying = True
             for widget, index in zip(self.widgets(), clip.preset[0]):
                 widget.setCurrentIndex(index)
             self.value.setValue(clip.preset[1])
+            self._applying = False
+            self.sync_options()
         self.clip = clip
         if clip is None:
             self.timeline.set_media(0, [], [False], "cut")
@@ -875,6 +933,7 @@ class EditorPage(QWidget):
         self.info_label.setText(f"{Path(info.path).name}\n{info.width}×{info.height}")
         self.result_label.setText(clock(kept)[:8])
         self.timeline.update()
+        self.sync_options()
 
     # --- export ---
     def settings(self, clip) -> Settings:

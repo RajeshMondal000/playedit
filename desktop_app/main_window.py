@@ -1,6 +1,8 @@
 """Main desktop window and application navigation."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QMainWindow,
@@ -58,6 +60,9 @@ class MainWindow(QMainWindow):
         self.player_page.preferences_changed.connect(self.apply_theme)
         self.home_page.theme_requested.connect(self.toggle_theme)
         self.editor_page.theme_requested.connect(self.toggle_theme)
+        self.home_page.bind(self.player_page.preferences, self.player_page.library)
+        self.home_page.play_files.connect(self.play_from_home)
+        self.home_page.edit_files.connect(self.edit_from_home)
         self.apply_theme()
         geometry = self.player_page.preferences.blob("geometry")
         if geometry:
@@ -206,6 +211,14 @@ class MainWindow(QMainWindow):
         else:
             self.edit_current()
 
+    def play_from_home(self, paths: list) -> None:
+        self.show_player()
+        self.player_page.open_paths(paths)
+
+    def edit_from_home(self, paths: list) -> None:
+        self.show_editor()
+        self.editor_page.add_files([p for p in paths if Path(p).is_file()])
+
     def toggle_theme(self) -> None:
         preferences = self.player_page.preferences
         preferences.set("theme", "dark" if preferences.get("theme") == "light" else "light")
@@ -219,16 +232,20 @@ class MainWindow(QMainWindow):
         for widget in (self, *self.findChildren(QWidget)):
             if isinstance(widget.window(), ControlsOverlay):
                 continue  # controls on top of the video stay dark
+            if widget is self.home_page or self.home_page.isAncestorOf(widget):
+                continue  # Home has its own palette
             original = widget.property("darkStyle") or widget.styleSheet()
             if original:
                 widget.setProperty("darkStyle", original)
                 widget.setStyleSheet(themed(original))
             widget.update()
+        self.home_page.apply_theme(theme)
         for page in (self.home_page, self.editor_page):
             page.theme_button.setText("☾  Dark mode" if theme == "light" else "☀  Light mode")
 
     def show_home(self) -> None:
         self._leave_player()
+        self.home_page.refresh()
         self.stack.setCurrentWidget(self.home_page)
 
     def show_player(self) -> None:
