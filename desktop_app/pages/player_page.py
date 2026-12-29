@@ -33,6 +33,7 @@ from desktop_app.preferences import SHORTCUTS, Preferences
 from desktop_app.widgets.library_dialog import LibraryDialog
 from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, add_shadow, icon
 from desktop_app.widgets.preferences_dialog import PreferencesDialog
+from desktop_app.widgets.resume_dialog import ResumeDialog
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
 from desktop_app.services.audio import AudioService
@@ -40,7 +41,7 @@ from desktop_app.services.base import load_settings, save_settings
 from desktop_app.services.subtitles import SubtitleService
 from desktop_app.services.video import VideoService
 from desktop_app.widgets.settings_dialog import SettingsDialog
-from desktop_app.widgets.playlist_panel import PlaylistPanel, dropped_paths, format_time
+from desktop_app.widgets.playlist_panel import PlaylistPanel, SlideDrawer, dropped_paths, format_time
 
 MEDIA_FILTER = (
     "Media files (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.ts *.mts *.mpg *.mpeg "
@@ -162,7 +163,8 @@ class PlayerPage(QWidget):
         self.video_surface.setMinimumSize(400, 225)
         root.addWidget(self.video_surface, 1)
         self.panel = PlaylistPanel()
-        root.addWidget(self.panel)
+        self.drawer = SlideDrawer(self.panel)
+        root.addWidget(self.drawer)
 
         # Controls hide whenever the mouse rests, once something is loaded.
         has_media = lambda: self.current_file is not None
@@ -297,7 +299,7 @@ class PlayerPage(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._set_media_controls_enabled(False)
 
-        self.playlist_button.toggled.connect(self.panel.setVisible)
+        self.playlist_button.toggled.connect(self.drawer.set_open)
         self.panel.close_requested.connect(lambda: self.playlist_button.setChecked(False))
         self.panel.play_requested.connect(lambda i: self._play_item(self.playlist.select(i)))
         self.panel.remove_requested.connect(self._remove_items)
@@ -319,7 +321,7 @@ class PlayerPage(QWidget):
         self.setAcceptDrops(True)
         self.video_surface.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.video_surface.customContextMenuRequested.connect(lambda _: self._show_context_menu())
-        self.panel.setVisible(self.playlist_button.isChecked())
+        self.drawer.set_open(self.playlist_button.isChecked(), animate=False)
         self._restore_playlist()
 
     def activate(self) -> None:
@@ -478,14 +480,10 @@ class PlayerPage(QWidget):
         return point if self._ask_resume(point) else 0.0
 
     def _ask_resume(self, position: float) -> bool:
-        box = QMessageBox(self)
-        box.setWindowTitle("Resume playback?")
-        box.setText(f"Continue from {format_time(position)}")
-        box.addButton("Start from beginning", QMessageBox.ButtonRole.RejectRole)
-        resume = box.addButton("Resume", QMessageBox.ButtonRole.AcceptRole)
-        box.setDefaultButton(resume)
-        box.exec()
-        return box.clickedButton() is resume
+        dialog = ResumeDialog(self, format_time(position), self.preferences.get("theme"))
+        resume = bool(dialog.exec())
+        dialog.deleteLater()
+        return resume
 
     def play_next(self) -> None:
         self._play_item(self.playlist.next())
@@ -1006,7 +1004,7 @@ class PlayerPage(QWidget):
 
     # --- fullscreen and context menu ---
     def set_fullscreen(self, enabled: bool) -> None:
-        self.panel.setVisible(not enabled and self.playlist_button.isChecked())
+        self.drawer.set_open(not enabled and self.playlist_button.isChecked(), animate=False)
         self._root.setContentsMargins(0, 0, 0, 0 if enabled else 8)
         self.video_surface.setProperty("fullscreen", enabled)
         self.video_surface.style().unpolish(self.video_surface)

@@ -101,7 +101,7 @@ MENU_LOOK = {
     "dark": (("rgba(18,60,64,228)", "rgba(16,24,40,228)", "rgba(74,42,28,228)"),
              "#eef5f4", "rgba(255,255,255,55)", "rgba(255,255,255,38)", "#8ba09f"),
     "light": (("rgba(201,239,224,236)", "rgba(247,241,228,236)", "rgba(255,213,181,236)"),
-              "#17241f", "rgba(255,255,255,210)", "rgba(255,255,255,170)", "#788a84"),
+              "#17241f", "rgba(255,255,255,210)", "rgba(23,168,122,60)", "#788a84"),
 }
 
 
@@ -112,7 +112,7 @@ def menu_style(theme: str) -> str:
             " border-radius: 14px; padding: 7px; }"
             f"QMenu::item {{ background: transparent; color: {text};"
             " padding: 7px 26px; border-radius: 8px; }"
-            f"QMenu::item:selected {{ background: {hover}; }}"
+            f"QMenu::item:selected {{ background: {hover}; color: {text}; }}"
             f"QMenu::item:disabled {{ color: {dim}; }}"
             f"QMenu::separator {{ height: 1px; background: {edge}; margin: 5px 10px; }}")
 

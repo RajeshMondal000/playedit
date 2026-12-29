@@ -1,9 +1,9 @@
 """Playlist sidebar. Displays a PlaylistService and reports user intent as signals."""
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QProcess, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, QProcess, QRect, QSize, QVariantAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QWidget, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMenu, QSizePolicy, QStyle,
                                QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
@@ -326,3 +326,42 @@ class PlaylistPanel(QFrame):
             self._process.blockSignals(True)
             self._process.kill()
             self._process.waitForFinished(1000)
+
+
+class SlideDrawer(QWidget):
+    """Slides the panel in from the right by growing a clipping box around it.
+
+    The panel keeps its full width throughout, so its contents never squash.
+    """
+
+    def __init__(self, panel: QWidget) -> None:
+        super().__init__()
+        self.panel = panel
+        self._width = panel.maximumWidth()
+        self._open = True
+        panel.setParent(self)
+        self.setFixedWidth(self._width)
+        self._slide = QVariantAnimation(self)
+        self._slide.setDuration(240)
+        self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._slide.valueChanged.connect(lambda value: self.setFixedWidth(int(value)))
+        self._slide.finished.connect(lambda: self.setVisible(self._open))
+
+    def set_open(self, opened: bool, animate: bool = True) -> None:
+        self._open = opened
+        start = 0 if self.isHidden() else self.width()
+        end = self._width if opened else 0
+        self._slide.stop()
+        if not animate or not self.window().isVisible():
+            self.setFixedWidth(end)
+            self.setVisible(opened)
+            return
+        self.setFixedWidth(start)
+        self.setVisible(True)
+        self._slide.setStartValue(start)
+        self._slide.setEndValue(end)
+        self._slide.start()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.panel.setGeometry(0, 0, self._width, self.height())
