@@ -102,7 +102,8 @@ def icon(name: str) -> QIcon:
 class ControlsOverlay(QWidget):
     HIDE_AFTER = 2.5  # seconds without mouse movement while playing
 
-    def __init__(self, page: QWidget, surface: QWidget, is_playing) -> None:
+    def __init__(self, page: QWidget, surface: QWidget, is_playing,
+                 top: bool = False) -> None:
         super().__init__(page, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -110,6 +111,7 @@ class ControlsOverlay(QWidget):
         self.setStyleSheet(STYLE)
         self._page, self._surface, self._is_playing = page, surface, is_playing
         self.always_visible = False
+        self._top = top  # pinned to the top edge of the video instead of the bottom
         self._cursor, self._moved = QPoint(), 0.0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.sync)
@@ -137,7 +139,8 @@ class ControlsOverlay(QWidget):
             self.hide()
             return
         height = self.sizeHint().height()
-        target = QRect(video.left(), video.bottom() - height + 1, video.width(), height)
+        y = video.top() if self._top else video.bottom() - height + 1
+        target = QRect(video.left(), y, video.width(), height)
         if target != self.geometry():
             self.setGeometry(target)
         if not self.isVisible():
@@ -146,6 +149,36 @@ class ControlsOverlay(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         shade = QLinearGradient(0, 0, 0, self.height())
-        shade.setColorAt(0, QColor(0, 0, 0, 0))
-        shade.setColorAt(1, QColor(0, 0, 0, 215))
+        shade.setColorAt(int(self._top), QColor(0, 0, 0, 0))
+        shade.setColorAt(int(not self._top), QColor(0, 0, 0, 215))
         painter.fillRect(self.rect(), shade)
+
+
+class SideBadge(QWidget):
+    """Small "2x" marker at the middle left or right of the video."""
+
+    def __init__(self, page: QWidget, surface: QWidget) -> None:
+        super().__init__(page, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowDoesNotAcceptFocus
+                         | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self._surface, self.text = surface, ""
+        self.resize(84, 34)
+
+    def show_at(self, text: str, right: bool) -> None:
+        self.text = text
+        origin = self._surface.mapToGlobal(QPoint(0, 0))
+        x = self._surface.width() - self.width() - 24 if right else 24
+        self.move(origin.x() + x, origin.y() + (self._surface.height() - self.height()) // 2)
+        self.show()
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 165))
+        painter.drawRoundedRect(QRectF(self.rect()), 17, 17)
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)

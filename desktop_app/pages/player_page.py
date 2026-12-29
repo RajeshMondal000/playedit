@@ -31,7 +31,7 @@ from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
 from desktop_app.widgets.library_dialog import LibraryDialog
-from desktop_app.widgets.overlay import ControlsOverlay, icon
+from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, icon
 from desktop_app.widgets.preferences_dialog import PreferencesDialog
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
@@ -129,11 +129,8 @@ class PlayerPage(QWidget):
         root.setContentsMargins(0, 0, 0, 8)
         root.setSpacing(0)
         self.video_surface = VideoSurface()
-        # A single click waits briefly, so a double click does not also pause.
-        self._click_timer = QTimer(self)
-        self._click_timer.setSingleShot(True)
-        self._click_timer.timeout.connect(self._click_play_pause)
-        self._double_clicked_at = 0.0
+        # Clicks act at once; a double click then undoes the first one's pause.
+        self._double_clicked_at = self._clicked_at = 0.0
         self.video_surface.clicked.connect(self._video_clicked)
         # Press and hold: right half plays fast, left half rewinds.
         self.video_surface.pressed.connect(self._video_pressed)
@@ -157,16 +154,28 @@ class PlayerPage(QWidget):
         self.panel = PlaylistPanel()
         root.addWidget(self.panel)
 
-        self.overlay = ControlsOverlay(self, self.video_surface, lambda: self._state == "Playing")
+        # Controls hide whenever the mouse rests, once something is loaded.
+        has_media = lambda: self.current_file is not None
+        self.overlay = ControlsOverlay(self, self.video_surface, has_media)
+        self.top_overlay = ControlsOverlay(self, self.video_surface, has_media, top=True)
+        self.badge = SideBadge(self, self.video_surface)
+        top_row = QHBoxLayout(self.top_overlay)
+        top_row.setContentsMargins(14, 8, 14, 24)
+        top_row.setSpacing(4)
+        self.status_label = QLabel("")  # short notices only, not Playing / Paused
+        top_row.addWidget(self.status_label)
+        top_row.addStretch(1)
         bar = QVBoxLayout(self.overlay)
         bar.setContentsMargins(14, 28, 14, 8)
         bar.setSpacing(2)
         info = QHBoxLayout()
         self.file_label = QLabel("")
         self.file_label.setMinimumWidth(1)
-        self.status_label = QLabel("No media loaded")
         info.addWidget(self.file_label, 1)
-        info.addWidget(self.status_label)
+        self.position_label = QLabel("00:00:00")
+        self.duration_label = QLabel("00:00:00")
+        for label in (self.position_label, QLabel("/"), self.duration_label):
+            info.addWidget(label)
         bar.addLayout(info)
         self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
         self.seek_slider.setRange(0, 10000)
@@ -175,11 +184,15 @@ class PlayerPage(QWidget):
         self.seek_slider.sliderMoved.connect(self._preview_seek)
         self.seek_slider.sliderReleased.connect(self._finish_seek)
         bar.addWidget(self.seek_slider)
-        row = QHBoxLayout()
-        row.setSpacing(4)
-        bar.addLayout(row)
+        controls = QHBoxLayout()
+        bar.addLayout(controls)
+        # Equal stretch on both sides keeps the transport buttons centred.
+        left, middle, right = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
+        for part, stretch in ((left, 1), (middle, 0), (right, 1)):
+            part.setSpacing(4)
+            controls.addLayout(part, stretch)
 
-        def button(image, slot, tip, text=""):
+        def button(row, image, slot, tip, text=""):
             widget = QPushButton(text)
             if image:
                 widget.setIcon(icon(image))
@@ -189,7 +202,7 @@ class PlayerPage(QWidget):
             row.addWidget(widget)
             return widget
 
-        def menu_button(image, tip):
+        def menu_button(row, image, tip):
             tool = QToolButton()
             tool.setIcon(icon(image))
             tool.setIconSize(QSize(24, 24))
@@ -200,46 +213,45 @@ class PlayerPage(QWidget):
             row.addWidget(tool)
             return tool, menu
 
-        self.previous_button = button("previous", self.play_previous, "Previous (P)")
-        self.play_button = button("play", self.toggle_play, "Play / pause (Space)")
-        self.next_button = button("next", self.play_next, "Next (N)")
-        self.back_button = button("", lambda: self._seek_relative(-self._seek_step), "Back", "−10s")
-        self.forward_button = button("", lambda: self._seek_relative(self._seek_step), "Forward", "+10s")
-        self.mute_button = button("volume", self.toggle_mute, "Mute (M)")
+        self.camera_button = button(left, "camera", self.take_screenshot, "Take snapshot (C)")
+        left.addStretch(1)
+        self.previous_button = button(middle, "previous", self.play_previous, "Previous (P)")
+        self.back_button = button(middle, "", lambda: self._seek_relative(-self._seek_step),
+                                  "Back", "−10s")
+        self.play_button = button(middle, "play", self.toggle_play, "Play / pause (Space)")
+        self.forward_button = button(middle, "", lambda: self._seek_relative(self._seek_step),
+                                     "Forward", "+10s")
+        self.next_button = button(middle, "next", self.play_next, "Next (N)")
+        right.addStretch(1)
+        self.mute_button = button(right, "volume", self.toggle_mute, "Mute (M)")
         self.volume_slider = QSlider(Qt.Orientation.Horizontal)
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(70)
         self.volume_slider.setFixedWidth(90)
         self.volume_slider.valueChanged.connect(self.change_volume)
-        row.addWidget(self.volume_slider)
-        self.position_label = QLabel("00:00:00")
-        self.duration_label = QLabel("00:00:00")
-        for label in (self.position_label, QLabel("/"), self.duration_label):
-            row.addWidget(label)
-        row.addStretch(1)
+        right.addWidget(self.volume_slider)
 
         self.speed_combo = QComboBox(self)  # holds the speed; chosen from menus
         self.speed_combo.addItems([f"{speed}×" for speed in SPEEDS])
         self.speed_combo.setCurrentText("1.0×")
         self.speed_combo.currentTextChanged.connect(self.change_speed)
         self.speed_combo.hide()
-        self.audio_button, self.audio_menu = menu_button("♪", "Audio track")
+        self.audio_button, self.audio_menu = menu_button(top_row, "♪", "Audio track")
         self.audio_menu.setTitle("Audio Track")
-        self.subtitle_button, self.subtitle_menu = menu_button("CC", "Subtitles")
+        self.subtitle_button, self.subtitle_menu = menu_button(top_row, "CC", "Subtitles")
         self.subtitle_menu.setTitle("Subtitle Track")
-        self.camera_button = button("camera", self.take_screenshot, "Take snapshot (C)")
+        self.playlist_button = button(top_row, "playlist", lambda: None, "Playlist")
+        self.playlist_button.setCheckable(True)
+        self.playlist_button.setChecked(True)
         self.speed_button = QToolButton()
         self.speed_button.setText(self.speed_combo.currentText())
         self.speed_button.setToolTip("Playback speed")
         self.speed_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         speed_menu = QMenu(self.speed_button)
         self.speed_button.setMenu(speed_menu)
-        row.addWidget(self.speed_button)
+        right.addWidget(self.speed_button)
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
-        self.playlist_button = button("playlist", lambda: None, "Playlist")
-        self.playlist_button.setCheckable(True)
-        self.playlist_button.setChecked(True)
-        self.fullscreen_button = button("fullscreen", self.fullscreen_requested.emit,
+        self.fullscreen_button = button(right, "fullscreen", self.fullscreen_requested.emit,
                                         "Fullscreen (F)")
 
         # Keys always reach the shortcuts, never a focused slider or button.
@@ -321,9 +333,11 @@ class PlayerPage(QWidget):
 
     def _set_state(self, state: str, detail: str = "") -> None:
         self._state = state
-        self.status_label.setText(f"{state} · {detail}" if detail else state)
+        quiet = state in ("Playing", "Paused")
+        self.status_label.setText(detail if quiet else f"{state} · {detail}" if detail else state)
         self.play_button.setIcon(icon("pause" if state in ("Playing", "Loading") else "play"))
         self.overlay.poke()
+        self.top_overlay.poke()
 
     # --- opening and playlist ---
     def _start_dir(self) -> str:
@@ -922,6 +936,7 @@ class PlayerPage(QWidget):
         self.window().activateWindow()
         self.setFocus()
         self.overlay.poke()
+        self.top_overlay.poke()
         if action == "press":
             self._video_pressed()
         elif action == "click":
@@ -940,7 +955,6 @@ class PlayerPage(QWidget):
         self._hold_timer.start(400)  # shorter presses stay ordinary clicks
 
     def _start_hold(self) -> None:
-        self._click_timer.stop()
         speed = float(self.preferences.get("hold_speed"))
         controller = self.controller
         if controller is None:
@@ -949,11 +963,11 @@ class PlayerPage(QWidget):
         if self._hold_side == "right":
             self.run("Fast forward", controller.set_speed, speed)
             self.run("Fast forward", controller.play)
-            self.status_label.setText(f"▶▶ {speed:g}×")
+            self.badge.show_at(f"▶▶ {speed:g}×", True)
         else:  # libmpv cannot play most files backwards, so step back repeatedly
             self.run("Rewind", controller.pause)
             self._rewind_timer.start(200)
-            self.status_label.setText(f"◀◀ {speed:g}×")
+            self.badge.show_at(f"◀◀ {speed:g}×", False)
 
     def _rewind_step(self) -> None:
         controller = self.controller
@@ -968,6 +982,7 @@ class PlayerPage(QWidget):
             return
         (side, was_paused), self._hold = self._hold, None
         self._rewind_timer.stop()
+        self.badge.hide()
         self._hold_ended = time.monotonic()
         if self.controller is None:
             return
@@ -975,7 +990,7 @@ class PlayerPage(QWidget):
             self.run("Speed", self.controller.set_speed,
                      float(self.speed_combo.currentText().rstrip("×")))
         self.run("Playback", self.controller.pause if was_paused else self.controller.play)
-        self.status_label.setText("Paused" if was_paused else "Playing")
+        self.status_label.setText("")
 
     def _video_clicked(self) -> None:
         self._hold_timer.stop()
@@ -984,13 +999,21 @@ class PlayerPage(QWidget):
             return
         if time.monotonic() - self._hold_ended < 0.15:
             return  # the same release, reported a second time
-        interval = QApplication.doubleClickInterval()
-        if (time.monotonic() - self._double_clicked_at) * 1000 > interval:
-            self._click_timer.start(interval)
+        now = time.monotonic()
+        if now - self._clicked_at < 0.12:
+            return  # Qt and libmpv reporting the same release
+        if (now - self._double_clicked_at) * 1000 <= QApplication.doubleClickInterval():
+            return  # second release of a double click
+        self._clicked_at = now
+        self._click_play_pause()
 
     def _video_double_clicked(self) -> None:
-        self._click_timer.stop()
-        self._double_clicked_at = time.monotonic()
+        now = time.monotonic()
+        if now - self._double_clicked_at < 0.15:
+            return
+        self._double_clicked_at = now
+        if (now - self._clicked_at) * 1000 <= QApplication.doubleClickInterval():
+            self._click_play_pause()  # undo the pause made by the first click
         self.fullscreen_requested.emit()
 
     def _click_play_pause(self) -> None:
@@ -1125,7 +1148,7 @@ class PlayerPage(QWidget):
 
     def shutdown(self) -> None:
         self._shut_down = True
-        self._click_timer.stop()
+        self.badge.hide()
         self.panel.shutdown()
         self._watch_timer.stop()
         self._redraw.stop()
