@@ -123,10 +123,12 @@ class ControlsOverlay(QWidget):
             picture = self.anchor().translated(video.topLeft())
             width = min(video.width(), max(picture.width(), 720))
             left = video.left() + (video.width() - width) // 2
-            bottom = max(picture.bottom(), video.top() + height - 1)
+            top, bottom = picture.top(), picture.bottom()
             if picture.height() < height:  # no picture to sit on
-                bottom = video.bottom()
-            video = QRect(left, video.top(), width, bottom - video.top() + 1)
+                top, bottom = video.top(), video.bottom()
+            top = min(top, video.bottom() - height + 1)
+            bottom = max(bottom, top + height - 1)
+            video = QRect(left, top, width, bottom - top + 1)
         y = video.top() if self._top else video.bottom() - height + 1
         target = QRect(video.left(), y, video.width(), height)
         if target != self.geometry():

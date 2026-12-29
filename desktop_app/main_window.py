@@ -3,14 +3,14 @@ from __future__ import annotations
 
 
 from PySide6.QtGui import QPainter
-from PySide6.QtCore import QEvent, QObject, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
 
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
-from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop
+from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
 from desktop_app.widgets.overlay import ControlsOverlay
 from desktop_app.widgets.window_frame import ChevronMenuBar
 from desktop_app.styles import set_theme, stylesheet, themed
@@ -97,11 +97,21 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
     def backdrop_colors(self) -> list:
         light = self.player_page.preferences.get("theme") == "light"
         playing = self.stack.currentWidget() is self.player_page
-        return backdrop_colors(light, self.player_page.ambient.colors if playing else None)
+        seen = self.player_page.ambient.colors
+        return backdrop_colors(light, seen[:2] if playing and seen else None)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """The window backdrop; on the Player it follows the video's colours."""
-        paint_backdrop(QPainter(self), self.width(), self.height(), self.backdrop_colors())
+        painter = QPainter(self)
+        paint_backdrop(painter, self.width(), self.height(), self.backdrop_colors())
+        page = self.player_page
+        if self.stack.currentWidget() is page and not self.isFullScreen() and page.has_video():
+            surface = page.video_surface
+            if surface.width() > 1:
+                picture = QRect(surface.mapTo(self, QPoint(0, 0)), surface.size())
+                seen = page.ambient.colors
+                paint_fade(painter, picture, seen[2:] if seen else None,
+                           page.preferences.get("theme") == "light", self.devicePixelRatioF())
 
 
     def toggle_theme(self) -> None:
@@ -109,6 +119,20 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         preferences.set("theme", "dark" if preferences.get("theme") == "light" else "light")
         preferences.sync()
         self.apply_theme()
+
+    def toggle_ambient(self) -> None:
+        preferences = self.player_page.preferences
+        preferences.set("ambient", not preferences.get("ambient"))
+        preferences.sync()
+        self._style_ambient(preferences.get("theme"))
+        self.player_page.ambient.restart()
+
+    def _style_ambient(self, theme: str) -> None:
+        on = self.player_page.preferences.get("ambient")
+        ink = "#ffffff" if on or theme != "light" else "#1c2430"
+        self.ambient_button.setChecked(on)
+        self.ambient_button.setIcon(icon("ambient", ink))
+        self.ambient_button.setToolTip("Ambient mode: on" if on else "Ambient mode: off")
 
     def apply_theme(self) -> None:
         theme = self.player_page.preferences.get("theme")
@@ -131,6 +155,7 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.editor_page.apply_theme(theme)
         self._style_header(theme)
         self.switch_button.setIcon(icon("scissors"))
+        self._style_ambient(theme)
         self.settings_button.setIcon(icon("settings", "#1c2430" if theme == "light" else "#eaf0f7"))
         self.update()
         mode, ink = ("moon", "#1c2430") if theme == "light" else ("sun", "#eaf0f7")

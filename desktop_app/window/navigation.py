@@ -21,6 +21,7 @@ class NavigationMixin:
         for widget in self.editor_tools:
             widget.setVisible(editor)
         self.settings_button.setVisible(player)
+        self.ambient_button.setVisible(player)
         self.top.setVisible((player or editor) and not self.isFullScreen())
         QTimer.singleShot(0, self._align_header)
 
@@ -35,6 +36,7 @@ class NavigationMixin:
         self.switch_button.setToolTip("Edit Video")
         self.settings_button.setText("" if narrow else "Settings")
         self.settings_button.setToolTip("Settings")
+        self.ambient_button.setText("" if narrow else "Ambient")
         if editor:
             surface = self.editor_page.surface
             right = self.top.mapFromGlobal(surface.mapToGlobal(QPoint(surface.width(), 0))).x()

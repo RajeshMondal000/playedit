@@ -1,7 +1,6 @@
 """Menu bar, shortcuts and header buttons."""
 from __future__ import annotations
 
-from pathlib import Path
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QIcon
@@ -9,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QWidget)
 
+from desktop_app.runtime import bundle_root
 from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.widgets.icons import icon
 
@@ -180,7 +180,7 @@ class MenusMixin:
             return button
 
         self.home_button = make("PlayEdit", self.show_home, "Home (Ctrl+H)", "brand")
-        self.home_button.setIcon(QIcon(str(Path(__file__).resolve().parents[1] / "assets" / "logo.png")))
+        self.home_button.setIcon(QIcon(str(bundle_root() / "assets" / "logo.png")))
         self.home_button.setIconSize(QSize(28, 28))
         line.addSpacing(6)
         self.back_button = make("Player", self.show_player, "", "accent")
@@ -194,6 +194,8 @@ class MenusMixin:
             widget.setCursor(Qt.CursorShape.PointingHandCursor)
             line.addWidget(widget)
         self.switch_button = make("Edit Video", self._switch_page, "", "accent")
+        self.ambient_button = make("Ambient", self.toggle_ambient, "Ambient mode", "ambient")
+        self.ambient_button.setCheckable(True)
         self.settings_button = make("Settings", self.player_page.show_preferences)
         self.nav_theme = make("", self.toggle_theme, "", "icon")
         self.tail = QWidget()
@@ -234,5 +236,7 @@ class MenusMixin:
                 font-weight: 800; padding: 2px 6px; }}
             QPushButton#brand:hover {{ background: {hover}; }}
             QPushButton#icon {{ padding: 5px 0; min-width: 36px; font-size: 13pt; }}
+            QPushButton#ambient:checked {{ color: white; border: 1px solid #1fb58a;
+                background: #14997a; }}
             QPushButton::menu-indicator {{ width: 0; }}
             QLabel {{ color: {ink}; background: transparent; font-size: 8pt; padding: 0 8px; }}""")

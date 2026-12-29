@@ -30,7 +30,7 @@ from desktop_app.runtime import find_tool
 from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
 from desktop_app.preferences import SHORTCUTS, Preferences
-from desktop_app.widgets.ambient import AmbientLight, TopFade
+from desktop_app.widgets.ambient import FADE_HEIGHT, AmbientLight
 from desktop_app.widgets.library_dialog import LibraryDialog
 from desktop_app.widgets.stage import StageFitter
 from desktop_app.widgets.overlay import ControlsOverlay, SideBadge, Toast, add_shadow, icon
@@ -150,7 +150,7 @@ class PlayerPage(QWidget):
         self._redraw.timeout.connect(self._refresh_playlist)
 
         root = self._root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 8)
+        root.setContentsMargins(0, FADE_HEIGHT, 0, 0)
         root.setSpacing(0)
         self.stage = VideoStage()
         self.video_surface = VideoSurface(self.stage)
@@ -188,6 +188,7 @@ class PlayerPage(QWidget):
         self.overlay.anchor = self.video_surface.geometry
         self.top_overlay = ControlsOverlay(self, self.stage, has_media, top=True,
                                            shade=False)
+        self.top_overlay.anchor = self.video_surface.geometry
         self.badge = SideBadge(self, self.stage)
         self.toast = Toast(self, self.stage)
         top_row = QHBoxLayout(self.top_overlay)
@@ -342,7 +343,7 @@ class PlayerPage(QWidget):
         self._restore_playlist()
 
         self.ambient = AmbientLight(self)
-        self.fade = TopFade(self, self.stage, lambda: self.window().backdrop_colors())
+        self.stage.fitter.moved = self._repaint_backdrop  # the fade follows the picture
         self.ambient.changed.connect(self._repaint_backdrop)
         self._ink_timer = QTimer(self)
         self._ink_timer.timeout.connect(self.refresh_ink)
@@ -350,7 +351,6 @@ class PlayerPage(QWidget):
 
     def _repaint_backdrop(self) -> None:
         self.window().update()
-        self.fade.update()
 
     # --- picture shape and control colours ---
     def has_video(self) -> bool:
@@ -371,8 +371,9 @@ class PlayerPage(QWidget):
     def refresh_ink(self) -> None:
         """Dark controls where they sit on the light backdrop, white over video."""
         light = self.preferences.get("theme") == "light" and not self.window().isFullScreen()
-        changed = self.top_overlay.set_dark_ink(light)
-        changed |= self.overlay.set_dark_ink(light and not self.has_video())
+        dark = light and not self.has_video()  # both bars sit on the picture otherwise
+        changed = self.top_overlay.set_dark_ink(dark)
+        changed |= self.overlay.set_dark_ink(dark)
         if changed:
             for bar in (self.overlay, self.top_overlay):
                 for widget in (*bar.findChildren(QPushButton), *bar.findChildren(QToolButton)):
@@ -1070,7 +1071,7 @@ class PlayerPage(QWidget):
     # --- fullscreen and context menu ---
     def set_fullscreen(self, enabled: bool) -> None:
         self.drawer.set_open(not enabled and self.playlist_button.isChecked(), animate=False)
-        self._root.setContentsMargins(0, 0, 0, 0 if enabled else 8)
+        self._root.setContentsMargins(0, 0 if enabled else FADE_HEIGHT, 0, 0)
         self.video_surface.setProperty("fullscreen", enabled)
         self.video_surface.style().unpolish(self.video_surface)
         self.video_surface.style().polish(self.video_surface)

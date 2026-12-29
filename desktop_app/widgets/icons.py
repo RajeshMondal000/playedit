@@ -127,6 +127,13 @@ def _draw(p: QPainter, name: str, ink: QColor) -> None:
     elif name == "plus":
         line((12, 5), (12, 19))
         line((5, 12), (19, 12))
+    elif name == "ambient":  # a screen with light around it
+        box(6.5, 8, 11, 8, 2)
+        for start, end in (((12, 2.5), (12, 4.5)), ((12, 19.5), (12, 21.5)),
+                           ((2, 12), (3.5, 12)), ((20.5, 12), (22, 12)),
+                           ((4, 5), (5.5, 6.5)), ((20, 5), (18.5, 6.5)),
+                           ((4, 19), (5.5, 17.5)), ((20, 19), (18.5, 17.5))):
+            line(start, end)
     elif name == "moon":
         disc, bite = QPainterPath(), QPainterPath()
         disc.addEllipse(QPointF(11.5, 12.5), 8.5, 8.5)
