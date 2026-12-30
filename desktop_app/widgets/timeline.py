@@ -7,6 +7,7 @@ from bisect import bisect
 
 from PySide6.QtCore import QProcess
 from PySide6.QtGui import QPixmap
+from desktop_app.widgets.hover_preview import HoverPreview
 from desktop_app.runtime import find_tool
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -44,6 +45,7 @@ class Timeline(QWidget):
         self.duration, self.markers, self.selected, self.mode = duration, markers, selected, mode
         self.start, self.span = 0.0, duration or 1.0
         self.position, self._drag, self._moved = 0.0, None, False
+        HoverPreview(self, self._preview_at)
         self.view_changed.emit()
         self.update()
 
@@ -138,6 +140,11 @@ class Timeline(QWidget):
         if image is not None and not image.isNull():
             unit = image.width() / self.duration
             p.drawPixmap(track, image, QRectF(self.start * unit, 0, self.span * unit, image.height()))
+
+    def _preview_at(self, x: int):
+        if not self._media or not self.duration or self.width() <= 0:
+            return None
+        return self._media, self.start + self.span * x / self.width(), self.duration
 
     def load_strips(self, path: str) -> None:
         """Make the filmstrip and waveform in the background with FFmpeg."""

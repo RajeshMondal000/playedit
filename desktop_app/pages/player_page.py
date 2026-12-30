@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop_app.services.history import History
+from desktop_app.widgets.hover_preview import HoverPreview
 from desktop_app.runtime import find_tool
 from desktop_app.library.database import Bookmark, Library
 from desktop_app.library.tracker import WatchTracker
@@ -130,6 +132,7 @@ class PlayerPage(QWidget):
         self.playlist = PlaylistService()
         data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         self._state_file = state_file or Path(data_dir) / "last_playlist.m3u8"
+        self.history = History(self._state_file.parent / "history")
         self._settings_file = self._state_file.with_name("settings.json")
         saved = load_settings(self._settings_file)
         self.subtitles = SubtitleService(saved.get("subtitles"))
@@ -220,6 +223,7 @@ class PlayerPage(QWidget):
         info.addWidget(times)
         bar.addLayout(info)
         self.seek_slider = SeekSlider(Qt.Orientation.Horizontal)
+        HoverPreview(self.seek_slider, self._preview_at)
         self.seek_slider.setRange(0, 10000)
         self.seek_slider.setEnabled(False)
         self.seek_slider.sliderPressed.connect(self._begin_seek)
@@ -484,6 +488,10 @@ class PlayerPage(QWidget):
     def open_paths(self, paths, play: bool = True) -> None:
         """Add files, folders or playlists; optionally play the first new entry."""
         added: list[Item] = []
+        paths = list(paths)
+        if any(Path(p).is_dir() or Path(p).suffix.lower() in PLAYLIST_EXT for p in paths):
+            self.history.add(self.playlist)
+            self._clear_playlist()
         try:
             for path in map(Path, paths):
                 if path.is_dir():
@@ -569,6 +577,30 @@ class PlayerPage(QWidget):
         self.playlist.reorder(order)
         self._refresh_playlist()
 
+    def fill_history_menu(self, menu) -> None:
+        menu.clear()
+        sessions = self.history.sessions()
+        if not sessions:
+            menu.addAction("No earlier sessions").setEnabled(False)
+            return
+        for number, (file, when, videos) in enumerate(sessions):
+            sub = menu.addMenu(f"Session {len(sessions) - number}  ·  {when}  ({len(videos)})")
+            sub.addAction("Open whole session", lambda f=file: self.open_paths([f]))
+            sub.addSeparator()
+            for video in videos:
+                action = sub.addAction(video.name.replace("&", "&&"),
+                                       lambda v=video: self.open_paths([v]))
+                action.setEnabled(video.is_file())
+        menu.addSeparator()
+        menu.addAction("Clear history", self.history.clear)
+
+    def _preview_at(self, x: int):
+        slider = self.seek_slider
+        item = next((i for i in self.playlist.items if i.path == self.current_file), None)
+        if item is None or not item.duration or slider.width() <= 0:
+            return None
+        return item.path, item.duration * x / slider.width(), item.duration
+
     def _clear_playlist(self) -> None:
         self.playlist.clear()
         self._probe_queue.clear()
@@ -587,7 +619,10 @@ class PlayerPage(QWidget):
     def _restore_playlist(self) -> None:
         try:
             if self._state_file.is_file():
-                self._queue_probes(self.playlist.load(self._state_file))
+                self.playlist.load(self._state_file)
+                self.history.add(self.playlist)
+                self.playlist.clear()
+                self._state_file.unlink()
         except OSError:
             logging.warning("Could not read or write player data", exc_info=True)
         self._refresh_playlist()

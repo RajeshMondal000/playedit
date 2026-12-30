@@ -40,7 +40,9 @@ STYLE = """
 #home QLabel#tagline {{ font-size: 16pt; }}
 #home QLabel#title {{ font-size: 21pt; font-weight: 700; }}
 #home QCheckBox {{ font-weight: 700; spacing: 0; }}
-#home QCheckBox::indicator {{ width: 0; height: 0; border: none; }}
+#home QCheckBox {{ spacing: 8px; }}
+#home QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {muted}; border-radius: 3px; }}
+#home QCheckBox::indicator:checked {{ background: {green}; border-color: {green}; image: url("{tick}"); }}
 #home QLabel#pill {{ background: {chip}; border: 1px solid {line}; border-radius: 9px;
     padding: 1px 7px; font-size: 8pt; color: {muted}; }}
 #home QLabel#tip {{ background: {tip_bg}; border: 1px solid {line}; border-radius: 8px;
@@ -479,7 +481,7 @@ class HomePage(QWidget):
     def apply_theme(self, theme: str) -> None:
         name = "light" if theme == "light" else "dark"
         self.colors = PALETTES[name]
-        self.setStyleSheet(STYLE.format(green=GREEN, orange=ORANGE, **self.colors))
+        self.setStyleSheet(STYLE.format(tick=(ASSETS / "check.png").as_posix(), green=GREEN, orange=ORANGE, **self.colors))
         if name not in self._art_cache:  # decode each large picture only once
             self._art_cache[name] = QPixmap(str(ASSETS / f"home_{name}.png"))
         self.art = self._art_cache[name]

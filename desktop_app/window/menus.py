@@ -48,6 +48,8 @@ class MenusMixin:
         add(menu, "Add to playlist…", page.add_files_dialog)
         add(menu, "Load playlist…", page.load_playlist_dialog)
         add(menu, "Save playlist…", page.save_playlist_dialog)
+        history = menu.addMenu("History")
+        history.aboutToShow.connect(lambda: page.fill_history_menu(history))
         menu.addSeparator()
         add(menu, "Exit", self.close, "Ctrl+Q", player=False)
 
