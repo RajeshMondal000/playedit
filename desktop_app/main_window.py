@@ -131,8 +131,6 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
             cache.setDevicePixelRatio(ratio)
             painter = QPainter(cache)
             paint_backdrop(painter, self.width(), self.height(), colors)
-            if picture is not None:
-                paint_fade(painter, picture, top, light, ratio)
             painter.end()
             self._backdrop_key, self._backdrop = key, cache
         QPainter(self).drawPixmap(0, 0, self._backdrop)

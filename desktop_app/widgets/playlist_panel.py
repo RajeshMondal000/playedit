@@ -356,19 +356,30 @@ class SlideDrawer(QWidget):
         self._slide.setDuration(240)
         self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._slide.valueChanged.connect(lambda value: self.setFixedWidth(int(value)))
-        self._slide.finished.connect(lambda: self.setVisible(self._open))
+        self._slide.finished.connect(self._settled)
+
+    def _settled(self) -> None:
+        self.setVisible(self._open)
+        self.window().setProperty("sliding", False)
 
     def set_open(self, opened: bool, animate: bool = True) -> None:
         self._open = opened
         start = 0 if self.isHidden() else self.width()
         end = self._width if opened else 0
         self._slide.stop()
+        self.window().setProperty("sliding", False)
         if not animate or not self.window().isVisible():
             self.setFixedWidth(end)
             self.setVisible(opened)
             return
         self.setFixedWidth(start)
         self.setVisible(True)
+        # The floating controls are separate windows that would trail behind the
+        # resizing video, so they stay away until the panel has arrived.
+        self.window().setProperty("sliding", True)
+        for child in self.window().findChildren(QWidget):
+            if type(child).__name__ == "ControlsOverlay":
+                child.hide()
         self._slide.setStartValue(start)
         self._slide.setEndValue(end)
         self._slide.start()
