@@ -9,10 +9,10 @@ from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
-    QPushButton, QSpinBox, QWidget)
+    QListWidget, QListWidgetItem, QPushButton, QSpinBox, QWidget)
 
 from desktop_app.services.effects import (
-    DEFAULTS, HARDWARE, POSITIONS, clean_edits, hardware_encoders)
+    DEFAULTS, FILTERS, HARDWARE, POSITIONS, clean_edits, filter_order, hardware_encoders)
 
 PLACES = [(name.replace("_", " ").title(), name) for name in POSITIONS]
 ASPECTS = [("Original", ""), *((a, a) for a in ("16:9", "9:16", "1:1", "4:5", "4:3"))]
@@ -25,6 +25,8 @@ TRANSITIONS = [("None", ""), ("Crossfade", "fade"), ("Fade to black", "fadeblack
                ("Dissolve", "dissolve"), ("Wipe left", "wipeleft"), ("Wipe right", "wiperight"),
                ("Slide left", "slideleft"), ("Circle open", "circleopen")]
 VIDEO = "Video or image (*.mp4 *.mkv *.mov *.webm *.avi *.png *.jpg *.jpeg *.webp)"
+SUB_COLORS = [("Default", ""), ("White", "&H00FFFFFF"), ("Yellow", "&H0000FFFF"),
+              ("Cyan", "&H00FFFF00"), ("Green", "&H0000FF00"), ("Black", "&H00000000")]
 # tab -> (section title, [(key, label, kind)])
 SECTIONS = {
     "Video": ("Playback", [("speed", "Speed", (0.25, 4.0)), ("reverse", "Reverse", None),
@@ -49,9 +51,11 @@ SECTIONS = {
         ("grayscale", "Grayscale", None), ("vignette", "Vignette", None),
         ("transition", "Transition", TRANSITIONS), ("transition_s", "Length (s)", (0.2, 5.0)),
         ("key_color", "Chroma key", [("Off", ""), ("Green", "green"), ("Blue", "blue")]),
-        ("key_strength", "Key strength", (1, 100)), ("key_bg", "Background", VIDEO)]),
+        ("key_strength", "Key strength", (1, 100)), ("key_bg", "Background", VIDEO),
+        ("filters", "Filter order (drag; untick to skip)", "filters")]),
     "Audio": ("Sound", [
-        ("volume", "Volume %", (0, 400)), ("mute", "Remove audio", None),
+        ("volume", "Volume %", (0, 400)), ("audio_delay", "Delay (s)", (-30.0, 30.0)),
+        ("mute", "Remove audio", None),
         ("normalize", "Normalize", None), ("fade_in", "Fade in (s)", (0.0, 30.0)),
         ("fade_out", "Fade out (s)", (0.0, 30.0)), ("audio_file", "Replace with", MEDIA),
         ("music", "Music", MEDIA), ("music_volume", "Music volume %", (0, 200)),
@@ -59,7 +63,10 @@ SECTIONS = {
     "Subtitles": ("Subtitles", [
         ("subs", "Action", [("Remove", ""), ("Keep as track", "copy"), ("Burn in", "burn")]),
         ("sub_track", "Track (0 = default)", (0, 32)),
-        ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)")]),
+        ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)"),
+        ("sub_size", "Burn size (0 = default)", (0, 72)),
+        ("sub_color", "Burn colour", SUB_COLORS),
+        ("sub_margin", "Height from bottom % (0 = default)", (0, 90))]),
     "Overlay": ("Text, image and picture-in-picture", [
         ("text", "Text", "text"), ("text_pos", "Text position", PLACES),
         ("text_size", "Text height %", (2, 25)), ("text_from", "Show from (s)", (0.0, 1e5)),
@@ -144,7 +151,9 @@ class EditFields(QObject):
             self.changed.emit()
 
     def _field(self, key, kind) -> QWidget:
-        if kind is None:
+        if kind == "filters":
+            widget = self._filter_list()
+        elif kind is None:
             widget = QCheckBox()
             widget.toggled.connect(self._emit)
             self._fields[key] = widget.isChecked, widget.setChecked
@@ -191,6 +200,30 @@ class EditFields(QObject):
 
             browse.clicked.connect(pick)
         return widget
+
+    def _filter_list(self) -> QListWidget:
+        box = QListWidget()
+        box.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        box.setMinimumHeight(200)
+
+        def write(value):
+            box.clear()
+            for name, on in filter_order(value):
+                item = QListWidgetItem(FILTERS[name])
+                item.setData(Qt.ItemDataRole.UserRole, name)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+                box.addItem(item)
+
+        def read():
+            items = [box.item(i) for i in range(box.count())]
+            return [[i.data(Qt.ItemDataRole.UserRole), i.checkState() == Qt.CheckState.Checked]
+                    for i in items]
+
+        box.itemChanged.connect(self._emit)
+        box.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._emit))
+        self._fields["filters"] = read, write
+        return box
 
     def fill(self, edits: dict) -> None:
         self._filling = True

@@ -29,6 +29,9 @@ def clean(project) -> dict | None:
             speeds = clip["speeds"]
             clip["speeds"] = [float(v) if number(v) and 0.25 <= v <= 4 else 1.0
                               for v in speeds] if isinstance(speeds, list) else []
+        if "muted" in clip:
+            muted = clip["muted"]
+            clip["muted"] = [v is True for v in muted] if isinstance(muted, list) else []
         if clip.get("mode") not in ("cut", "keep"):
             clip["mode"] = "cut"
         preset = clip.get("preset")
@@ -40,6 +43,8 @@ def clean(project) -> dict | None:
     if not clips:
         return None
     result = {**project, "clips": clips}
+    if not isinstance(result.get("thumb", ""), str):
+        del result["thumb"]
     for key, valid in (("current", lambda v: type(v) is int and v >= 0), ("value", number),
                        ("stamp", number), ("settings", lambda v: isinstance(v, list))):
         if key in result and not valid(result[key]):

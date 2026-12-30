@@ -46,7 +46,7 @@ class CutsMixin:
 
     def clear_markers(self) -> None:
         if self.clip and (self.clip.markers or any(self.clip.selected)
-                          or any(s != 1 for s in self.clip.speeds)):
+                          or any(s != 1 for s in self.clip.speeds) or any(self.clip.muted)):
             self.snapshot()
             self.clip.restore(([], [False]))
             self.refresh()
@@ -75,6 +75,8 @@ class CutsMixin:
         index = bisect(markers, at)
         markers.insert(index, at)
         speeds.insert(index, speeds[index])
+        muted = self.clip.fitted_muted()
+        muted.insert(index, muted[index])
         self.clip.selected.insert(index, self.clip.selected[index])
         self.refresh()
 
@@ -87,6 +89,7 @@ class CutsMixin:
         self.snapshot()
         speeds = self.clip.fitted_speeds()
         del speeds[index + 1]  # the joined section keeps the left one's speed
+        del self.clip.fitted_muted()[index + 1]
         del markers[index]
         chosen[index:index + 2] = [chosen[index] or chosen[index + 1]]
         self.refresh()
@@ -117,6 +120,16 @@ class CutsMixin:
             action.setChecked(speed == current)
             action.triggered.connect(lambda _=False, s=speed: self.set_section_speed(s))
 
+    def toggle_section_mute(self) -> None:
+        """Mute or unmute the section under the playhead."""
+        if not self.clip:
+            return
+        self.snapshot()
+        muted = self.clip.fitted_muted()
+        index = self.section_index(self.timeline.position)
+        muted[index] = not muted[index]
+        self.refresh()
+
     def step(self, redo: bool) -> None:
         if not self.clip:
             return
@@ -138,7 +151,7 @@ class CutsMixin:
         if clip is None:
             return
         info = clip.info
-        kept = sum((b - a) / s for a, b, s in clip.pieces()) / self.edits["speed"]
+        kept = sum((b - a) / s for a, b, s, *_ in clip.pieces()) / self.edits["speed"]
         source = Path(info.path)
         size = source.stat().st_size / 1048576 if source.is_file() else 0.0
         ratio = size * kept / info.duration

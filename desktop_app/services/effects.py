@@ -25,7 +25,25 @@ DEFAULTS = {
     "pip_file": "", "pip_pos": "bottom_right", "pip_width": 30,
     "key_color": "", "key_strength": 30, "key_bg": "",
     "music": "", "music_volume": 40, "duck": True,
+    "audio_delay": 0.0, "filters": [], "sub_size": 0, "sub_color": "", "sub_margin": 0,
 }
+# Picture filters that can be reordered or switched off, in their default order.
+FILTERS = {"color": "Brightness / contrast / saturation / gamma", "blur": "Blur",
+           "sharpen": "Sharpen", "balance": "Temperature / tint", "exposure": "Exposure",
+           "tone": "Shadows / highlights", "curve": "Curve", "grayscale": "Grayscale",
+           "vignette": "Vignette"}
+
+
+def filter_order(saved) -> list[list]:
+    """Every filter once, as [name, enabled], in the saved order."""
+    found: dict = {}
+    for entry in saved if isinstance(saved, list) else ():
+        if (isinstance(entry, (list, tuple)) and len(entry) == 2
+                and isinstance(entry[0], str) and entry[0] in FILTERS):
+            found.setdefault(entry[0], bool(entry[1]))
+    for name in FILTERS:
+        found.setdefault(name, True)
+    return [[name, on] for name, on in found.items()]
 POSITIONS = {
     "top_left": ("W*0.03", "H*0.03"), "top": ("(W-w)/2", "H*0.04"),
     "top_right": ("W-w-W*0.03", "H*0.03"), "center": ("(W-w)/2", "(H-h)/2"),
@@ -48,6 +66,12 @@ def clean_edits(data) -> dict:
             result[key] = value
     if not 0.25 <= result["speed"] <= 4:
         result["speed"] = 1.0
+    if not -30 <= result["audio_delay"] <= 30:
+        result["audio_delay"] = 0.0
+    if not re.fullmatch(r"&H[0-9A-F]{8}", result["sub_color"]):
+        result["sub_color"] = ""
+    order = filter_order(result["filters"])
+    result["filters"] = [] if order == filter_order([]) else order
     return result
 
 
@@ -100,26 +124,42 @@ def resize(e: dict, w: int, h: int) -> str:
 
 
 def picture(e: dict, fps: float) -> list[str]:
-    out = [f"setpts=PTS/{e['speed']}", f"fps={fps:.3f}"] if e["speed"] != 1 else []
+    steps: dict[str, str] = {}
     if any(e[k] != DEFAULTS[k] for k in ("brightness", "contrast", "saturation", "gamma")):
-        out.append(f"eq=brightness={e['brightness'] / 200}:contrast={e['contrast'] / 100}:"
-                   f"saturation={e['saturation'] / 100}:gamma={max(0.1, e['gamma'] / 100)}")
+        steps["color"] = (f"eq=brightness={e['brightness'] / 200}:contrast={e['contrast'] / 100}:"
+                          f"saturation={e['saturation'] / 100}:gamma={max(0.1, e['gamma'] / 100)}")
     if e["blur"]:
-        out.append(f"gblur=sigma={e['blur']}")
+        steps["blur"] = f"gblur=sigma={e['blur']}"
     if e["sharpen"]:
-        out.append(f"unsharp=5:5:{e['sharpen'] / 50}")
+        steps["sharpen"] = f"unsharp=5:5:{e['sharpen'] / 50}"
     warm, tint = e["temperature"] / 250, e["tint"] / 250
     if warm or tint:
-        out.append(f"colorbalance=rm={warm}:gm={-tint}:bm={-warm}")
+        steps["balance"] = f"colorbalance=rm={warm}:gm={-tint}:bm={-warm}"
     if e["exposure"]:
-        out.append(f"exposure=exposure={e['exposure'] / 50}")
+        steps["exposure"] = f"exposure=exposure={e['exposure'] / 50}"
     if e["shadows"] or e["highlights"]:
-        out.append(f"curves=all='0/0 0.25/{0.25 + e['shadows'] / 800:.3f}"
-                   f" 0.75/{0.75 + e['highlights'] / 800:.3f} 1/1'")
+        steps["tone"] = (f"curves=all='0/0 0.25/{0.25 + e['shadows'] / 800:.3f}"
+                         f" 0.75/{0.75 + e['highlights'] / 800:.3f} 1/1'")
     if e["curve"]:
-        out.append(f"curves=preset={e['curve']}")
-    out += ["hue=s=0"] * e["grayscale"] + ["vignette"] * e["vignette"]
-    return out
+        steps["curve"] = f"curves=preset={e['curve']}"
+    if e["grayscale"]:
+        steps["grayscale"] = "hue=s=0"
+    if e["vignette"]:
+        steps["vignette"] = "vignette"
+    out = [f"setpts=PTS/{e['speed']}", f"fps={fps:.3f}"] if e["speed"] != 1 else []
+    return out + [steps[name] for name, on in filter_order(e.get("filters")) if on and name in steps]
+
+
+def subtitle_style(e: dict) -> str:
+    """The force_style option of the subtitles filter ("" = leave the file's style)."""
+    style = []
+    if e["sub_size"]:
+        style.append(f"FontSize={e['sub_size']}")
+    if e["sub_color"]:
+        style.append(f"PrimaryColour={e['sub_color']}")
+    if e["sub_margin"]:  # SRT text is laid out on a 288 unit tall canvas
+        style.append(f"MarginV={round(e['sub_margin'] * 2.88)}")
+    return f":force_style='{','.join(style)}'" if style else ""
 
 
 def preview_filters(edits: dict, width: int, height: int, fps: float) -> str:
@@ -137,11 +177,12 @@ def preview_filters(edits: dict, width: int, height: int, fps: float) -> str:
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")  # PQ and HLG
 
 
-def tonemap(transfer: str, primaries: str = "", matrix: str = "") -> list[str]:
-    """HDR to 8-bit BT.709. Missing tags are taken to be BT.2020, as HDR video is."""
+def tonemap(transfer: str, primaries: str = "", matrix: str = "",
+            pixel: str = "yuv420p") -> list[str]:
+    """HDR to SDR BT.709. Missing tags are taken to be BT.2020, as HDR video is."""
     return [f"zscale=tin={transfer}:pin={primaries or 'bt2020'}:min={matrix or 'bt2020nc'}"
             ":t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
-            "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
+            "zscale=t=bt709:m=bt709:r=tv", f"format={pixel}"]
 
 
 @lru_cache(maxsize=1)
@@ -176,6 +217,13 @@ def chroma(e: dict) -> str:
 def sound(e: dict, seconds: float, speed: float | None = None) -> list[str]:
     speed = e["speed"] if speed is None else speed
     out = tempo(speed)
+    delay = e["audio_delay"]
+    if delay > 0:
+        out.append(f"adelay={round(delay * 1000)}:all=1")
+    elif delay < 0:
+        out += [f"atrim=start={-delay:.3f}", "asetpts=PTS-STARTPTS"]
+    if delay:  # keep the sound exactly as long as the picture
+        out += ["apad", f"atrim=duration={seconds:.3f}"]
     if e["volume"] != 100:
         out.append(f"volume={e['volume'] / 100}")
     if e["normalize"]:

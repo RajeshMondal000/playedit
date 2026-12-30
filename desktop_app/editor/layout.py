@@ -20,6 +20,7 @@ from desktop_app.services.ingest import MediaIngestion
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.timeline import Timeline
 from desktop_app.editor.models import Clip, RIGHT_PANEL_SMALL_WIDTH
+from desktop_app.services.export import PROFILES
 from desktop_app.editor.theme import STYLE
 from desktop_app.widgets.settings_tabs import SettingsTabs
 
@@ -110,6 +111,7 @@ class LayoutMixin:
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
         self._saved_state = None  # what the open project's slot already holds
+        self._thumbs: dict[str, str] = {}  # project thumbnails by first video
         self._autosave = QTimer(self)
         self._autosave.timeout.connect(self.autosave)
         self._autosave.start(3000)
@@ -169,6 +171,8 @@ class LayoutMixin:
                            ("Save current frame as image…\tS", self.save_frame),
                            ("Keyboard and mouse help", self.show_help)):
             menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
+        menu.addAction("Mute / unmute the section at the playhead").triggered.connect(
+            lambda _=False: self.toggle_section_mute())
         speed_menu = menu.addMenu("Speed of the section at the playhead")
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
         more.setMenu(menu)
@@ -303,6 +307,8 @@ class LayoutMixin:
         self.container = combo("Container:", [(x.upper() if x != "webm" else "WebM", x)
                                               for x in ("mp4", "mov", "webm", "mkv")], box, 4)
         self.fps = combo("Frame rate:", [("First clip", 0), ("24", 24), ("30", 30), ("60", 60)], box, 4)
+        self.ten_bit = QCheckBox("10-bit colour (H.264, H.265, VP9, AV1)")
+        box.addWidget(self.ten_bit)
         box = card("", audio_tab)
         self.audio_codec = combo("Audio codec:", [
             ("AAC", "aac"), ("MP3", "libmp3lame"), ("Opus", "libopus"),
@@ -313,6 +319,11 @@ class LayoutMixin:
         self.surround = QCheckBox("Keep surround (5.1 / 7.1)")
         box.addWidget(self.all_audio)
         box.addWidget(self.surround)
+        profile = button("Export profile ▾", lambda: None, compression_tab, "plain")
+        profiles = QMenu(profile)
+        for name in PROFILES:
+            profiles.addAction(name).triggered.connect(lambda _=False, n=name: self.apply_profile(n))
+        profile.setMenu(profiles)
         box = card("", compression_tab)
         self.compress = combo("Mode:", [
             ("Copy (no re-encode)", "copy"), ("Quality % (higher is better)", "quality"),

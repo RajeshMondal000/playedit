@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice
 from PySide6.QtWidgets import (
     QFileDialog, QMessageBox)
 
@@ -27,7 +28,8 @@ class ProjectsMixin:
         dialog.deleteLater()
 
     def project_state(self, data: dict) -> str:
-        return json.dumps({k: v for k, v in data.items() if k not in ("saved", "stamp", "auto")})
+        return json.dumps({k: v for k, v in data.items() if k not in ("saved", "stamp", "auto", "thumb")}
+                          | {"has_thumb": "thumb" in data})
 
     def autosave(self, keep: int | None = None) -> None:
         """Store unsaved changes; ``keep`` is a slot that must not be replaced."""
@@ -60,6 +62,7 @@ class ProjectsMixin:
         more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
         entries = [(c.seq, {"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
                             "selected": c.selected, "speeds": c.speeds,
+                            "muted": c.muted,
                             "preset": c.preset}) for c in self.clips]
         current = self.clips.index(self.clip) if self.clip in self.clips else 0
         # Files still loading are part of the project: a save now must not drop them.
@@ -68,15 +71,31 @@ class ProjectsMixin:
             entries.insert(row, (order, {"path": str(path), "mode": "keep", "markers": [],
                                          "selected": [False], "preset": None}))
             current += row <= current
+        thumb = self.thumbnail()
         return {
+            **({"thumb": thumb} if thumb else {}),
             "name": first[:40] + more, "saved": datetime.now().strftime("%d %b %H:%M"), "stamp": time.time(),
             "current": current, "fps": self.fps.currentData(),
             "all_audio": self.all_audio.isChecked(), "surround": self.surround.isChecked(),
-            "subtitles": self.keep_subs.isChecked(),
+            "subtitles": self.keep_subs.isChecked(), "ten_bit": self.ten_bit.isChecked(),
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
             "split": self.split.isChecked(), "edits": self.edits,
             "clips": [entry for _, entry in entries]}
+
+    def thumbnail(self) -> str:
+        """A small picture of the first video, as base64 JPEG ("" until one is ready)."""
+        if not self.clips:
+            return ""
+        path = str(self.clips[0].info.path)
+        film = self.timeline._film
+        if path not in self._thumbs and self.timeline._media == path and film is not None:
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            film.copy(4 * 80, 0, 80, 44).save(buffer, "JPG", 80)  # frame 5 of the strip
+            self._thumbs[path] = bytes(data.toBase64().data()).decode()
+        return self._thumbs.get(path, "")
 
     def save_project(self, slot: int) -> None:
         if not self.clips:
@@ -195,6 +214,8 @@ class ProjectsMixin:
             clip.mode = data.get("mode", "cut")
             clip.speeds[:] = data.get("speeds", [])
             clip.fitted_speeds()
+            clip.muted[:] = data.get("muted", [])
+            clip.fitted_muted()
             preset = data.get("preset")  # every index must exist in its control
             clip.preset = preset if preset and all(
                 i < w.count() for i, w in zip(preset[0], self.widgets())) else None
@@ -209,9 +230,11 @@ class ProjectsMixin:
         self.split.setChecked(bool(project.get("split")))
         self.fps.setCurrentIndex(max(0, self.fps.findData(project.get("fps", 0))))
         for box, key in ((self.all_audio, "all_audio"), (self.surround, "surround"),
-                         (self.keep_subs, "subtitles")):
+                         (self.keep_subs, "subtitles"), (self.ten_bit, "ten_bit")):
             box.setChecked(bool(project.get(key)))
         self.set_edits(project.get("edits"))
+        if self.clips and project.get("thumb"):
+            self._thumbs[str(self.clips[0].info.path)] = project["thumb"]
         self._applying = False
         self.sync_options()
         if self.clips:

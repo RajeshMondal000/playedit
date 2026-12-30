@@ -1,6 +1,7 @@
 """Player page backed by the reusable libmpv controller."""
 from __future__ import annotations
 
+import json
 import logging
 import time
 from pathlib import Path
@@ -48,6 +49,7 @@ from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
 from desktop_app.services.audio import AudioService
 from desktop_app.services.base import load_settings, save_settings
+from desktop_app.widgets.audio_view import AudioView
 from desktop_app.services.subtitles import FORMATS, SubtitleService
 from desktop_app.services.video import VideoService
 from desktop_app.widgets.settings_dialog import SettingsDialog
@@ -107,6 +109,7 @@ class VideoStage(VideoSurface):
 
     fitter: StageFitter | None = None
     picture: QWidget | None = None
+    cover_view: QWidget | None = None
 
     def paintEvent(self, event) -> None:  # noqa: N802
         """A slightly darker panel sets the video area apart from the playlist."""
@@ -137,6 +140,8 @@ class VideoStage(VideoSurface):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self.cover_view is not None:
+            self.cover_view.setGeometry(self.rect())
         if self.fitter is not None:
             self.fitter.fit()
 
@@ -187,6 +192,12 @@ class PlayerPage(QWidget):
         self._watch_timer = QTimer(self)
         self._watch_timer.timeout.connect(self._count_watch_time)
         self._watch_timer.start(1000)
+        # Saved within two seconds of a change, so a crash does not lose it.
+        self._saved_data = ""
+        self._save_timer = QTimer(self)
+        self._save_timer.timeout.connect(self._save_player_data)
+        self._save_timer.start(2000)
+        self._audio_only = False
         # Coalesce playlist redraws (each one checks every file on disk).
         self._redraw = QTimer(self)
         self._redraw.setSingleShot(True)
@@ -197,6 +208,8 @@ class PlayerPage(QWidget):
         root.setSpacing(0)
         self.stage = VideoStage()
         self.video_surface = VideoSurface(self.stage)
+        self.audio_view = AudioView(self.stage)
+        self.stage.cover_view = self.audio_view
         # Clicks act at once; a double click then undoes the first one's pause.
         self._double_clicked_at = self._clicked_at = 0.0
         # Press and hold: right half plays fast, left half rewinds.
@@ -428,10 +441,13 @@ class PlayerPage(QWidget):
 
     # --- picture shape and control colours ---
     def has_video(self) -> bool:
-        return (self.current_file is not None and self.controller is not None
+        return (not self._audio_only and self.current_file is not None
+                and self.controller is not None
                 and any(track.get("type") == "video" for track in self.controller.tracks))
 
     def _picture_size(self) -> QSize | None:
+        if self._audio_only:
+            return QSize()
         if self.window().isFullScreen():
             return None
         if not self.has_video():
@@ -619,6 +635,7 @@ class PlayerPage(QWidget):
         self.duration_label.setText("00:00:00")
         self.seek_slider.setValue(0)
         self._build_empty_track_menus()
+        self._set_audio_only(False)
         self._set_state("Loading")
         try:
             self.subtitles.prepare(item.path)
@@ -1219,6 +1236,40 @@ class PlayerPage(QWidget):
                 str(tags[k]) for k in ("artist", "title", "album") if tags.get(k)))
         if errors:
             self.status_label.setToolTip("\n".join(errors))
+        self._show_audio_view(controller, media, tags)
+
+    def _show_audio_view(self, controller, media, tags: dict) -> None:
+        """Switch to the cover-and-tags layout for files with no moving picture."""
+        tracks = controller.tracks if isinstance(controller.tracks, list) else []
+        pictures = [t for t in tracks if t.get("type") == "video"]
+        audio = getattr(media, "suffix", "").lower() in AUDIO_EXT or (
+            bool(tracks) and all(t.get("albumart") for t in pictures))
+        if not audio:
+            return
+        self.audio_view.show_tags(str(tags.get("title") or media.name),
+                                  str(tags.get("artist") or ""), str(tags.get("album") or ""))
+        self._set_audio_only(True)
+        if pictures:  # the cover is decoded a moment after the file loads
+            QTimer.singleShot(400, lambda: self._load_cover(media))
+
+    def _load_cover(self, media) -> None:
+        if self._shut_down or not self._audio_only or self.current_file != media \
+                or self.controller is None:
+            return
+        try:
+            frame = self.controller.cover()
+            self.audio_view.set_cover(QImage(frame["data"], frame["w"], frame["h"],
+                                             frame["stride"], QImage.Format.Format_RGB32).copy())
+        except Exception:
+            logging.debug("No cover picture", exc_info=True)
+
+    def _set_audio_only(self, on: bool) -> None:
+        self._audio_only = on
+        self.audio_view.setVisible(on)
+        if not on:
+            self.audio_view.set_cover(None)
+        self.stage.picture = None if on else self.video_surface  # clicks work anywhere
+        self.stage.fitter.fit()
 
     def _on_file_ended(self) -> None:
         self._set_state("Ended")
@@ -1509,8 +1560,25 @@ class PlayerPage(QWidget):
             except Exception:
                 pass
 
+    def _save_player_data(self) -> None:
+        """Write settings and per-video choices, only when they have changed."""
+        self._remember_audio_delay()
+        settings = {"subtitles": self.subtitles.state, "audio": self.audio.state,
+                    "video": self.video.state}
+        tracks = self.subtitles.dump()
+        snapshot = json.dumps([settings, tracks], sort_keys=True)
+        if snapshot == self._saved_data:
+            return
+        try:
+            save_settings(self._settings_file, settings)
+            save_settings(self._state_file.with_name("track_memory.json"), tracks)
+            self._saved_data = snapshot
+        except OSError:
+            logging.warning("Could not write player data", exc_info=True)
+
     def shutdown(self) -> None:
         self._shut_down = True
+        self._save_timer.stop()
         self._remember_audio_delay()
         self.badge.hide()
         self.toast.hide()
@@ -1521,13 +1589,7 @@ class PlayerPage(QWidget):
         self.library.close()
         self.preferences.set("playlist_visible", self.playlist_button.isChecked())
         self.preferences.sync()
-        try:
-            save_settings(self._settings_file, {
-                "subtitles": self.subtitles.state, "audio": self.audio.state,
-                "video": self.video.state})
-            save_settings(self._state_file.with_name("track_memory.json"), self.subtitles.dump())
-        except OSError:
-            logging.warning("Could not read or write player data", exc_info=True)
+        self._save_player_data()
         if self._settings is not None:
             self._settings.close()
         if self._probe is not None:

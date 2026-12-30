@@ -26,6 +26,7 @@ class Clip:
         self.seq = 0  # position in the order the files were added
         self.markers, self.selected = [], [False]  # one flag per section
         self.speeds = [1.0]  # one per section, on top of the overall speed
+        self.muted = [False]  # one per section
         self.undo: list[tuple[list[float], list[bool]]] = []
         self.redo: list[tuple[list[float], list[bool]]] = []
         self.preset: tuple[list[int], int] | None = None
@@ -36,11 +37,13 @@ class Clip:
         return [(bounds[i], bounds[i + 1]) for i, chosen in enumerate(self.selected) if chosen]
 
     def state(self):
-        return list(self.markers), list(self.selected), list(self.fitted_speeds())
+        return (list(self.markers), list(self.selected), list(self.fitted_speeds()),
+                list(self.fitted_muted()))
 
     def restore(self, state) -> None:
         self.markers[:], self.selected[:] = state[:2]
         self.speeds[:] = state[2] if len(state) > 2 else [1.0] * len(self.selected)
+        self.muted[:] = state[3] if len(state) > 3 else [False] * len(self.selected)
 
     def segments(self):
         return kept_segments(self.info.duration, self.ranges, self.mode)
@@ -51,20 +54,30 @@ class Clip:
         self.speeds[:] = (self.speeds + [1.0] * count)[:count]
         return self.speeds
 
-    def pieces(self) -> list[tuple[float, float, float]]:
-        """The kept parts as (start, end, speed), split where the speed changes."""
+    def fitted_muted(self) -> list[bool]:
+        count = len(self.markers) + 1
+        self.muted[:] = (self.muted + [False] * count)[:count]
+        return self.muted
+
+    def pieces(self) -> list[tuple]:
+        """The kept parts as (start, end, speed), split where speed or mute changes.
+
+        A muted part has a fourth item, True.
+        """
         bounds = [0.0, *self.markers, self.info.duration]
         speeds = self.fitted_speeds()
-        result: list[tuple[float, float, float]] = []
+        muted = self.fitted_muted()
+        result: list[tuple] = []
         for start, end in self.segments():
             first = True  # never join across a removed part
             for index, speed in enumerate(speeds):
                 a, b = max(start, bounds[index]), min(end, bounds[index + 1])
                 if b - a <= 0.001:
                     continue
-                if not first and result[-1][2] == speed:
-                    result[-1] = (result[-1][0], b, speed)
+                extra = (True,) if muted[index] else ()
+                if not first and result[-1][2:] == (speed, *extra):
+                    result[-1] = (result[-1][0], b, speed, *extra)
                 else:
-                    result.append((a, b, speed))
+                    result.append((a, b, speed, *extra))
                 first = False
         return result

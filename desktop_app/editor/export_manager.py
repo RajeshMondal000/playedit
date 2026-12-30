@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from desktop_app.services.recent import add_recent_export
 from desktop_app.services import effects
 from desktop_app.services.export import (
-    AUDIO_OUTPUTS, Settings, build_command, extract_audio_command)
+    AUDIO_OUTPUTS, PROFILES, Settings, build_command, extract_audio_command)
 from desktop_app.editor.models import Clip
 from desktop_app.widgets.edit_dialog import render_text
 from desktop_app.widgets.queue_dialog import QueueDialog
@@ -36,7 +36,21 @@ class ExportMixin:
         return Settings(video, audio, crf, height, kbps or clip.info.audio_kbps, value,
                         "crf" if mode == "quality" else mode, self.fps.currentData(),
                         self.all_audio.isChecked(), self.surround.isChecked(),
-                        self.keep_subs.isChecked(), dict(self.edits))
+                        self.keep_subs.isChecked(), dict(self.edits), self.ten_bit.isChecked())
+
+    def apply_profile(self, name: str) -> None:
+        """Fill the export controls from a preset; audio only asks where to save at once."""
+        extension, profile = PROFILES[name]
+        if extension in AUDIO_OUTPUTS:
+            self.extract_audio()
+            return
+        for widget, value in ((self.container, extension), (self.video_codec, profile.video_codec),
+                              (self.audio_codec, profile.audio_codec), (self.compress, "crf")):
+            widget.setCurrentIndex(widget.findData(value))
+        self.value.setValue(profile.crf)
+        self.ten_bit.setChecked(profile.ten_bit)
+        if profile.ten_bit and self.edits["encoder"]:
+            self.set_edits({**self.edits, "encoder": ""})
 
     def set_edits(self, edits) -> None:
         self.edits = effects.clean_edits(edits)

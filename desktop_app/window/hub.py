@@ -11,17 +11,11 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu, QM
 from desktop_app.editor.models import Clip
 from desktop_app.playlist.service import VIDEO_EXT
 from desktop_app.runtime import data_dir
-from desktop_app.services.export import Settings, probe
+from desktop_app.services.export import PROFILES, probe
 from desktop_app.services.projects import EXTENSION, load_slots
 from desktop_app.services.recent import recent_exports, recent_projects
 
-PROFILES = {  # name -> (extension, settings); None means the editor's current settings
-    "Compatible MP4 (H.264 / AAC)": ("mp4", Settings()),
-    "Smaller MP4 (H.265)": ("mp4", Settings(video_codec="libx265", crf=28)),
-    "Web (WebM VP9 / Opus)": ("webm", Settings("libvpx-vp9", "libopus", 32)),
-    "Audio only (MP3)": ("mp3", Settings(audio_kbps=192)),
-    "Current editor settings": ("", None),
-}
+BATCH_PRESETS = {**PROFILES, "Current editor settings": ("", None)}
 
 
 class HubMixin:
@@ -92,14 +86,14 @@ class HubMixin:
             files = [Path(p) for p in QFileDialog.getOpenFileNames(self, "Videos to convert")[0]]
         if not files:
             return
-        name, ok = QInputDialog.getItem(self, "Batch convert", "Preset:", list(PROFILES), 0, False)
+        name, ok = QInputDialog.getItem(self, "Batch convert", "Preset:", list(BATCH_PRESETS), 0, False)
         if not ok:
             return
         output = QFileDialog.getExistingDirectory(self, "Save converted files into")
         if not output:
             return
         editor = self.editor_page
-        extension, settings = PROFILES[name]
+        extension, settings = BATCH_PRESETS[name]
         extension = extension or editor.container.currentData()
         jobs, failed, taken = [], [], set()
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)

@@ -1,4 +1,6 @@
 """Load / save window: one row per project slot, each with a delete button."""
+from PySide6.QtCore import QByteArray, QSize
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 from desktop_app.services.projects import load_slots
@@ -37,6 +39,11 @@ class ProjectDialog(QDialog):
             if project:
                 auto = " · auto" if project.get("auto") else ""
                 text = f"{project.get('name', '?')}  ({project.get('saved', '')}{auto})"
+            picture = QPixmap()
+            if project and project.get("thumb"):
+                picture.loadFromData(QByteArray.fromBase64(project["thumb"].encode()))
+            open_button.setIcon(QIcon() if picture.isNull() else QIcon(picture))
+            open_button.setIconSize(QSize(80, 44))
             open_button.setText(f"{number + 1}.  {text}".replace("&", "&&"))
             open_button.setEnabled(self.saving or bool(project))
             delete_button.setEnabled(bool(project))

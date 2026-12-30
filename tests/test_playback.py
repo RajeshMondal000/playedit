@@ -106,6 +106,16 @@ class ControllerTests(unittest.TestCase):
         self.player.toggle_pause()
         self.assertIn(("seek", 0.0, "absolute"), self.mpv.calls)
 
+    def test_file_ended_fires_once(self):
+        ended = []
+        self.player.file_ended.connect(lambda: ended.append(1))
+        self.player.open(self.media)
+        for kind in (6, 8):  # start-file, file-loaded
+            self.send(self.mpv.callback, event(kind))
+        self.send(self.mpv.observers["eof-reached"], "eof-reached", True)
+        self.send(self.mpv.callback, event(7, reason=0))
+        self.assertEqual(len(ended), 1)
+
     def test_missing_file(self):
         with self.assertRaises(FileNotFoundError):
             self.player.open("missing.mp4")

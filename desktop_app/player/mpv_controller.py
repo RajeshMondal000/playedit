@@ -18,7 +18,7 @@ from desktop_app.player.mpv_runtime import load_mpv_module, require_c_numeric_lo
 OBSERVED = ("time-pos", "duration", "pause", "mute", "eof-reached",
             "track-list", "aid", "sid", "hwdec-current")
 TRACK_KEYS = ("id", "type", "title", "lang", "codec", "selected", "external",
-              "external-filename", "demux-channel-count", "demux-channels")
+              "external-filename", "demux-channel-count", "demux-channels", "albumart")
 
 
 class PlaybackError(RuntimeError):
@@ -286,6 +286,12 @@ class LibMPVController(QObject):
         """The picture as shown now, with subtitles, as a libmpv bgr0 frame."""
         frames = []
         self._run(lambda player: frames.append(player.command("screenshot-raw", "subtitles")))
+        return frames[0] if frames else None
+
+    def cover(self):
+        """The picture track at its own size (album art), as a libmpv bgr0 frame."""
+        frames = []
+        self._run(lambda player: frames.append(player.command("screenshot-raw", "video")))
         return frames[0] if frames else None
 
     # --- cached state ---

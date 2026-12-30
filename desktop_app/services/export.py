@@ -115,6 +115,17 @@ class Settings:
     surround: bool = False   # keep 5.1 / 7.1 instead of mixing down to stereo
     subtitles: bool = False  # Copy mode into MKV only
     edits: dict = field(default_factory=dict)  # see services/effects.py
+    ten_bit: bool = False    # 10-bit output (H.264, H.265, VP9, AV1)
+
+
+PROFILES = {  # name -> (extension, settings), shared by the Editor and Batch convert
+    "Compatible MP4 (H.264 / AAC)": ("mp4", Settings()),
+    "Smaller MP4 (H.265)": ("mp4", Settings(video_codec="libx265", crf=28)),
+    "Web (WebM VP9 / Opus)": ("webm", Settings("libvpx-vp9", "libopus", 32)),
+    "Archive (10-bit H.265 / FLAC, MKV)": ("mkv", Settings("libx265", "flac", 16, ten_bit=True)),
+    "Audio only (MP3)": ("mp3", Settings(audio_kbps=192)),
+}
+TEN_BIT = ("libx264", "libx265", "libvpx-vp9", "libaom-av1")
 
 
 def _tool(name: str) -> str:
@@ -213,11 +224,17 @@ def timed_parts(clips) -> list:
             for info, segments in clips for s in segments]
 
 
+def muted_parts(clips) -> list[bool]:
+    """One flag per part, in the order of timed_parts()."""
+    return [len(s) > 3 and bool(s[3]) for _, segments in clips for s in segments]
+
+
 def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     """clips: [(MediaInfo, [(start, end), ...])]. Returns (command, output seconds)."""
     parts = timed_parts(clips)
     if not parts:
         raise ValueError("Everything is cut out. Nothing to export.")
+    quiet = muted_parts(clips)
     first = parts[0][0]
     container = Path(output).suffix.lower().lstrip(".")
     e = effects.clean_edits(settings.edits)
@@ -230,6 +247,9 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
         if any(speed != 1 for *_, speed in parts):
             raise ValueError("A speed change needs re-encoding. Choose Quality, Size or CRF "
+                             "instead of Copy.")
+        if any(quiet):
+            raise ValueError("A muted section needs re-encoding. Choose Quality, Size or CRF "
                              "instead of Copy.")
         parts = join_overlaps([part[:3] for part in parts])
         listing = Path(f"{output}.txt")
@@ -277,22 +297,30 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
         layout = "7.1" if most >= 8 else "5.1"
     fps = settings.fps or first.fps
+    pixel = "yuv420p"
+    if settings.ten_bit and not gif:
+        if e["encoder"] in effects.HARDWARE:
+            raise ValueError("10-bit output needs the Software encoder.")
+        if video in TEN_BIT:
+            pixel = "yuv420p10le"
+    deep = ":format=yuv420p10" if pixel != "yuv420p" else ""  # overlay defaults to 8-bit
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters, pads = [], ""
     for i, (info, start, length, speed) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
         chain = ["scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih", "setsar=1"]
         if hdr[i]:  # before anything is drawn on the picture
-            chain += effects.tonemap(*info.color)
+            chain += effects.tonemap(*info.color, pixel=pixel)
         if e["subs"] == "burn":  # shift to source time so the cues line up
             burn = (f"filename={effects.escape(e['sub_file'])}" if e["sub_file"] else
                     f"filename={effects.escape(Path(info.path).resolve())}"
                     f":si={max(0, e['sub_track'] - 1)}")
+            burn += effects.subtitle_style(e)
             chain += [f"setpts=PTS+{start:.3f}/TB", f"subtitles={burn}", "setpts=PTS-STARTPTS"]
         chain += ["deshake"] * e["stabilize"] + ["reverse"] * e["reverse"]
         chain += [*effects.shape(e), effects.resize(e, width, height), "setsar=1",
                   *([f"setpts=(PTS-STARTPTS)/{speed}"] if speed != 1 else []),
-                  f"fps={fps:.3f}", "format=yuv420p", *(["settb=AVTB"] if overlap else [])]
+                  f"fps={fps:.3f}", f"format={pixel}", *(["settb=AVTB"] if overlap else [])]
         filters.append(f"[{i}:v:0]{','.join(chain)}[v{i}]")
         pads += f"[v{i}]"
         for t in range(0 if replaced else tracks):  # a missing track contributes silence
@@ -301,7 +329,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},"
                       f"{faster}apad,"
                       if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
-            filters.append(f"{source}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
+            silence = "volume=0," if quiet[i] else ""
+            filters.append(f"{source}{silence}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
     joined = 0 if replaced else tracks
     if overlap:
@@ -333,7 +362,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         filters.append(f"[{number}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
                        f"crop={width}:{height},setsar=1,fps={fps:.3f}[bg]")
         filters.append(f"[{last}]{effects.chroma(e)}[keyed]")
-        filters.append("[bg][keyed]overlay=shortest=1[kb]")
+        filters.append(f"[bg][keyed]overlay=shortest=1{deep}[kb]")
         last, number = "kb", number + 1
     if e["pip_file"]:
         command += ["-i", e["pip_file"]]
@@ -341,7 +370,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         key = f",{effects.chroma(e)}" if e["key_color"] and not e["key_bg"] else ""
         filters.append(f"[{number}:v]setpts=PTS-STARTPTS,scale={max(2, width * e['pip_width'] // 100)}:-2,"
                        f"setsar=1{key}[pip]")
-        filters.append(f"[{last}][pip]overlay=x={x}:y={y}:eof_action=pass[pb]")
+        filters.append(f"[{last}][pip]overlay=x={x}:y={y}:eof_action=pass{deep}[pb]")
         last, number = "pb", number + 1
     overlays = []
     if e["text"] and settings.edits.get("text_image"):
@@ -355,14 +384,14 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         size = f"scale={max(2, width * percent // 100)}:-1," if percent else ""
         filters.append(f"[{number}:v]{size}format=rgba,colorchannelmixer=aa={opacity / 100}[o{number}]")
         when = f":enable='between(t,{begin},{end or total + 1})'" if begin or end else ""
-        filters.append(f"[{last}][o{number}]overlay=x={x}:y={y}{when}[m{number}]")
+        filters.append(f"[{last}][o{number}]overlay=x={x}:y={y}{when}{deep}[m{number}]")
         last = f"m{number}"
         number += 1
     if gif:
         filters.append(f"[{last}]fps=12,scale='min(480,iw)':-2:flags=lanczos,split[g1][g2];"
                        "[g1]palettegen[pal];[g2][pal]paletteuse[v]")
     else:
-        filters.append(f"[{last}]format=yuv420p[v]")
+        filters.append(f"[{last}]format={pixel}[v]")
     if replaced:
         command += ["-i", e["audio_file"]]
         filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},apad,"
@@ -449,6 +478,7 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
         raise ValueError("There is no audio to extract.")
     e = effects.clean_edits(settings.edits)
     total = sum(n / speed for _, _, n, speed in parts) / e["speed"]
+    quiet = muted_parts(clips)
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters = []
     for i, (info, start, length, speed) in enumerate(parts):
@@ -456,7 +486,8 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
         head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad," if info.has_audio \
             else "anullsrc=r=48000:cl=stereo,"
         faster = "".join(f"{step}," for step in effects.tempo(speed)) if info.has_audio else ""
-        filters.append(f"{head}{faster}apad,atrim=duration={length / speed:.3f}[a{i}]")
+        silence = "volume=0," if quiet[i] else ""
+        filters.append(f"{head}{faster}apad,{silence}atrim=duration={length / speed:.3f}[a{i}]")
     filters.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[ac]")
     filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[a]")
     codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]

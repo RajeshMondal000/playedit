@@ -72,6 +72,7 @@ class PreviewMixin:
             # Software filters need frames copied back from the hardware decoder.
             self.controller.set_property("hwdec", "auto-copy" if chain else "auto")
             self.controller.set_property("vf", f"lavfi=[{chain}]" if chain else "")
+            self.controller.set_property("audio-delay", self.edits["audio_delay"])
         except PlaybackError:
             logging.warning("The preview cannot show these edits: %s", chain, exc_info=True)
         self.sync_preview_speed(self.timeline.position)
@@ -79,7 +80,15 @@ class PreviewMixin:
     def sync_preview_speed(self, position: float) -> None:
         if self.controller is None or not self.controller.is_loaded or not self.clip:
             return
-        speed = self.edits["speed"] * self.clip.fitted_speeds()[self.section_index(position)]
+        index = self.section_index(position)
+        muted = self.clip.fitted_muted()[index]
+        if muted != self._section_muted:
+            try:
+                self.controller.set_muted(self._muted or muted)
+                self._section_muted = muted
+            except PlaybackError:
+                logging.warning("The preview could not be muted", exc_info=True)
+        speed = self.edits["speed"] * self.clip.fitted_speeds()[index]
         if speed != self._preview_speed:
             try:
                 self.controller.set_property("speed", speed)
@@ -127,12 +136,12 @@ class PreviewMixin:
         self.time_label = QLabel()
         row.addWidget(self.time_label)
         row.addStretch(1)
-        self._muted = False
+        self._muted = self._section_muted = False
 
     def toggle_mute(self) -> None:
         if self.controller is not None:
             self._muted = not self._muted
-            self.controller.set_muted(self._muted)
+            self.controller.set_muted(self._muted or self._section_muted)
             self.mute_button.setIcon(icon("muted" if self._muted else "volume"))
 
     def on_paused(self, paused: bool) -> None:
@@ -159,6 +168,7 @@ class PreviewMixin:
             return
         self.controller.pause()
         self._preview_speed = None  # set again for the new file
+        self._section_muted = None
         self.apply_preview_effects()
         if self.clip:  # the very first frame is often blank (fade-in)
             try:
@@ -200,8 +210,8 @@ class PreviewMixin:
         if clip is None:
             return
         pieces, overall = clip.pieces(), self.edits["speed"]
-        done = sum(max(0.0, min(position, b) - a) / s for a, b, s in pieces) / overall
-        total = sum((b - a) / s for a, b, s in pieces) / overall
+        done = sum(max(0.0, min(position, b) - a) / s for a, b, s, *_ in pieces) / overall
+        total = sum((b - a) / s for a, b, s, *_ in pieces) / overall
         if not self.result.isSliderDown():
             self.result.setValue(int(done / total * 1000) if total else 0)
             self.result_label.setText(f"{clock(done)[:8]} / {clock(total)[:8]}")
@@ -239,10 +249,10 @@ class PreviewMixin:
             return
         self.preview.setChecked(True)
         pieces = self.clip.pieces()
-        lengths = [(b - a) / s / self.edits["speed"] for a, b, s in pieces]
+        lengths = [(b - a) / s / self.edits["speed"] for a, b, s, *_ in pieces]
         left = sum(lengths) * value / 1000
         self.result_label.setText(f"{clock(left)[:8]} / {clock(sum(lengths))[:8]}")
-        for (a, _, speed), length in zip(pieces, lengths):
+        for (a, _, speed, *_), length in zip(pieces, lengths):
             if left <= length:
                 self.seek(a + left * speed * self.edits["speed"])
                 return
