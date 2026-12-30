@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEasingCurve, QEvent, QProcess, QRect, QSize, QVariantAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
 from PySide6.QtWidgets import (QWidget, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMenu, QSizePolicy, QStyle,
+                               QListWidgetItem, QMenu, QStyle,
                                QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
 
@@ -216,17 +216,27 @@ class PlaylistPanel(QFrame):
         add_menu = QMenu(add)
         add_menu.addAction("Add files…").triggered.connect(self.add_files_requested)
         add_menu.addAction("Add folder…").triggered.connect(self.add_folder_requested)
+        add_menu.addSeparator()
+        add_menu.addAction("Playlist file…").triggered.connect(self.load_requested)
+        self.history_menu = add_menu.addMenu("Previous sessions")
         add.setMenu(add_menu)
 
         self.title = QLabel("Playlist")
         self.title.setStyleSheet("font-size: 12pt; font-weight: 700;")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self.title, 1)
+        more = tool("⋯", "Playlist options", header)
+        more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        more_menu = QMenu(more)
+        more_menu.addAction("Save playlist…").triggered.connect(self.save_requested)
+        more_menu.addAction("Clear").triggered.connect(self.clear_requested)
+        more.setMenu(more_menu)
+        more.setStyleSheet("QToolButton::menu-indicator { width: 0; }")
         close = tool("×", "Close playlist", header)
         close.clicked.connect(lambda _=False: self.close_requested.emit())
 
         options = QMenu(self.title)
-        options.addAction("Load playlist…").triggered.connect(self.load_requested)
+        options.addAction("Playlist file…").triggered.connect(self.load_requested)
         options.addAction("Save playlist…").triggered.connect(self.save_requested)
         options.addSeparator()
         options.addAction("Clear all", self.clear_requested)
@@ -248,15 +258,6 @@ class PlaylistPanel(QFrame):
         self.list.files_dropped.connect(self.files_dropped)
         self.list.delete_requested.connect(lambda row: self.remove_requested.emit([row]))
         layout.addWidget(self.list, 1)
-        footer = QHBoxLayout()
-        layout.addLayout(footer)
-        for text, tip, signal in (("Load", "Load a playlist", self.load_requested),
-                                  ("Save", "Save this playlist", self.save_requested),
-                                  ("Clear", "Remove every item", self.clear_requested)):
-            widget = tool(text, tip, footer)
-            widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-            widget.clicked.connect(lambda _=False, emit=signal.emit: emit())
-
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
         delete.activated.connect(self._remove_selected)

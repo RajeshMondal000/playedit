@@ -100,6 +100,22 @@ class VideoStage(VideoSurface):
     """Holds the video surface; refits it at once when the space changes."""
 
     fitter: StageFitter | None = None
+    picture: QWidget | None = None
+
+    def _on_picture(self, event) -> bool:
+        return self.picture is None or self.picture.geometry().contains(event.position().toPoint())
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if self._on_picture(event):
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._on_picture(event):
+            super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if self._on_picture(event):
+            super().mouseDoubleClickEvent(event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -181,6 +197,7 @@ class PlayerPage(QWidget):
         self.stage.setMinimumSize(400, 225)
         root.addWidget(self.stage, 1)
         self.stage.fitter = StageFitter(self.stage, self.video_surface, self._picture_size)
+        self.stage.picture = self.video_surface
         self.panel = PlaylistPanel()
         self.drawer = SlideDrawer(self.panel)
         root.addWidget(self.drawer)
@@ -326,10 +343,12 @@ class PlayerPage(QWidget):
         self.panel.play_requested.connect(lambda i: self._play_item(self.playlist.select(i)))
         self.panel.remove_requested.connect(self._remove_items)
         self.panel.reorder_requested.connect(self._reorder_items)
-        self.panel.files_dropped.connect(lambda paths: self.open_paths(paths, play=False))
+        self.panel.files_dropped.connect(self._enqueue)
         self.panel.add_files_requested.connect(self.add_files_dialog)
         self.panel.add_folder_requested.connect(self.add_folder_dialog)
-        self.panel.load_requested.connect(self.show_load_menu)
+        self.panel.load_requested.connect(self.load_playlist_dialog)
+        self.panel.history_menu.aboutToShow.connect(
+            lambda: self.fill_history_menu(self.panel.history_menu))
         self.panel.save_requested.connect(self.save_playlist_dialog)
         self.panel.clear_requested.connect(self._clear_playlist)
 
@@ -459,7 +478,7 @@ class PlayerPage(QWidget):
         self.open_paths(self._pick_files("Open media"))
 
     def add_files_dialog(self) -> None:
-        self.open_paths(self._pick_files("Add to playlist"), play=False)
+        self._enqueue(self._pick_files("Add to playlist"))
 
     def _pick_folder(self) -> list[str]:
         folder = QFileDialog.getExistingDirectory(self, "Choose a folder", self._start_dir())
@@ -469,12 +488,12 @@ class PlayerPage(QWidget):
         self.open_paths(self._pick_folder())
 
     def add_folder_dialog(self) -> None:
-        self.open_paths(self._pick_folder(), play=False)
+        self._enqueue(self._pick_folder())
 
     def load_playlist_dialog(self) -> None:
         path = QFileDialog.getOpenFileName(self, "Load playlist", self._start_dir(), PLAYLIST_FILTER)[0]
         if path:
-            self.open_paths([path], play=False)
+            self._enqueue([path])
 
     def save_playlist_dialog(self) -> None:
         path = QFileDialog.getSaveFileName(
@@ -507,6 +526,9 @@ class PlayerPage(QWidget):
         if play and added:
             self._failed.clear()
             self._play_item(self.playlist.select(self.playlist.items.index(added[0])))
+
+    def _enqueue(self, paths) -> None:
+        self.open_paths(paths, play=self.current_file is None)
 
     def load_media(self, file_path: str | Path) -> None:
         self.open_paths([file_path])
@@ -607,13 +629,6 @@ class PlayerPage(QWidget):
         """The entry whose video is loaded; Clear and Remove leave it alone."""
         item = self.playlist.current
         return item if item is not None and item.path == self.current_file else None
-
-    def show_load_menu(self) -> None:
-        menu = QMenu(self)
-        menu.addAction("Playlist file…", self.load_playlist_dialog)
-        self.fill_history_menu(menu.addMenu("Previous sessions"))
-        menu.exec(QCursor.pos())
-        menu.deleteLater()
 
     def _clear_playlist(self, *_, keep_current: bool = True) -> None:
         playing = self._playing_item() if keep_current else None

@@ -24,7 +24,10 @@ QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
 QTabBar::tab { background:transparent; color:#9daabd; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
 QTabBar::tab:selected { color:#ff8122; border-bottom:3px solid #ff8122; font-weight:700; }
-QTabBar::tab:hover:!selected { color:#e7edf5; background:#19263a; }
+QTabBar::tab:hover:!selected { color:#e7edf5; background:#19263a; border-radius:9px; }
+QListWidget { outline:0; }
+QListWidget::item { color:#e7edf5; background:transparent; border:1px solid transparent; }
+QListWidget::item:selected { color:#e7edf5; background:#19263a; border:1px solid #f47716; }
 QFrame#switch { background:#182438; border:1px solid #34445b; border-radius:22px; }
 QFrame#switch QPushButton { border:0; border-radius:17px; padding:8px 18px; font-weight:700; }
 QPushButton#green { background:#0caf86; color:#ffffff; }
@@ -60,7 +63,10 @@ QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
 QTabBar::tab { background:transparent; color:#637184; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
 QTabBar::tab:selected { color:#e96c10; border-bottom:3px solid #f47716; font-weight:700; }
-QTabBar::tab:hover:!selected { color:#263548; background:#e8edf3; }
+QTabBar::tab:hover:!selected { color:#263548; background:#e8edf3; border-radius:9px; }
+QListWidget { outline:0; }
+QListWidget::item { color:#1d2938; background:transparent; border:1px solid transparent; }
+QListWidget::item:selected { color:#1d2938; background:#e8edf3; border:1px solid #f47716; }
 QFrame#switch { background:#e5ebf2; border:1px solid #d2dbe6; border-radius:22px; }
 QFrame#switch QPushButton { border:0; border-radius:17px; padding:8px 18px; font-weight:700; }
 QPushButton#green { background:#0caf86; color:#ffffff; }

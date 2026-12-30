@@ -188,6 +188,7 @@ class MenusMixin:
         self.home_button = make("PlayEdit", self.show_home, "Home (Ctrl+H)", "brand")
         self.home_button.setIcon(QIcon(str(bundle_root() / "assets" / "logo.png")))
         self.home_button.setIconSize(QSize(28, 28))
+        make("⌂", self.show_home, "Home", "icon")
         line.addSpacing(6)
         self.back_button = make("Player", self.show_player, "", "accent")
         self.back_button.setIcon(icon("play"))
