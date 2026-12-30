@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 SLOTS = 10
+EXTENSION = ".playedit"
 
 
 def clean(project) -> dict | None:
@@ -75,3 +76,33 @@ def pick_slot(slots: list[dict | None], keep: int | None = None) -> int:
             return number
     return min((n for n in range(len(slots)) if n != keep),
                key=lambda n: (not slots[n].get("auto"), slots[n].get("stamp", 0)))
+
+
+def write_project(path: Path, project: dict) -> None:
+    """A portable project file: sources are also stored relative to it."""
+    path = Path(path)
+    clips = []
+    for clip in project["clips"]:
+        try:
+            relative = Path(os.path.relpath(clip["path"], path.parent)).as_posix()
+        except ValueError:  # another Windows drive
+            relative = None
+        clips.append({**clip, "relative": relative})
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps({**project, "version": 1, "clips": clips}, indent=1),
+                         encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def read_project(path: Path) -> dict | None:
+    path = Path(path)
+    try:
+        project = clean(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+    for clip in project["clips"] if project else ():
+        relative = clip.pop("relative", None)
+        if isinstance(relative, str) and not Path(clip["path"]).is_file() \
+                and (path.parent / relative).is_file():
+            clip["path"] = os.path.normpath(path.parent / relative)
+    return project

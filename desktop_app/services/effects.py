@@ -1,0 +1,152 @@
+"""Export edits (effects, crop, audio, subtitles, overlays) as FFmpeg filters. No Qt."""
+from __future__ import annotations
+
+import re
+import subprocess
+from functools import lru_cache
+
+from desktop_app.runtime import find_tool
+
+DEFAULTS = {
+    "speed": 1.0, "encoder": "",
+    "brightness": 0, "contrast": 100, "saturation": 100, "gamma": 100, "blur": 0, "sharpen": 0,
+    "grayscale": False, "vignette": False,
+    "rotate": 0, "flip_h": False, "flip_v": False,
+    "crop_left": 0, "crop_top": 0, "crop_right": 0, "crop_bottom": 0,
+    "aspect": "", "size": "", "out_w": 0, "out_h": 0, "fit": "pad",
+    "volume": 100, "mute": False, "normalize": False, "fade_in": 0.0, "fade_out": 0.0,
+    "audio_file": "",
+    "subs": "", "sub_track": 0, "sub_file": "",
+    "text": "", "text_pos": "bottom", "text_size": 7, "text_from": 0.0, "text_to": 0.0,
+    "image": "", "image_pos": "top_right", "image_width": 15, "image_opacity": 100,
+    "cover": False, "cover_at": 0.0,
+}
+POSITIONS = {
+    "top_left": ("W*0.03", "H*0.03"), "top": ("(W-w)/2", "H*0.04"),
+    "top_right": ("W-w-W*0.03", "H*0.03"), "center": ("(W-w)/2", "(H-h)/2"),
+    "bottom_left": ("W*0.03", "H-h-H*0.03"), "bottom": ("(W-w)/2", "H-h-H*0.06"),
+    "bottom_right": ("W-w-W*0.03", "H-h-H*0.03"),
+}
+HARDWARE = ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf")
+
+
+def clean_edits(data) -> dict:
+    """Defaults, overridden by the values of the right type in ``data``."""
+    result = dict(DEFAULTS)
+    for key, value in (data.items() if isinstance(data, dict) else ()):
+        default = DEFAULTS.get(key)
+        if default is None:
+            continue
+        if isinstance(default, float) and type(value) is int:
+            value = float(value)
+        if type(value) is type(default):
+            result[key] = value
+    if not 0.25 <= result["speed"] <= 4:
+        result["speed"] = 1.0
+    return result
+
+
+def changed(edits: dict) -> list[str]:
+    return [k for k, v in clean_edits(edits).items() if v != DEFAULTS[k]]
+
+
+def escape(path) -> str:
+    """A file name as a filter option inside -filter_complex (two escaping levels)."""
+    text = re.sub(r"([\\':])", r"\\\1", str(path).replace("\\", "/"))
+    return re.sub(r"([\\'\[\],;])", r"\\\1", text)
+
+
+def geometry(e: dict, width: int, height: int, chosen_height: int) -> tuple[int, int]:
+    w, h = (height, width) if e["rotate"] in (90, 270) else (width, height)
+    w *= max(0.1, 1 - (e["crop_left"] + e["crop_right"]) / 100)
+    h *= max(0.1, 1 - (e["crop_top"] + e["crop_bottom"]) / 100)
+    if e["aspect"]:
+        across, down = map(int, e["aspect"].split(":"))
+        w, h = (h * across / down, h) if w / h > across / down else (w, w * down / across)
+    if e["out_w"] and e["out_h"]:
+        w, h = e["out_w"], e["out_h"]
+    elif e["size"]:
+        w, h = map(int, e["size"].split("x"))
+    else:
+        tall = chosen_height or int(h)
+        tall -= tall % 2
+        w, h = w * tall / h, tall
+    return max(16, round(w / 2) * 2), max(16, int(h) // 2 * 2)
+
+
+def shape(e: dict) -> list[str]:
+    """Rotate, flip and crop: applied to each source before it is resized."""
+    out = {90: ["transpose=1"], 180: ["hflip", "vflip"], 270: ["transpose=2"]}.get(e["rotate"], [])
+    out += ["hflip"] * e["flip_h"] + ["vflip"] * e["flip_v"]
+    left, top, right, bottom = (e[f"crop_{s}"] / 100 for s in ("left", "top", "right", "bottom"))
+    if left or top or right or bottom:
+        out.append(f"crop=iw*{max(0.1, 1 - left - right):.3f}:ih*{max(0.1, 1 - top - bottom):.3f}"
+                   f":iw*{left:.3f}:ih*{top:.3f}")
+    if e["aspect"]:
+        ratio = e["aspect"].replace(":", "/")
+        out.append(f"crop='min(iw,ih*{ratio})':'min(ih,iw/({ratio}))'")
+    return out
+
+
+def resize(e: dict, w: int, h: int) -> str:
+    if e["fit"] == "fill":
+        return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"
+
+
+def picture(e: dict, fps: float) -> list[str]:
+    out = [f"setpts=PTS/{e['speed']}", f"fps={fps:.3f}"] if e["speed"] != 1 else []
+    if any(e[k] != DEFAULTS[k] for k in ("brightness", "contrast", "saturation", "gamma")):
+        out.append(f"eq=brightness={e['brightness'] / 200}:contrast={e['contrast'] / 100}:"
+                   f"saturation={e['saturation'] / 100}:gamma={max(0.1, e['gamma'] / 100)}")
+    if e["blur"]:
+        out.append(f"gblur=sigma={e['blur']}")
+    if e["sharpen"]:
+        out.append(f"unsharp=5:5:{e['sharpen'] / 50}")
+    out += ["hue=s=0"] * e["grayscale"] + ["vignette"] * e["vignette"]
+    return out
+
+
+def sound(e: dict, seconds: float, speed: float | None = None) -> list[str]:
+    speed = e["speed"] if speed is None else speed
+    out = []
+    while speed < 0.5:
+        out.append("atempo=0.5")
+        speed /= 0.5
+    if speed != 1:
+        out.append(f"atempo={speed}")
+    if e["volume"] != 100:
+        out.append(f"volume={e['volume'] / 100}")
+    if e["normalize"]:
+        out += ["loudnorm", "aresample=48000"]
+    if e["fade_in"]:
+        out.append(f"afade=t=in:d={e['fade_in']}")
+    if e["fade_out"]:
+        out.append(f"afade=t=out:st={max(0, seconds - e['fade_out']):.3f}:d={e['fade_out']}")
+    return out
+
+
+def quality_args(encoder: str, value: int) -> list[str]:
+    if encoder.endswith("nvenc"):
+        return ["-rc", "vbr", "-cq", str(value), "-b:v", "0"]
+    if encoder.endswith("qsv"):
+        return ["-global_quality", str(value)]
+    return ["-rc", "cqp", "-qp_i", str(value), "-qp_p", str(value)]
+
+
+@lru_cache(maxsize=1)
+def hardware_encoders() -> tuple[str, ...]:
+    """Encoders that really work here: each one encodes a few blank frames."""
+    ffmpeg = find_tool("ffmpeg")
+
+    def works(name):
+        try:
+            return subprocess.run(
+                [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.2", "-c:v", name,
+                 "-pix_fmt", "yuv420p", "-f", "null", "-"], stdin=subprocess.DEVNULL,
+                capture_output=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    return tuple(n for n in HARDWARE if ffmpeg and works(n))

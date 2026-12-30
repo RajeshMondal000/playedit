@@ -7,9 +7,10 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QMessageBox)
+    QFileDialog, QMessageBox)
 
-from desktop_app.services.projects import load_slots, pick_slot, save_slot
+from desktop_app.services.projects import (
+    EXTENSION, load_slots, pick_slot, read_project, save_slot, write_project)
 from desktop_app.widgets.project_dialog import ProjectDialog
 
 
@@ -72,7 +73,7 @@ class ProjectsMixin:
             "subtitles": self.keep_subs.isChecked(),
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
-            "split": self.split.isChecked(),
+            "split": self.split.isChecked(), "edits": self.edits,
             "clips": [entry for _, entry in entries]}
 
     def save_project(self, slot: int) -> None:
@@ -115,9 +116,57 @@ class ProjectsMixin:
                 self._saved_state = self.project_state(self.project_data())
 
     def load_project(self, slot: int) -> None:
-        project = load_slots(self.project_file)[slot]
+        self.open_project(load_slots(self.project_file)[slot], slot)
+
+    def save_as(self) -> None:
+        if not self.clips or self._after_load:
+            return
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, "Save project as", str(Path(self.clips[0].info.path).with_suffix(EXTENSION)),
+            f"PlayEdit project (*{EXTENSION})")
+        if not chosen:
+            return
+        target = Path(chosen)
+        if target.suffix.lower() != EXTENSION:
+            target = target.with_name(target.name + EXTENSION)
+        try:
+            write_project(target, self.project_data())
+        except OSError as exc:
+            QMessageBox.warning(self, "Could not save project", str(exc))
+
+    def open_file(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(
+            self, "Open project", "", f"PlayEdit project (*{EXTENSION})")
+        if not chosen:
+            return
+        if project := read_project(Path(chosen)):
+            self.open_project(project, None)
+        else:
+            QMessageBox.warning(self, "Open project", "That project file could not be read.")
+
+    def relink(self, project: dict) -> None:
+        """Ask where moved or renamed videos are now; one answer can find their neighbours."""
+        folders: list[Path] = []
+        for clip in project["clips"]:
+            old = Path(clip["path"])
+            if old.is_file():
+                continue
+            found = next((f / old.name for f in folders if (f / old.name).is_file()), None)
+            if found is None:
+                if QMessageBox.question(self, "Missing video", f"{old}\n\nLocate it?") \
+                        != QMessageBox.StandardButton.Yes:
+                    continue
+                chosen = QFileDialog.getOpenFileName(self, f"Locate {old.name}")[0]
+                if not chosen:
+                    continue
+                found = Path(chosen)
+                folders.append(found.parent)
+            clip["path"] = str(found)
+
+    def open_project(self, project: dict | None, slot: int | None) -> None:
         if not project or self._process is not None:
             return
+        self.relink(project)
         self.autosave(keep=slot)  # the clips being replaced stay recoverable
         self.cancel_loading()
         self._slot = None
@@ -154,6 +203,7 @@ class ProjectsMixin:
         for box, key in ((self.all_audio, "all_audio"), (self.surround, "surround"),
                          (self.keep_subs, "subtitles")):
             box.setChecked(bool(project.get(key)))
+        self.set_edits(project.get("edits"))
         self._applying = False
         self.sync_options()
         if self.clips:
@@ -161,7 +211,7 @@ class ProjectsMixin:
             self.list.setCurrentRow(-1)
             self.list.setCurrentRow(min(project.get("current", 0), len(self.clips) - 1))
         self._slot = slot
-        self.project_button.setText(f"Project {slot + 1} ▾")
+        self.project_button.setText("Projects ▾" if slot is None else f"Project {slot + 1} ▾")
         loaded = {str(c.info.path) for c in self.clips}
         missing = [p for p in saved if p not in loaded]  # also files that failed to open
         if missing:

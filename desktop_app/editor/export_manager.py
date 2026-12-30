@@ -9,8 +9,12 @@ from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import (
     QFileDialog, QMessageBox)
 
-from desktop_app.services.export import (Settings, build_command)
+from desktop_app.services import effects
+from desktop_app.services.export import (
+    AUDIO_OUTPUTS, Settings, build_command, extract_audio_command)
 from desktop_app.editor.models import Clip
+from desktop_app.widgets.edit_dialog import EditDialog, render_text
+from desktop_app.widgets.queue_dialog import QueueDialog
 
 
 class ExportMixin:
@@ -31,7 +35,40 @@ class ExportMixin:
         return Settings(video, audio, crf, height, kbps or clip.info.audio_kbps, value,
                         "crf" if mode == "quality" else mode, self.fps.currentData(),
                         self.all_audio.isChecked(), self.surround.isChecked(),
-                        self.keep_subs.isChecked())
+                        self.keep_subs.isChecked(), dict(self.edits))
+
+    def show_edits(self) -> None:
+        dialog = EditDialog(self, self.edits)
+        if dialog.exec():
+            self.set_edits(dialog.values())
+        dialog.deleteLater()
+
+    def set_edits(self, edits) -> None:
+        self.edits = effects.clean_edits(edits)
+        count = len(effects.changed(self.edits))
+        self.edits_button.setText(f"Edits ({count})…" if count else "Edits…")
+
+    def show_queue(self) -> None:
+        dialog = QueueDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def export_gif(self) -> None:
+        if self.clip and (target := self.ask_output(self.clip, "clip", "gif")):
+            self.start([([self.clip], target)])
+
+    def extract_audio(self) -> None:
+        if not self.clip:
+            return
+        source = Path(self.clip.info.path)
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, "Extract audio", str(source.with_suffix(".mp3")),
+            "Audio (*.mp3 *.m4a *.wav *.flac)")
+        if chosen:
+            target = Path(chosen)
+            if target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
+                target = target.with_name(f"{target.name}.mp3")
+            self.start([([self.clip], target)])
 
     def process(self) -> None:
         if not self.clip:
@@ -44,8 +81,8 @@ class ExportMixin:
         else:
             self.export_one()
 
-    def ask_output(self, clip: Clip, suffix: str) -> Path | None:
-        source, ext = Path(clip.info.path), self.container.currentData()
+    def ask_output(self, clip: Clip, suffix: str, ext: str = "") -> Path | None:
+        source, ext = Path(clip.info.path), ext or self.container.currentData()
         chosen, _ = QFileDialog.getSaveFileName(
             self, "Export video", str(source.with_name(f"{source.stem}_{suffix}.{ext}")),
             f"Video (*.{ext})")
@@ -103,8 +140,7 @@ class ExportMixin:
         self.start(jobs)
 
     def start(self, jobs) -> None:
-        if self._process is not None:
-            return
+        """Run the jobs, or add them to the queue when an export is already running."""
         for clips, _ in jobs:
             for c in clips:
                 unselected = c.mode == "keep" and c.markers and not any(c.selected)
@@ -117,11 +153,26 @@ class ExportMixin:
         if any(target.resolve() in sources for _, target in jobs):
             QMessageBox.warning(self, "Choose another name", "Source videos are never overwritten.")
             return
-        self._jobs = [([(c.info, c.segments()) for c in clips], self.settings(clips[0]), target)
-                      for clips, target in jobs]
-        self._count, self._done = len(self._jobs), []
+        busy = self._process is not None
+        active = {t.resolve() for _, _, t in self._jobs} | ({self._target.resolve()} if busy else set())
+        if any(target.resolve() in active for _, target in jobs):
+            QMessageBox.warning(self, "Already queued", "That output file is already in the queue.")
+            return
+        if not busy:
+            self._jobs, self._done, self.queue_status = [], [], {}
+        for clips, target in jobs:
+            settings = self.settings(clips[0])
+            text = effects.clean_edits(settings.edits)
+            if text["text"] and target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
+                first = clips[0].info
+                width, height = effects.geometry(text, first.width, first.height, settings.height)
+                settings.edits["text_image"] = render_text(text["text"], width, height, text["text_size"])
+            self._jobs.append(([(c.info, list(c.segments())) for c in clips], settings, target))
+            self.queue_status[target] = "Waiting"
+        self._count = len(self.queue_status)
         self.set_busy(True)
-        self.next_job()
+        if not busy:
+            self.next_job()
 
     def next_job(self) -> None:
         if not self._jobs:
@@ -129,8 +180,11 @@ class ExportMixin:
             return
         clips, settings, self._target = self._jobs.pop(0)
         self._part = self._target.with_name(f"{self._target.stem}.part{self._target.suffix}")
+        build = extract_audio_command \
+            if self._target.suffix.lower().lstrip(".") in AUDIO_OUTPUTS else build_command
+        self.queue_status[self._target] = "Exporting"
         try:
-            command, self._total = build_command(clips, settings, self._part)
+            command, self._total = build(clips, settings, self._part)
         except Exception as exc:
             self.fail(str(exc))
             return
@@ -141,7 +195,7 @@ class ExportMixin:
         process.finished.connect(self.job_finished)
         process.errorOccurred.connect(self.job_error)
         self.progress.setValue(0)
-        self.progress.setFormat(f"{len(self._done) + 1}/{self._count}  %p%")
+        self.progress.setFormat(f"{self._count - len(self._jobs)}/{self._count}  %p%")
         process.start(command[0], command[1:])
 
     def read_progress(self) -> None:
@@ -164,6 +218,7 @@ class ExportMixin:
     def job_error(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
             self._process = None
+            self._jobs = []
             self.fail("FFmpeg could not be started.")
 
     def job_finished(self, code: int, status) -> None:
@@ -178,6 +233,7 @@ class ExportMixin:
             return
         Path(f"{self._part}.txt").unlink(missing_ok=True)
         self._done.append(self._target)
+        self.queue_status[self._target] = "Done"
         if self.clip:
             self.refresh(f"{self._target.stat().st_size / 1048576:.1f} MB")
         self.next_job()
@@ -202,18 +258,33 @@ class ExportMixin:
 
     def fail(self, message: str) -> None:
         self.remove_partial()
-        self._jobs = []
-        self.set_busy(False)
-        QMessageBox.warning(self, "Export failed", message)
+        self.queue_status[self._target] = "Failed"
+        QMessageBox.warning(self, "Export failed", f"{self._target.name}\n\n{message}")
+        self.next_job()  # one bad job does not stop the queue
 
     def finish(self) -> None:
         self.set_busy(False)
         self.progress.setValue(100)
-        if self._count > 1:
+        if not self._done:
+            self.progress.setValue(0)
+        elif self._count > 1:
             QMessageBox.information(self, "Export finished", f"{len(self._done)} files exported.")
         elif QMessageBox.question(self, "Export finished", "Open it in the Player?") \
                 == QMessageBox.StandardButton.Yes:
             self.open_in_player.emit(str(self._done[0]))
+
+    def cancel_job(self, target: Path) -> None:
+        if self._process is not None and target == self._target:
+            waiting, self._jobs = self._jobs, []
+            self.cancel()
+            self.queue_status[target] = "Cancelled"
+            self._jobs = waiting
+            if waiting:
+                self.set_busy(True)
+                self.next_job()
+        elif any(job[2] == target for job in self._jobs):
+            self._jobs = [job for job in self._jobs if job[2] != target]
+            self.queue_status[target] = "Cancelled"
 
     def cancel(self) -> None:
         process, self._process = self._process, None
@@ -224,11 +295,11 @@ class ExportMixin:
         if not process.waitForFinished(5000):
             logging.warning("FFmpeg did not exit after being killed")
         self.remove_partial()
+        for target in [self._target, *(job[2] for job in self._jobs)]:
+            self.queue_status[target] = "Cancelled"
         self._jobs = []
         self.set_busy(False)
         self.progress.setValue(0)
 
     def set_busy(self, busy: bool) -> None:
-        for widget in self.export_buttons:
-            widget.setEnabled(not busy)
         self.cancel_button.setEnabled(busy)

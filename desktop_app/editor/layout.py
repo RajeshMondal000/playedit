@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QWidget)
 
+from desktop_app.services.effects import DEFAULTS
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.runtime import data_dir
 from desktop_app.widgets.option_group import OptionGroup
@@ -96,6 +97,9 @@ class LayoutMixin:
         projects = QMenu(self.project_button)
         projects.addAction("📂  Load").triggered.connect(lambda _=False: self.show_projects(False))
         save_action = projects.addAction("💾  Save")
+        projects.addSeparator()
+        projects.addAction("Open project file…").triggered.connect(lambda _=False: self.open_file())
+        projects.addAction("Save As…").triggered.connect(lambda _=False: self.save_as())
         save_action.triggered.connect(lambda _=False: self.show_projects(True))
         projects.aboutToShow.connect(lambda: save_action.setEnabled(bool(self.clips)))
         self.project_button.setMenu(projects)
@@ -309,6 +313,17 @@ class LayoutMixin:
         for layout in (mode_tab, video_tab, audio_tab, compression_tab):
             layout.addStretch(1)
         self.export_buttons = [button("Process Video", self.process, right)]
+        extras = QHBoxLayout()
+        right.addLayout(extras)
+        self.edits = dict(DEFAULTS)
+        self.queue_status: dict = {}
+        self.edits_button = button("Edits…", self.show_edits, extras, "plain")
+        more = button("More ▾", lambda: None, extras, "plain")
+        menu = QMenu(more)
+        menu.addAction("Export queue…").triggered.connect(lambda _=False: self.show_queue())
+        menu.addAction("Export GIF…").triggered.connect(lambda _=False: self.export_gif())
+        menu.addAction("Extract audio…").triggered.connect(lambda _=False: self.extract_audio())
+        more.setMenu(menu)
         self.progress = QProgressBar()
         right.addWidget(self.progress)
         self.cancel_button = button("Cancel", self.cancel, right, "plain")

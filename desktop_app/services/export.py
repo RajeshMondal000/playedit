@@ -6,10 +6,11 @@ import math
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from desktop_app.runtime import find_tool
+from desktop_app.services import effects
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -112,6 +113,7 @@ class Settings:
     all_audio: bool = False  # keep every audio track (re-encode; Copy always does)
     surround: bool = False   # keep 5.1 / 7.1 instead of mixing down to stereo
     subtitles: bool = False  # Copy mode into MKV only
+    edits: dict = field(default_factory=dict)  # see services/effects.py
 
 
 def _tool(name: str) -> str:
@@ -209,7 +211,11 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         raise ValueError("Everything is cut out. Nothing to export.")
     first = parts[0][0]
     container = Path(output).suffix.lower().lstrip(".")
-    if settings.mode == "copy":  # no re-encode: cuts land on keyframes
+    e = effects.clean_edits(settings.edits)
+    gif = container == "gif"
+    if settings.mode == "copy" and not gif:  # no re-encode: cuts land on keyframes
+        if effects.changed(e):
+            raise ValueError("Edits need re-encoding. Choose Quality, Size or CRF instead of Copy.")
         if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
             raise ValueError("These videos differ in size, frame rate, codec or audio, so they cannot "
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
@@ -223,18 +229,25 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                  "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:v:0",
                  "-map", "0:a?", *(["-map", "0:s?"] if settings.subtitles and container == "mkv" else []),
                  "-c", "copy", str(output)], sum(n for _, _, n in parts))
-    height = settings.height or first.height
-    height -= height % 2
-    width = round(first.width * height / first.height / 2) * 2
-    total = sum(length for _, _, length in parts)
-    audio = any(info.has_audio for info, _, _ in parts)
+    width, height = effects.geometry(e, first.width, first.height, settings.height)
+    source_seconds = sum(length for _, _, length in parts)
+    total = source_seconds / e["speed"]
+    replaced = bool(e["audio_file"]) and not e["mute"] and not gif
+    audio = not (gif or e["mute"]) and (replaced or any(i.has_audio for i, _, _ in parts))
+    if e["subs"] == "copy" and not (len(parts) == 1 and e["speed"] == 1 and parts[0][1] < 0.05
+                                    and parts[0][2] >= first.duration - 0.05
+                                    and container in ("mkv", "mp4", "mov")):
+        raise ValueError("Copying subtitles while re-encoding needs one uncut video at normal speed "
+                         "in MKV, MP4 or MOV. Burn them in, or use Copy mode with MKV.")
+    if e["subs"] == "burn" and e["sub_file"] and len({i.path for i, _, _ in parts}) > 1:
+        raise ValueError("A subtitle file can only be burned into a single video.")
     webm = container == "webm"
     video, sound = settings.video_codec, settings.audio_codec
     if webm:
         video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
         sound = sound if sound in ("libopus", "libvorbis") else "libopus"
     counts = [max(len(i.channels), int(i.has_audio)) for i, _, _ in parts]
-    tracks = (max(counts) if settings.all_audio else 1) if audio else 0
+    tracks = (max(counts) if settings.all_audio and not replaced else 1) if audio else 0
     most = max((c for i, _, _ in parts for c in i.channels), default=2)
     layout = "stereo"
     if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
@@ -244,24 +257,80 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     filters, pads = [], ""
     for i, (info, start, length) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
-        filters.append(
-            f"[{i}:v:0]scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih,setsar=1,"
-            f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.3f},"
-            f"format=yuv420p[v{i}]")
+        chain = ["scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih", "setsar=1"]
+        if e["subs"] == "burn":  # shift to source time so the cues line up
+            burn = (f"filename={effects.escape(e['sub_file'])}" if e["sub_file"] else
+                    f"filename={effects.escape(Path(info.path).resolve())}"
+                    f":si={max(0, e['sub_track'] - 1)}")
+            chain += [f"setpts=PTS+{start:.3f}/TB", f"subtitles={burn}", "setpts=PTS-STARTPTS"]
+        chain += [*effects.shape(e), effects.resize(e, width, height), "setsar=1",
+                  f"fps={fps:.3f}", "format=yuv420p"]
+        filters.append(f"[{i}:v:0]{','.join(chain)}[v{i}]")
         pads += f"[v{i}]"
-        for t in range(tracks):  # a clip without this track contributes silence
+        for t in range(0 if replaced else tracks):  # a missing track contributes silence
             source = (f"[{i}:a:{t}]aresample=48000,aformat=channel_layouts={layout},apad,"
                       if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
             filters.append(f"{source}atrim=duration={length:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
-    outputs = "".join(f"[a{t}]" for t in range(tracks))
-    filters.append(f"{pads}concat=n={len(parts)}:v=1:a={tracks}[v]{outputs}")
+    joined = 0 if replaced else tracks
+    filters.append(f"{pads}concat=n={len(parts)}:v=1:a={joined}[vc]"
+                   + "".join(f"[ac{t}]" for t in range(joined)))
+    number = len(parts)  # index of the next extra input
+    last = "vc"
+    steps = effects.picture(e, fps)
+    if steps:
+        filters.append(f"[{last}]{','.join(steps)}[fx]")
+        last = "fx"
+    overlays = []
+    if e["text"] and settings.edits.get("text_image"):
+        overlays.append((settings.edits["text_image"], e["text_pos"], None, 100,
+                         e["text_from"], e["text_to"]))
+    if e["image"]:
+        overlays.append((e["image"], e["image_pos"], e["image_width"], e["image_opacity"], 0, 0))
+    for path, position, percent, opacity, begin, end in overlays:
+        command += ["-i", str(path)]
+        x, y = effects.POSITIONS.get(position, effects.POSITIONS["center"])
+        size = f"scale={max(2, width * percent // 100)}:-1," if percent else ""
+        filters.append(f"[{number}:v]{size}format=rgba,colorchannelmixer=aa={opacity / 100}[o{number}]")
+        when = f":enable='between(t,{begin},{end or total + 1})'" if begin or end else ""
+        filters.append(f"[{last}][o{number}]overlay=x={x}:y={y}{when}[m{number}]")
+        last = f"m{number}"
+        number += 1
+    if gif:
+        filters.append(f"[{last}]fps=12,scale='min(480,iw)':-2:flags=lanczos,split[g1][g2];"
+                       "[g1]palettegen[pal];[g2][pal]paletteuse[v]")
+    else:
+        filters.append(f"[{last}]format=yuv420p[v]")
+    if replaced:
+        command += ["-i", e["audio_file"]]
+        filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},apad,"
+                       f"atrim=duration={total:.3f}[ac0]")
+        number += 1
+    for t in range(tracks):
+        steps = effects.sound(e, total, 1 if replaced else None) or ["anull"]
+        filters.append(f"[ac{t}]{','.join(steps)}[a{t}]")
+    if gif:
+        return command + ["-filter_complex", ";".join(filters), "-map", "[v]", str(output)], total
+    hardware = e["encoder"] if e["encoder"] in effects.HARDWARE else ""
+    if hardware:
+        if webm:
+            raise ValueError("WebM cannot hold H.264 or H.265. Choose MP4 or MKV.")
+        video = hardware
+    cover = e["cover"] and container in ("mp4", "mov")
+    if cover:
+        at = min(e["cover_at"], max(0, first.duration - 0.1))
+        command += ["-ss", f"{at:.3f}", "-i", first.path]
     bad = UNSUPPORTED.get(container, set()) & ({video, sound} if audio else {video})
     if bad:
         names = ", ".join(sorted(n.removeprefix("lib").removesuffix("_ks") for n in bad))
         raise ValueError(f"{container.upper()} cannot hold {names}. Choose MKV or another codec.")
     command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-c:v", video]
+    if cover:
+        command += ["-map", f"{number}:v:0", "-c:v:1", "png", "-frames:v:1", "1",
+                    "-disposition:v:1", "attached_pic"]
+    if e["subs"] == "copy":
+        track = f":{e['sub_track'] - 1}" if e["sub_track"] else ""
+        command += ["-map", f"0:s{track}?", "-c:s", "copy" if container == "mkv" else "mov_text"]
     if video == "prores_ks":
         command += ["-profile:v", "3", "-pix_fmt", "yuv422p10le"]
     elif video == "dnxhd":
@@ -273,6 +342,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             smallest = math.ceil((50 + spare) * total / 8192 * 10) / 10
             raise ValueError(f"Target size is too small for this length. Use at least {smallest} MB.")
         command += ["-b:v", f"{rate}k", "-maxrate", f"{rate}k", "-bufsize", f"{rate * 2}k"]
+    elif hardware:
+        command += effects.quality_args(video, settings.crf)
     else:
         command += ["-crf", str(max(4, settings.crf) if video == "libvpx" else settings.crf)]
         if video in ("libvpx", "libvpx-vp9", "libaom-av1"):
@@ -286,3 +357,28 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         if sound != "flac":
             command += ["-b:a", f"{settings.audio_kbps}k"]
     return command + [str(output)], total
+
+
+AUDIO_OUTPUTS = {"mp3": "libmp3lame", "m4a": "aac", "wav": "pcm_s16le", "flac": "flac"}
+
+
+def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str], float]:
+    """The first audio track of the kept sections, with the audio edits applied."""
+    parts = [(info, a, b - a) for info, segments in clips for a, b in segments]
+    if not any(info.has_audio for info, _, _ in parts):
+        raise ValueError("There is no audio to extract.")
+    e = effects.clean_edits(settings.edits)
+    total = sum(n for _, _, n in parts) / e["speed"]
+    command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
+    filters = []
+    for i, (info, start, length) in enumerate(parts):
+        command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
+        head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad," if info.has_audio \
+            else "anullsrc=r=48000:cl=stereo,"
+        filters.append(f"{head}atrim=duration={length:.3f}[a{i}]")
+    filters.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[ac]")
+    filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[a]")
+    codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]
+    rate = ["-b:a", f"{settings.audio_kbps}k"] if codec in ("libmp3lame", "aac") else []
+    return command + ["-filter_complex", ";".join(filters), "-map", "[a]", "-c:a", codec, *rate,
+                      str(output)], total

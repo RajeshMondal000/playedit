@@ -52,8 +52,9 @@ class ClipsMixin:
     def media_progress(self, done: int, total: int) -> None:
         self.loading.setText(f"Loading videos… {done} of {total}")
         self.loading_row.setVisible(done < total)
-        for widget in (*self.export_buttons, self.project_button):
-            widget.setEnabled(done == total and self._process is None)
+        for widget in self.export_buttons:  # during an export they add to the queue
+            widget.setEnabled(done == total)
+        self.project_button.setEnabled(done == total and self._process is None)
 
     def media_idle(self) -> None:
         errors, self._load_errors = self._load_errors, []
