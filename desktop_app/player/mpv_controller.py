@@ -6,11 +6,13 @@ on the thread that owns the controller (the Qt main thread).
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
+from desktop_app.services.media import URL, is_url
 from desktop_app.player.mpv_runtime import load_mpv_module, require_c_numeric_locale
 
 OBSERVED = ("time-pos", "duration", "pause", "mute", "eof-reached",
@@ -63,10 +65,17 @@ class LibMPVController(QObject):
                 wid=str(int(native_window_id)), osc=False,
                 input_default_bindings=False, input_vo_keyboard=False,
                 terminal="no", idle="yes", keep_open="yes", vo="gpu",
+                # Load subtitles named like the video, also from subtitle folders.
+                sub_auto="fuzzy",
+                sub_file_paths=os.pathsep.join(("sub", "subs", "Subs", "subtitles", "Subtitles")),
                 hwdec="auto", osd_level=0, msg_level="all=warn",
                 # Quicker snapshots: light PNG compression, 8-bit.
                 screenshot_png_compression=1, screenshot_high_bit_depth="no",
             )
+            try:  # external album art; older libmpv lacks the option
+                self._mpv.cover_art_auto = "fuzzy"
+            except Exception:
+                pass
             self._mpv.register_event_callback(self._on_event)
             for name in OBSERVED:
                 self._mpv.observe_property(name, self._on_property)
@@ -183,7 +192,8 @@ class LibMPVController(QObject):
 
     # --- commands ---
     def open(self, file_path: str | Path) -> None:
-        path = Path(file_path).expanduser().resolve()
+        path = URL(str(file_path).strip()) if is_url(file_path) \
+            else Path(file_path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f"Media file does not exist: {path}")
 

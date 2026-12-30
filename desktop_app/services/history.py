@@ -5,12 +5,15 @@ import logging
 from datetime import datetime
 from pathlib import Path
 
+from desktop_app.services.media import URL, is_url
+
 KEEP = 30
 
 
 def _entries(path: Path) -> list[Path]:
     lines = path.read_text(encoding="utf-8-sig").splitlines()
-    return [path.parent / line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    return [URL(line.strip()) if is_url(line) else path.parent / line.strip()
+            for line in lines if line.strip() and not line.startswith("#")]
 
 
 class History:

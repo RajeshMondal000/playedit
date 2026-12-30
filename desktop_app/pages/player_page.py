@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop_app.playlist.service import AUDIO_EXT
+from desktop_app.services.media import URL, is_url, nearby_subtitles, source
 from desktop_app.styles import color
 from desktop_app.services.history import History
 from desktop_app.widgets.hover_preview import HoverPreview
@@ -45,7 +47,7 @@ from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.playlist.service import PLAYLIST_EXT, Item, PlaylistService, scan_folder
 from desktop_app.services.audio import AudioService
 from desktop_app.services.base import load_settings, save_settings
-from desktop_app.services.subtitles import SubtitleService
+from desktop_app.services.subtitles import FORMATS, SubtitleService
 from desktop_app.services.video import VideoService
 from desktop_app.widgets.settings_dialog import SettingsDialog
 from desktop_app.widgets.playlist_panel import PlaylistPanel, SlideDrawer, dropped_paths, format_time
@@ -145,6 +147,9 @@ class PlayerPage(QWidget):
     exit_fullscreen_requested = Signal()
     preferences_changed = Signal()
     screenshot_done = Signal(object, str)  # file, error text ("" when saved)
+
+    mini_requested = Signal()
+    mini = False
 
     def __init__(self, parent: QWidget | None = None, state_file: Path | None = None) -> None:
         super().__init__(parent)
@@ -511,13 +516,24 @@ class PlayerPage(QWidget):
 
     # --- opening and playlist ---
     def _start_dir(self) -> str:
-        return str(self.current_file.parent if self.current_file else Path.home())
+        local = self.current_file and not isinstance(self.current_file, URL)
+        return str(self.current_file.parent if local else Path.home())
 
     def _pick_files(self, title: str) -> list[str]:
         return QFileDialog.getOpenFileNames(self, title, self._start_dir(), MEDIA_FILTER)[0]
 
     def open_media_dialog(self) -> None:
         self.open_paths(self._pick_files("Open media"))
+
+    def open_network_stream(self) -> None:
+        text, ok = QInputDialog.getText(self, "Open network stream",
+                                        "Address (HTTP, HLS, DASH, RTSP, RTMP):")
+        if not ok or not text.strip():
+            return
+        if not is_url(text):
+            QMessageBox.warning(self, "Open network stream", "That is not a supported address.")
+            return
+        self.open_paths([text.strip()])
 
     def add_files_dialog(self) -> None:
         self._enqueue(self._pick_files("Add to playlist"))
@@ -550,12 +566,15 @@ class PlayerPage(QWidget):
         """Add files, folders or playlists; optionally play the first new entry."""
         added: list[Item] = []
         paths = list(paths)
-        if any(Path(p).is_dir() or Path(p).suffix.lower() in PLAYLIST_EXT for p in paths):
+        if any(not is_url(p) and (Path(p).is_dir() or Path(p).suffix.lower() in PLAYLIST_EXT)
+               for p in paths):
             self.history.add(self.playlist)
             self._clear_playlist(keep_current=False)
         try:
-            for path in map(Path, paths):
-                if path.is_dir():
+            for path in map(source, paths):
+                if isinstance(path, URL):
+                    added += self.playlist.add([path])
+                elif path.is_dir():
                     added += self.playlist.add(scan_folder(path))
                 elif path.suffix.lower() in PLAYLIST_EXT:
                     added += self.playlist.load(path)
@@ -589,9 +608,10 @@ class PlayerPage(QWidget):
         start = self._choose_start(item, ask)
         self.tracker.end()  # save the outgoing file first
         self._start_at = start
+        self._remember_audio_delay()
         self.current_file = item.path
         self.file_label.setText(item.name)
-        self.file_label.setToolTip(str(item.path))
+        self.file_label.setToolTip(item.name if isinstance(item.path, URL) else str(item.path))
         self.position_label.setText("00:00:00")
         self.duration_label.setText("00:00:00")
         self.seek_slider.setValue(0)
@@ -599,6 +619,7 @@ class PlayerPage(QWidget):
         self._set_state("Loading")
         try:
             self.subtitles.prepare(item.path)
+            self.audio.set_delay(self.subtitles.memory(item.path)["adelay"])
             self.video.clear_loop()
             self.controller.open(item.path)
             self._set_media_controls_enabled(True)
@@ -608,7 +629,7 @@ class PlayerPage(QWidget):
 
     def _choose_start(self, item: Item, ask: bool) -> float:
         mode = self.preferences.get("resume")
-        if not ask or mode == "never":
+        if not ask or mode == "never" or isinstance(item.path, URL):
             return 0.0
         self.tracker.flush()
         point = self.tracker.resume_point(item.path, item.duration)
@@ -666,6 +687,8 @@ class PlayerPage(QWidget):
         item = next((i for i in self.playlist.items if i.path == self.current_file), None)
         if item is None or not item.duration or slider.width() <= 0:
             return None
+        if isinstance(item.path, URL):
+            return None
         return item.path, item.duration * x / slider.width(), item.duration
 
     def _playing_item(self):
@@ -705,7 +728,8 @@ class PlayerPage(QWidget):
 
     def _queue_probes(self, items: list[Item]) -> None:
         """Read durations with ffprobe (if installed), one file at a time."""
-        self._probe_queue += [i for i in items if i.duration is None and not i.missing]
+        self._probe_queue += [i for i in items if i.duration is None and not i.missing
+                              and not isinstance(i.path, URL)]
         self._probe_next()
 
     def _probe_next(self) -> None:
@@ -827,7 +851,7 @@ class PlayerPage(QWidget):
         media = self.current_file
         if media is None:
             return
-        paths = QFileDialog.getOpenFileNames(self, title, str(media.parent), file_filter)[0]
+        paths = QFileDialog.getOpenFileNames(self, title, self._start_dir(), file_filter)[0]
         errors = []
         for path in paths:
             if media != self.current_file:
@@ -880,7 +904,8 @@ class PlayerPage(QWidget):
         title, ok = QInputDialog.getText(self, "Add bookmark", "Name:",
                                          text=f"Bookmark at {format_time(position)}")
         if ok and title.strip():
-            saved = self.library.add_bookmark(media, position, title.strip())
+            note = QInputDialog.getMultiLineText(self, "Add bookmark", "Note (optional):")[0]
+            saved = self.library.add_bookmark(media, position, title.strip(), note.strip())
             self.status_label.setText("Bookmark saved" if saved else "Library unavailable")
 
     def open_bookmark(self, mark: Bookmark) -> None:
@@ -985,6 +1010,36 @@ class PlayerPage(QWidget):
         if self._need_media() and self.controller is not None:
             self.run("Chapter", self.controller.set_property, "chapter", number)
 
+    def _remember_audio_delay(self) -> None:
+        if self.current_file:
+            self.subtitles.memory(self.current_file)["adelay"] = self.audio.delay
+
+    def toggle_statistics(self) -> None:
+        """mpv's own overlay: FPS, dropped frames, decoder, bitrate, cache."""
+        if self._need_media() and self.controller is not None:
+            self.run("Statistics", self.controller.command,
+                     "script-binding", "stats/display-stats-toggle")
+
+    def show_stream_info(self) -> None:
+        if not self._need_media() or self.controller is None:
+            return
+        fields = (("codec", "Codec"), ("lang", "Language"), ("title", "Title"),
+                  ("demux-w", "Width"), ("demux-h", "Height"), ("demux-fps", "FPS"),
+                  ("demux-samplerate", "Sample rate"), ("demux-channel-count", "Channels"),
+                  ("demux-bitrate", "Bitrate"))
+        lines = [self.current_file.name]
+        for track in self.controller.get_property("track-list") or []:
+            mark = " (selected)" if track.get("selected") else ""
+            lines.append(f"\n{str(track.get('type')).title()} #{track.get('id')}{mark}")
+            lines += [f"    {label}: {track[key]}" for key, label in fields if track.get(key)]
+        QMessageBox.information(self, "Stream information", "\n".join(lines))
+
+    def set_mini(self, on: bool) -> None:
+        self.mini = on
+        self.drawer.set_open(not on and self.playlist_button.isChecked(), animate=False)
+        self.stage.setMinimumSize(*((240, 135) if on else (400, 225)))
+        self.setFocus()
+
     def remember_delay(self) -> None:
         if self.current_file:
             self.subtitles.remember_delay(self.current_file)
@@ -1055,6 +1110,27 @@ class PlayerPage(QWidget):
             parts.append("selected")
         return " · ".join(parts)
 
+    def _add_nearby_menu(self) -> None:
+        nearby = self.subtitle_menu.addMenu("Subtitles found nearby")
+
+        def fill():
+            nearby.clear()
+            media = self.current_file
+            found = [] if media is None or isinstance(media, URL) \
+                else nearby_subtitles(media, FORMATS)
+            for path in found:
+                nearby.addAction(path.name.replace("&", "&&")).triggered.connect(
+                    lambda _=False, p=path, m=media: self._attach_subtitle(m, p))
+            if not found:
+                nearby.addAction("None found").setEnabled(False)
+
+        nearby.aboutToShow.connect(fill)
+
+    def _attach_subtitle(self, media: Path, path: Path) -> None:
+        if media == self.current_file:
+            self.subtitles.off = False
+            self.run("Could not load subtitles", self.subtitles.add_file, media, path)
+
     def _build_empty_track_menus(self) -> None:
         self.video_menu.clear()
         self.video_menu.addAction("No video tracks loaded").setEnabled(False)
@@ -1067,6 +1143,7 @@ class PlayerPage(QWidget):
         self.subtitle_menu.addSeparator()
         external = self.subtitle_menu.addAction("Load external subtitle…")
         external.triggered.connect(self.open_external_subtitle)
+        self._add_nearby_menu()
 
     def _refresh_track_menus(self, tracks: list[dict[str, Any]]) -> None:
         self._build_empty_track_menus()
@@ -1101,6 +1178,7 @@ class PlayerPage(QWidget):
         self.subtitle_menu.addSeparator()
         external = self.subtitle_menu.addAction("Load external subtitle…")
         external.triggered.connect(self.open_external_subtitle)
+        self._add_nearby_menu()
 
     def _add_track_action(self, menu: QMenu, track: dict[str, Any], select) -> None:
         action = QAction(self._track_label(track), menu)
@@ -1131,6 +1209,11 @@ class PlayerPage(QWidget):
             self._start_at = 0.0
         self._set_media_controls_enabled(True)
         errors = self.subtitles.restore(media)
+        metadata = controller.get_property("metadata")
+        tags = {str(k).lower(): v for k, v in metadata.items()} if isinstance(metadata, dict) else {}
+        if getattr(media, "suffix", "").lower() in AUDIO_EXT and tags.get("title"):
+            self.file_label.setText(" – ".join(
+                str(tags[k]) for k in ("artist", "title", "album") if tags.get(k)))
         if errors:
             self.status_label.setToolTip("\n".join(errors))
 
@@ -1170,7 +1253,8 @@ class PlayerPage(QWidget):
     def _on_duration(self, duration: float) -> None:
         self.duration_label.setText(format_time(duration))
         item = self.playlist.current
-        if duration > 0 and item and item.path == self.current_file and item.duration != duration:
+        if duration > 0 and item and item.path == self.current_file and item.duration != duration \
+                and not isinstance(item.path, URL):
             item.duration = duration
             self._redraw.start(200)
 
@@ -1212,6 +1296,11 @@ class PlayerPage(QWidget):
             self._show_context_menu()
 
     def _video_pressed(self) -> None:
+        if self.mini:  # no title bar: drag the picture to move the window
+            handle = self.window().windowHandle()
+            if handle is not None:
+                handle.startSystemMove()
+            return
         if (self._hold or self._hold_timer.isActive() or self.current_file is None
                 or self.controller is None or not self.controller.is_loaded):
             return
@@ -1347,6 +1436,10 @@ class PlayerPage(QWidget):
         add(menu, "Preferences…", self.show_preferences)
         add(menu, "Fullscreen", self.fullscreen_requested.emit, self.window().isFullScreen())
         add(menu, "Open media…", self.open_media_dialog)
+        add(menu, "Open network stream…", self.open_network_stream)
+        add(menu, "Mini player", self.mini_requested.emit, self.mini)
+        add(menu, "Playback statistics", self.toggle_statistics)
+        add(menu, "Stream information…", self.show_stream_info)
         add(menu, "Show playlist", self.playlist_button.toggle, self.playlist_button.isChecked())
         add(menu, "Home", self.home_requested.emit)
         return menu
@@ -1415,6 +1508,7 @@ class PlayerPage(QWidget):
 
     def shutdown(self) -> None:
         self._shut_down = True
+        self._remember_audio_delay()
         self.badge.hide()
         self.toast.hide()
         self.panel.shutdown()

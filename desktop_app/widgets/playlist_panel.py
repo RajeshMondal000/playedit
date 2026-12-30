@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QProcess, QRect, QSize, QVariantAnimation, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPixmap, QShortcut
+from PySide6.QtWidgets import QLineEdit
 from PySide6.QtWidgets import (QWidget, QAbstractItemView, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMenu, QStyle,
                                QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
 
+from desktop_app.services.media import URL
 from desktop_app.widgets.theme_switch import MenuButton
 from desktop_app.styles import color
 
@@ -267,6 +269,12 @@ class PlaylistPanel(QFrame):
         self.list.reordered.connect(self.reorder_requested)
         self.list.files_dropped.connect(self.files_dropped)
         self.list.delete_requested.connect(lambda row: self.remove_requested.emit([row]))
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search: name, type, >10 or <5 (minutes)")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(lambda *_: self._filter())
+        self._meta: list[tuple[str, float]] = []
+        layout.addWidget(self.search)
         layout.addWidget(self.list, 1)
         delete = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.list)
         delete.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -277,15 +285,28 @@ class PlaylistPanel(QFrame):
         if rows:
             self.remove_requested.emit(rows)
 
+    def _filter(self) -> None:
+        words = self.search.text().casefold().split()
+
+        def matches(word, text, seconds):
+            if word[0] in "<>" and word[1:].isdigit():
+                limit = int(word[1:]) * 60
+                return seconds > limit if word[0] == ">" else 0 < seconds < limit
+            return word in text
+
+        for row, (text, seconds) in enumerate(self._meta[:self.list.count()]):
+            self.list.item(row).setHidden(not all(matches(w, text, seconds) for w in words))
+
     def refresh(self, items, current: int) -> None:
         scroll = self.list.verticalScrollBar().value()
         self.list.clear()
         self._queue = []
+        self._meta = [(f"{i.name} {i.kind}".casefold(), i.duration or 0) for i in items]
         for index, item in enumerate(items):
             missing = item.missing
             duration = format_time(item.duration) if item.duration else ""
             row = QListWidgetItem()
-            row.setToolTip(str(item.path))
+            row.setToolTip(item.name if isinstance(item.path, URL) else str(item.path))
             row.setData(Qt.ItemDataRole.UserRole, index)
             row.setData(NAME, item.name)
             row.setData(DETAIL, "Missing file" if missing
@@ -295,9 +316,10 @@ class PlaylistPanel(QFrame):
             key = str(item.path)
             if key in self._thumbs:
                 row.setData(THUMB, self._thumbs[key])
-            elif not missing:
+            elif not missing and not isinstance(item.path, URL):
                 self._queue.append(key)
             self.list.addItem(row)
+        self._filter()
         self.list.verticalScrollBar().setValue(scroll)
         self.title.setText(f"Playlist · {len(items)}")
         self._next_thumbnail()

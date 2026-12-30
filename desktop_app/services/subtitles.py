@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from desktop_app.services.media import source
 from desktop_app.services.base import Service
 
 FORMATS = {".srt", ".ass", ".ssa", ".vtt", ".sup", ".idx"}
@@ -49,14 +50,14 @@ class SubtitleService(Service):
 
     def memory(self, media: Path) -> dict:
         return self._memory.setdefault(
-            media, {"sub": [], "audio": [], "sid": None, "aid": None, "delay": 0.0})
+            media, {"sub": [], "audio": [], "sid": None, "aid": None, "delay": 0.0, "adelay": 0.0})
 
     def dump(self, limit: int = 500) -> dict:
         """Choices worth keeping between sessions, newest last."""
         used = [(str(media), {**e, "sub": [str(p) for p in e["sub"]],
                               "audio": [str(p) for p in e["audio"]]})
                 for media, e in self._memory.items()
-                if e["sub"] or e["audio"] or e["delay"]
+                if e["sub"] or e["audio"] or e["delay"] or e["adelay"]
                 or e["sid"] is not None or e["aid"] is not None]
         return dict(used[-limit:])
 
@@ -67,13 +68,15 @@ class SubtitleService(Service):
         for media, saved in data.items():
             if not isinstance(saved, dict):
                 continue
-            entry = self.memory(Path(media))
+            entry = self.memory(source(media))
             for kind in ("sub", "audio"):
                 if isinstance(saved.get(kind), list):
                     entry[kind] = [Path(p) for p in saved[kind] if isinstance(p, str)]
             entry["sid"], entry["aid"] = track(saved.get("sid")), track(saved.get("aid"))
             if isinstance(saved.get("delay"), (int, float)):
                 entry["delay"] = float(saved["delay"])
+            if isinstance(saved.get("adelay"), (int, float)):
+                entry["adelay"] = float(saved["adelay"])
 
     def add_file(self, media: Path, path: str | Path, kind: str = "sub") -> None:
         """Load an external subtitle (or audio) file and remember it."""
@@ -84,7 +87,13 @@ class SubtitleService(Service):
         if kind == "sub" and path.suffix.lower() not in FORMATS:
             raise ValueError(f"Unsupported subtitle format: {path.name}")
         try:
-            self.backend.command(f"{kind}-add", str(path), "select")
+            loaded = next((t["id"] for t in self.backend.get_property("track-list") or []
+                           if t.get("external-filename")
+                           and Path(t["external-filename"]).resolve() == path), None)
+            if loaded is None:
+                self.backend.command(f"{kind}-add", str(path), "select")
+            else:  # already picked up automatically
+                self._set("sid" if kind == "sub" else "aid", loaded)
         except Exception as exc:
             raise ValueError(f"{label} file is invalid or unsupported: {path.name}") from exc
         if path not in self.memory(media)[kind]:

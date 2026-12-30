@@ -7,6 +7,8 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from desktop_app.services.media import source
+
 log = logging.getLogger(__name__)
 
 # Append new scripts; never edit released ones. PRAGMA user_version tracks progress.
@@ -30,6 +32,7 @@ MIGRATIONS = [
         playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
         media_path TEXT NOT NULL, position INTEGER NOT NULL);
     """.replace(" DEFAULT (unixepoch_now())", ""),
+    "ALTER TABLE bookmarks ADD COLUMN note TEXT NOT NULL DEFAULT ''",
 ]
 SORTS = {"recent": "last_opened DESC", "name": "file_name COLLATE NOCASE",
          "duration": "duration DESC"}
@@ -52,6 +55,7 @@ class Bookmark:
     path: Path
     position: float
     title: str
+    note: str = ""
 
 
 def safe(default):
@@ -96,7 +100,7 @@ class Library:
 
     def _media_id(self, path: Path) -> int:
         self._db.execute("INSERT OR IGNORE INTO media(file_path, file_name) VALUES(?,?)",
-                         (str(path), Path(path).name))
+                         (str(path), source(path).name))
         return self._db.execute("SELECT id FROM media WHERE file_path=?",
                                 (str(path),)).fetchone()[0]
 
@@ -138,7 +142,7 @@ class Library:
             " (SELECT SUM(watch_duration) FROM playback_history WHERE media_id=m.id)"
             f" FROM media m WHERE {keep} AND instr(lower(m.file_name), lower(?))"
             f" + (?='') > 0 ORDER BY {SORTS.get(sort, SORTS['recent'])}", (search, search))
-        return [Media(r[0], Path(r[1]), r[2], r[3] or 0, bool(r[4]), r[5] or 0, r[6] or 0)
+        return [Media(r[0], source(r[1]), r[2], r[3] or 0, bool(r[4]), r[5] or 0, r[6] or 0)
                 for r in rows]
 
     @safe(None)
@@ -174,24 +178,25 @@ class Library:
                              (int(value), self._media_id(path)))
 
     @safe(None)
-    def add_bookmark(self, path: Path, position: float, title: str) -> int:
+    def add_bookmark(self, path: Path, position: float, title: str, note: str = "") -> int:
         with self._db:
             return self._db.execute(
-                "INSERT INTO bookmarks(media_id, position, title) VALUES(?,?,?)",
-                (self._media_id(path), position, title)).lastrowid
+                "INSERT INTO bookmarks(media_id, position, title, note) VALUES(?,?,?,?)",
+                (self._media_id(path), position, title, note)).lastrowid
 
     @safe(list)
     def bookmarks(self, search: str = "") -> list[Bookmark]:
         rows = self._db.execute(
-            "SELECT b.id, m.file_path, b.position, b.title FROM bookmarks b "
+            "SELECT b.id, m.file_path, b.position, b.title, b.note FROM bookmarks b "
             "JOIN media m ON m.id=b.media_id WHERE ?='' OR instr(lower(m.file_name || ' ' || "
-            "b.title), lower(?)) ORDER BY m.file_name, b.position", (search, search))
-        return [Bookmark(r[0], Path(r[1]), r[2], r[3]) for r in rows]
+            "b.title || ' ' || b.note), lower(?)) ORDER BY m.file_name, b.position", (search, search))
+        return [Bookmark(r[0], source(r[1]), r[2], r[3], r[4]) for r in rows]
 
     @safe(None)
-    def rename_bookmark(self, bookmark: int, title: str) -> None:
+    def rename_bookmark(self, bookmark: int, title: str, note: str | None = None) -> None:
         with self._db:
-            self._db.execute("UPDATE bookmarks SET title=? WHERE id=?", (title, bookmark))
+            self._db.execute("UPDATE bookmarks SET title=?, note=COALESCE(?, note) WHERE id=?",
+                             (title, note, bookmark))
 
     @safe(None)
     def delete_bookmark(self, bookmark: int) -> None:
@@ -218,7 +223,7 @@ class Library:
 
     @safe(list)
     def playlist_paths(self, name: str) -> list[Path]:
-        return [Path(r[0]) for r in self._db.execute(
+        return [source(r[0]) for r in self._db.execute(
             "SELECT i.media_path FROM playlist_items i JOIN playlists p ON p.id=i.playlist_id "
             "WHERE p.name=? ORDER BY i.position", (name,))]
 

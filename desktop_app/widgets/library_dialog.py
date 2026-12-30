@@ -72,7 +72,8 @@ class LibraryDialog(QDialog):
                     f"{format_time(m.duration)} · watched {format_time(m.watched)}", m, m.path)
         elif tab == BOOKMARKS:
             for mark in self.library.bookmarks(search):
-                add(f"{mark.title}\n{format_time(mark.position)} · {mark.path.name}", mark, mark.path)
+                add(f"{mark.title}\n{format_time(mark.position)} · {mark.path.name}"
+                    + (f"\n{mark.note}" if mark.note else ""), mark, mark.path)
         else:
             for name, count in self.library.playlists():
                 if search.lower() in name.lower():
@@ -111,7 +112,8 @@ class LibraryDialog(QDialog):
         if mark is not None and self.tabs.currentIndex() == BOOKMARKS:
             title, ok = QInputDialog.getText(self, "Rename bookmark", "Name:", text=mark.title)
             if ok and title.strip():
-                self.library.rename_bookmark(mark.id, title.strip())
+                note, kept = QInputDialog.getMultiLineText(self, "Bookmark note", "Note:", mark.note)
+                self.library.rename_bookmark(mark.id, title.strip(), note.strip() if kept else None)
                 self.refresh()
 
     def _remove(self) -> None:

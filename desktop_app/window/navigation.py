@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtCore import QPoint, QTimer
 
 from desktop_app.widgets.window_frame import PageFade
@@ -12,6 +13,8 @@ class NavigationMixin:
     """Part of MainWindow."""
 
     def _go(self, page) -> None:
+        if self._mini and page is not self.player_page:
+            self.set_mini(False)
         """Change page in one step: nothing of the old page stays on the new one."""
         if self.stack.currentWidget() is page:
             return
@@ -46,7 +49,7 @@ class NavigationMixin:
             widget.setVisible(editor)
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
-        self.top.setVisible((player or editor) and not self.isFullScreen())
+        self.top.setVisible((player or editor) and not self.isFullScreen() and not self._mini)
         gap = 3 if (player or editor) and not self.isFullScreen() else 0
         self.stack.setContentsMargins(gap, 0, gap, gap)  # keep panels off the screen edges
         self._align_timer.start(0)
@@ -129,11 +132,42 @@ class NavigationMixin:
             self.show_player()
             self.player_page.open_paths(paths)
 
+    _mini = False
+
+    def toggle_mini(self) -> None:
+        self.set_mini(not self._mini)
+
+    def set_mini(self, enabled: bool) -> None:
+        """A small always-on-top player window."""
+        if enabled == self._mini:
+            return
+        if enabled:
+            self.set_fullscreen(False)
+            self.show_player()
+            self._before_mini = self.saveGeometry()
+        self._mini = enabled
+        self.top.setVisible(not enabled)
+        self.player_page.set_mini(enabled)
+        if enabled:
+            self.showNormal()
+            self.setMinimumSize(320, 190)
+            self.resize(440, 260)
+            area = self.screen().availableGeometry()
+            self.move(area.right() - 460, area.bottom() - 280)
+        else:
+            self.setMinimumSize(960, 640)
+            self.restoreGeometry(self._before_mini)
+        handle = self.windowHandle()
+        if handle is not None:  # QWindow flag: keeps the embedded video window alive
+            handle.setFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+
     def toggle_fullscreen(self) -> None:
         if self.stack.currentWidget() is self.player_page:
             self.set_fullscreen(not self.isFullScreen())
 
     def set_fullscreen(self, enabled: bool) -> None:
+        if enabled:
+            self.set_mini(False)
         if enabled == self.isFullScreen():
             return
         if enabled:

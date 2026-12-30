@@ -46,6 +46,7 @@ class MenusMixin:
         menu = bar.addMenu("&Media")
         add(menu, "Open files…", page.open_media_dialog, "Ctrl+O")
         add(menu, "Open folder…", page.open_folder_dialog, "Ctrl+F")
+        add(menu, "Open network stream…", page.open_network_stream, "Ctrl+U")
         add(menu, "Add to playlist…", page.add_files_dialog)
         add(menu, "Load playlist…", page.load_playlist_dialog)
         add(menu, "Save playlist…", page.save_playlist_dialog)
@@ -96,6 +97,9 @@ class MenusMixin:
 
         listing.aboutToShow.connect(fill_chapters)
         add(menu, "Add bookmark…\tB", page.add_bookmark)
+        add(menu, "Mini player", self.toggle_mini, "Ctrl+M")
+        add(menu, "Playback statistics", page.toggle_statistics, "Ctrl+I")
+        add(menu, "Stream information…", page.show_stream_info)
         menu.addSeparator()
         add(menu, "Set loop A\t[", lambda: page.mark_loop(0))
         add(menu, "Set loop B\t]", lambda: page.mark_loop(1))

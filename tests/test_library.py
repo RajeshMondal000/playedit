@@ -84,7 +84,7 @@ class LibraryTests(Base):
 
     def test_schema_version(self):
         db = sqlite3.connect(self.db)
-        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 1)
+        self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
         db.close()
 
 

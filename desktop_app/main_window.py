@@ -109,7 +109,9 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.player_page.editor_requested.connect(self.edit_current)
         self.editor_page.open_in_player.connect(self.open_paths_from_editor)
         self.player_page.fullscreen_requested.connect(self.toggle_fullscreen)
-        self.player_page.exit_fullscreen_requested.connect(lambda: self.set_fullscreen(False))
+        self.player_page.exit_fullscreen_requested.connect(
+            lambda: (self.set_mini(False), self.set_fullscreen(False)))
+        self.player_page.mini_requested.connect(self.toggle_mini)
         self.editor_page.home_requested.connect(self.show_home)
         self.editor_page.player_requested.connect(self.show_player)
 
@@ -243,6 +245,7 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
+        self.set_mini(False)
         self.set_fullscreen(False)
         self.player_page.preferences.set("geometry", self.saveGeometry())
         self.player_page.shutdown()

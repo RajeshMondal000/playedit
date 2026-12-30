@@ -1,5 +1,6 @@
 """Playlist model: ordering, navigation, shuffle, repeat and M3U. No Qt, no libmpv."""
 from __future__ import annotations
+from desktop_app.services.media import URL, is_url
 
 import os
 import random
@@ -25,6 +26,8 @@ class Item:
 
     @property
     def kind(self) -> str:
+        if isinstance(self.path, URL):
+            return "Stream"
         suffix = self.path.suffix.lower()
         return "Audio" if suffix in AUDIO_EXT else "Video" if suffix in VIDEO_EXT else "Media"
 
@@ -34,7 +37,7 @@ class Item:
 
 
 def _key(path: Path) -> str:
-    return os.path.normcase(str(path))
+    return str(path) if isinstance(path, URL) else os.path.normcase(str(path))
 
 
 def scan_folder(folder: str | Path) -> list[Path]:
@@ -77,7 +80,7 @@ class PlaylistService:
         known = {_key(item.path): item for item in self.items}
         result = []
         for raw in paths:
-            path = Path(os.path.abspath(Path(raw).expanduser()))
+            path = URL(str(raw).strip()) if is_url(raw) else Path(os.path.abspath(Path(raw).expanduser()))
             item = known.get(_key(path))
             if item is None:
                 item = known[_key(path)] = Item(path)
@@ -148,7 +151,7 @@ class PlaylistService:
         Path(target).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def load(self, source: str | Path) -> list[Item]:
-        """Append the local entries of an M3U/M3U8 file."""
+        """Append the entries (files and streams) of an M3U/M3U8 file."""
         source = Path(source)
         data = source.read_bytes()
         try:
@@ -165,9 +168,11 @@ class PlaylistService:
             elif line and not line.startswith("#"):
                 if line.lower().startswith("file:"):
                     line = url2pathname(urlparse(line).path)
-                if "://" not in line:  # network streams are out of scope
-                    path = Path(line)
-                    item = self.add([path if path.is_absolute() else source.parent / path])[0]
+                if "://" not in line or is_url(line):
+                    path = URL(line) if is_url(line) else Path(line)
+                    if not (is_url(line) or path.is_absolute()):
+                        path = source.parent / path
+                    item = self.add([path])[0]
                     if duration and duration > 0:
                         item.duration = duration
                     loaded.append(item)
