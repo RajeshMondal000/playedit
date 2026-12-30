@@ -6,7 +6,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 
-PAD = 4
+PAD = 4  # keeps the video inside the container's border
 PARKED = 20000  # how far off to the side libmpv's window waits during a slide
 
 
@@ -32,6 +32,7 @@ class StageFitter:
         self.stage, self.surface, self._size_of = stage, surface, size_of
         self.moved = None  # called after the picture changes place or size
         self.frozen = False
+        self.shaped = None  # told whether the window matches the picture's shape
         self._still = _Still(self)
         self._timer = QTimer(stage)
         self._timer.timeout.connect(self.fit)
@@ -72,10 +73,18 @@ class StageFitter:
             self.fit()
             self._still.hide()
 
+    def _fill_window(self) -> None:
+        """Stop libmpv drawing a hairline black bar left over from whole-pixel sizes."""
+        size = self._size_of()
+        fitted = size is not None and not size.isEmpty()  # the window has the video's shape
+        if self.shaped is not None:
+            self.shaped(fitted)
+
     def fit(self) -> None:
         if self.frozen:
             self._still.setGeometry(self.stage.rect())
             return
+        self._fill_window()
         target = self.target(self.stage.width(), self.stage.height())
         if target != self.surface.geometry():
             self.surface.setGeometry(target)

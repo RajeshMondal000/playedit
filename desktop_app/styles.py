@@ -98,9 +98,9 @@ _current = "dark"
 
 # Popup menus: the window's green-to-orange backdrop, solid so text stays readable.
 MENU_LOOK = {
-    "dark": (("rgba(18,60,64,188)", "rgba(16,24,40,188)", "rgba(74,42,28,188)"),
+    "dark": (("rgba(18,60,64,232)", "rgba(16,24,40,232)", "rgba(74,42,28,232)"),
              "#eef5f4", "rgba(255,255,255,55)", "rgba(255,255,255,38)", "#8ba09f"),
-    "light": (("rgba(201,239,224,200)", "rgba(247,241,228,200)", "rgba(255,213,181,200)"),
+    "light": (("rgba(201,239,224,238)", "rgba(247,241,228,238)", "rgba(255,213,181,238)"),
               "#17241f", "rgba(255,255,255,210)", "rgba(23,168,122,60)", "#788a84"),
 }
 
@@ -110,7 +110,7 @@ def menu_colors(theme: str, tint=None):
     name = "light" if theme == "light" else "dark"
     fills, text, edge, hover, dim = MENU_LOOK[name]
     if tint:
-        alpha = 200 if name == "light" else 188
+        alpha = 238 if name == "light" else 232
         fills = tuple(f"rgba({c.red()},{c.green()},{c.blue()},{alpha})" for c in tint)
     return fills, text, edge, hover, dim
 
@@ -155,9 +155,43 @@ def checkbox_style() -> str:
             f' image: url("{tick}"); }}')
 
 
+def dialog_style(theme: str) -> str:
+    arrows = (bundle_root() / "assets").as_posix()
+    light = theme == "light"
+    fill = "rgba(255,255,255,170)" if light else "rgba(255,255,255,16)"
+    over = "rgba(255,255,255,230)" if light else "rgba(255,255,255,34)"
+    tab = "rgba(20,90,65,28)" if light else "rgba(255,255,255,24)"
+    ink = "#17241f" if light else "#eef5f4"
+    return (
+        "QDialog QTabWidget::pane, QDialog QScrollArea, QDialog QGroupBox { border: none; }"
+        "QDialog QTabBar { qproperty-drawBase: 0; }"
+        "QDialog QScrollBar:vertical { background: transparent; border: none; width: 10px; }"
+        f"QDialog QScrollBar::handle:vertical {{ background: {tab}; border-radius: 4px;"
+        " min-height: 30px; margin: 0 1px; }"
+        "QDialog QScrollBar::add-line:vertical, QDialog QScrollBar::sub-line:vertical"
+        " { height: 0; border: none; }"
+        "QDialog QScrollBar::add-page:vertical, QDialog QScrollBar::sub-page:vertical"
+        " { background: transparent; }"
+        f"QDialog QTabBar::tab {{ background: {tab}; color: {ink}; border: none;"
+        " border-radius: 9px; padding: 8px 22px; margin: 2px 8px 8px 0; font-weight: 600; }"
+        "QDialog QTabBar::tab:selected { background: #14997a; color: #ffffff; }"
+        "QDialog QPushButton, QDialog QComboBox, QDialog QSpinBox, QDialog QDoubleSpinBox,"
+        f" QDialog QLineEdit {{ background: {fill}; border: none; border-radius: 8px;"
+        " padding: 7px 10px; min-height: 20px; }"
+        f"QDialog QPushButton:hover, QDialog QComboBox:hover {{ background: {over}; }}"
+        "QDialog QComboBox::drop-down { border: none; background: transparent; width: 24px; }"
+        f'QDialog QComboBox::down-arrow {{ image: url("{arrows}/chevron_down.png"); width: 12px; height: 12px; }}'
+        "QDialog QSpinBox::up-button, QDialog QDoubleSpinBox::up-button, QDialog QSpinBox::down-button, QDialog QDoubleSpinBox::down-button"
+        " { border: none; background: transparent; width: 22px; }"
+        f'QDialog QSpinBox::up-arrow, QDialog QDoubleSpinBox::up-arrow {{ image: url("{arrows}/chevron_up.png"); width: 10px; height: 10px; }}'
+        f'QDialog QSpinBox::down-arrow, QDialog QDoubleSpinBox::down-arrow {{ image: url("{arrows}/chevron_down.png"); width: 10px; height: 10px; }}'
+        "QDialog QPushButton#primaryButton, QDialog QPushButton:checked"
+        " { background: #14997a; color: #ffffff; }")
+
+
 def stylesheet(theme: str) -> str:
     set_theme(theme)
     # Only windows paint the gradient; the widgets on top are clear or frosted.
     return (themed(APP_STYLESHEET) + f"QMainWindow, QDialog {{ background: {gradient()}; }}"
             + themed("QToolTip { background: #1d2d28; color: #eaf3f0; border: 1px solid #2c3834; }")
-            + checkbox_style() + menu_style(theme))
+            + checkbox_style() + menu_style(theme) + dialog_style(theme))

@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QHBoxLayout, QMenuBar, QWidget
 
 from desktop_app.styles import color
+from desktop_app.widgets.ambient import paint_backdrop
 
 
 def toggle_maximized(window) -> None:
@@ -18,6 +19,7 @@ class _Button(QAbstractButton):
         self.kind = kind
         self.ink = ink
         self.setFixedSize(40, 32)
+        self.setProperty("noFeedback", True)  # it paints its own hover
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.setToolTip(kind.title())
@@ -45,7 +47,12 @@ class _Button(QAbstractButton):
         ink = QColor(self.ink or color("#eaf3f0"))
         if self.underMouse():
             closing = self.kind == "close"
-            p.fillRect(self.rect(), QColor("#e5484d") if closing else QColor(128, 140, 140, 60))
+            p.save()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(229, 72, 77, 150) if closing else QColor(128, 140, 140, 70))
+            p.drawRoundedRect(QRectF(self.rect()), 8, 8)
+            p.restore()
             if closing:
                 ink = QColor("white")
         p.setPen(QPen(ink, 1.2))
@@ -139,3 +146,37 @@ class ThemeFade(QWidget):
         if self._switch is not None and self._switch.isVisible():
             painter.setOpacity(1.0)
             self._switch.draw(painter, self._switch.mapTo(self.window(), QPoint(0, 0)))
+
+
+class PageFade(QWidget):
+    """The new page surfaces out of the plain backdrop.
+
+    It holds nothing of the old page, so the two can never show on top of each other.
+    """
+
+    def __init__(self, window: QWidget, duration: int = 160) -> None:
+        super().__init__(window)
+        self._opacity = 1.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setGeometry(window.rect())
+        self._animation = QVariantAnimation(self)
+        self._animation.setStartValue(1.0)
+        self._animation.setEndValue(0.0)
+        self._animation.setDuration(duration)
+        self._animation.setEasingCurve(QEasingCurve.Type.OutQuad)
+        self._animation.valueChanged.connect(self._step)
+        self._animation.finished.connect(self.deleteLater)
+        self.show()
+        self.raise_()
+
+    def start(self) -> None:
+        self._animation.start()
+
+    def _step(self, value: float) -> None:
+        self._opacity = value
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setOpacity(self._opacity)
+        paint_backdrop(painter, self.width(), self.height(), self.window().backdrop_colors())

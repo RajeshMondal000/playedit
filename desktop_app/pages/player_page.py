@@ -383,11 +383,20 @@ class PlayerPage(QWidget):
         self._restore_playlist()
 
         self.ambient = AmbientLight(self)
-        self.stage.fitter.moved = self._repaint_backdrop  # the fade follows the picture
+        self.stage.fitter.moved = self._repaint_backdrop
+        self.stage.fitter.shaped = self._set_shaped
         self.ambient.changed.connect(self._repaint_backdrop)
         self._ink_timer = QTimer(self)
         self._ink_timer.timeout.connect(self.refresh_ink)
         self._ink_timer.start(200)
+
+    def _set_shaped(self, fitted: bool) -> None:
+        controller = self.controller
+        if controller is not None and controller.get_property("keepaspect") == fitted:
+            try:
+                controller.set_property("keepaspect", not fitted)
+            except Exception:
+                logging.debug("Could not set keepaspect", exc_info=True)
 
     def _freeze_picture(self, growth: int) -> None:
         image = None

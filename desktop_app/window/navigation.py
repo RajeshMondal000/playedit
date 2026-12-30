@@ -5,24 +5,34 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, QTimer
 
+from desktop_app.widgets.window_frame import PageFade
 
 
-from desktop_app.widgets.window_frame import ThemeFade
 class NavigationMixin:
     """Part of MainWindow."""
 
     def _go(self, page) -> None:
-        """Change page under a picture of the old one, so relayouts are never seen."""
-        if not self.isVisible() or self.isFullScreen() or self.stack.currentWidget() is page:
-            self.stack.setCurrentWidget(page)
+        """Change page in one step: nothing of the old page stays on the new one."""
+        if self.stack.currentWidget() is page:
             return
-        for old in self.findChildren(ThemeFade):
+        # The video controls are separate windows, so they are cleared by hand and
+        # held back until the new page has settled.
+        self.setProperty("switching", True)
+        player = self.player_page
+        for floating in (player.overlay, player.top_overlay, player.badge, player.toast):
+            floating.hide()
+        for old in self.findChildren(PageFade):
             old.hide()
             old.deleteLater()
-        fade = ThemeFade(self, [], duration=260)
-        fade.repaint()
-        self.stack.setCurrentWidget(page)
-        QTimer.singleShot(120, fade.start)  # after the header, artwork and video have settled
+        self.setUpdatesEnabled(False)
+        fade = PageFade(self) if self.isVisible() else None
+        try:
+            self.stack.setCurrentWidget(page)
+        finally:
+            QTimer.singleShot(0, lambda: self.setUpdatesEnabled(True))  # after the relayout
+        if fade is not None:
+            QTimer.singleShot(0, fade.start)
+        QTimer.singleShot(220, lambda: self.setProperty("switching", False))
 
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()

@@ -104,6 +104,7 @@ class ControlsOverlay(QWidget):
     def sync(self) -> None:
         window = self._page.window()
         if (not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
+                or window.property("switching")
                 or QApplication.activeWindow() not in (window, self)):
             self.hide()
             return

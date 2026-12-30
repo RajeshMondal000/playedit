@@ -7,7 +7,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
-                               QMessageBox, QStackedWidget, QWidget)
+                               QMessageBox, QScrollArea, QStackedWidget, QWidget)
 
 from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
@@ -50,13 +50,30 @@ class _RoundedMenus(QObject):
                 obj.setStyleSheet(menu_style(theme, tint) if tint else "")
         elif (isinstance(obj, QDialog) and not isinstance(obj, ResumeDialog)
               and event.type() == QEvent.Type.Show):
-            obj.setWindowOpacity(0.93)
+            obj.setWindowOpacity(0.98)
+            _fit_width(obj)
             tint = self.parent().popup_tint()
             if tint:
                 obj.setStyleSheet(
                     "QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
                     f"stop:0 {tint[0].name()}, stop:0.5 {tint[1].name()}, stop:1 {tint[2].name()}); }}")
         return False
+
+
+def _fit_width(dialog: QDialog) -> None:
+    """Widen a dialog until nothing in its scrolling pages is cut off sideways."""
+    areas = [area for area in dialog.findChildren(QScrollArea) if area.widget() is not None]
+    for area in areas:
+        area.widget().ensurePolished()
+        area.widget().layout() and area.widget().layout().activate()
+        bar = area.verticalScrollBar().sizeHint().width()
+        area.setMinimumWidth(area.widget().minimumSizeHint().width() + bar + 2 * area.frameWidth())
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    if areas:
+        dialog.layout().activate()
+        before = dialog.width()
+        dialog.resize(max(before, dialog.minimumSizeHint().width()), dialog.height())
+        dialog.move(dialog.x() - (dialog.width() - before) // 2, dialog.y())  # stay centred
 
 
 class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):

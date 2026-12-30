@@ -35,7 +35,7 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
                       ("rgba(10,18,30,110)", "rgba(255,255,255,30)"))
         self.setStyleSheet((LIGHT_STYLE if light else STYLE)
                            + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
-                           "QTabBar::tab { padding:10px 6px; font-size:9pt; }"
+                           "QTabBar::tab { padding:8px 4px; font-size:9pt; }"
                            "QSplitter::handle:horizontal { background:transparent; }")
         ink = "#1c2430" if light else "#eaf0f7"
         for button, name in self._icon_buttons:

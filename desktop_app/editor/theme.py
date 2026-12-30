@@ -22,9 +22,9 @@ QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; backg
 QSlider::sub-page:horizontal { background:#0eb88a; border-radius:3px; }
 QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
-QTabBar::tab { background:transparent; color:#9daabd; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
-QTabBar::tab:selected { color:#ff8122; border-bottom:3px solid #ff8122; font-weight:700; }
-QTabBar::tab:hover:!selected { color:#e7edf5; background:#19263a; border-radius:9px; }
+QTabBar::tab { background:#2a3a52; color:#f2f6fc; border:0; border-radius:9px; margin:0 2px 6px 2px; font-weight:600; }
+QTabBar::tab:selected { background:#f07816; color:#ffffff; }
+QTabBar::tab:hover:!selected { background:#384c6a; }
 QListWidget { outline:0; }
 QListWidget::item { color:#e7edf5; background:transparent; border:1px solid transparent; }
 QListWidget::item:selected { color:#e7edf5; background:#19263a; border:1px solid #f47716; }
@@ -61,9 +61,9 @@ QSlider::handle:horizontal { width:14px; margin:-4px 0; border-radius:7px; backg
 QSlider::sub-page:horizontal { background:#0caf86; border-radius:3px; }
 QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
-QTabBar::tab { background:transparent; color:#637184; padding:12px 10px; border:0; border-bottom:3px solid transparent; }
-QTabBar::tab:selected { color:#e96c10; border-bottom:3px solid #f47716; font-weight:700; }
-QTabBar::tab:hover:!selected { color:#263548; background:#e8edf3; border-radius:9px; }
+QTabBar::tab { background:#e3e9f0; color:#1d2938; border:0; border-radius:9px; margin:0 2px 6px 2px; font-weight:600; }
+QTabBar::tab:selected { background:#f07816; color:#ffffff; }
+QTabBar::tab:hover:!selected { background:#d3dce7; }
 QListWidget { outline:0; }
 QListWidget::item { color:#1d2938; background:transparent; border:1px solid transparent; }
 QListWidget::item:selected { color:#1d2938; background:#e8edf3; border:1px solid #f47716; }
