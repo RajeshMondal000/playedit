@@ -48,7 +48,7 @@ class ProjectsMixin:
 
     def quick_save(self) -> None:
         """Ctrl+S: the open project, otherwise a free (or the oldest) slot."""
-        if self.clips:
+        if self.clips and not self._after_load:  # not while a project is being restored
             self.save_project(self._slot if self._slot is not None
                               else pick_slot(load_slots(self.project_file)))
 
@@ -56,14 +56,24 @@ class ProjectsMixin:
         self.store_preset()
         first = Path(self.clips[0].info.path).stem
         more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
+        entries = [(c.seq, {"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
+                            "selected": c.selected, "preset": c.preset}) for c in self.clips]
+        current = self.clips.index(self.clip) if self.clip in self.clips else 0
+        # Files still loading are part of the project: a save now must not drop them.
+        for order, path in self.ingest.pending_items():
+            row = next((i for i, (seq, _) in enumerate(entries) if seq > order), len(entries))
+            entries.insert(row, (order, {"path": str(path), "mode": "keep", "markers": [],
+                                         "selected": [False], "preset": None}))
+            current += row <= current
         return {
             "name": first[:40] + more, "saved": datetime.now().strftime("%d %b %H:%M"), "stamp": time.time(),
-            "current": self.clips.index(self.clip) if self.clip in self.clips else 0,
+            "current": current, "fps": self.fps.currentData(),
+            "all_audio": self.all_audio.isChecked(), "surround": self.surround.isChecked(),
+            "subtitles": self.keep_subs.isChecked(),
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
             "split": self.split.isChecked(),
-            "clips": [{"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
-                       "selected": c.selected, "preset": c.preset} for c in self.clips]}
+            "clips": [entry for _, entry in entries]}
 
     def save_project(self, slot: int) -> None:
         if not self.clips:
@@ -128,7 +138,9 @@ class ProjectsMixin:
             clip.markers[:] = markers
             clip.selected[:] = flags + [False] * (len(markers) + 1 - len(flags))
             clip.mode = data.get("mode", "cut")
-            clip.preset = data.get("preset")
+            preset = data.get("preset")  # every index must exist in its control
+            clip.preset = preset if preset and all(
+                i < w.count() for i, w in zip(preset[0], self.widgets())) else None
         self._applying = True
         for combo, value in ((self.job_mode, project.get("job_mode")),
                              (self.preset, project.get("preset_mode")),
@@ -138,6 +150,10 @@ class ProjectsMixin:
                 combo.setCurrentIndex(index)
         self.value.setValue(project.get("value", self.value.value()))
         self.split.setChecked(bool(project.get("split")))
+        self.fps.setCurrentIndex(max(0, self.fps.findData(project.get("fps", 0))))
+        for box, key in ((self.all_audio, "all_audio"), (self.surround, "surround"),
+                         (self.keep_subs, "subtitles")):
+            box.setChecked(bool(project.get(key)))
         self._applying = False
         self.sync_options()
         if self.clips:

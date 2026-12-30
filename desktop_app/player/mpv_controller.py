@@ -126,8 +126,8 @@ class LibMPVController(QObject):
             self.muted_changed.emit(bool(value))
         elif name == "eof-reached":
             # With keep_open, natural completion does not produce end-file.
-            self._eof = bool(value)
-            if self._eof:
+            ended, self._eof = self._eof, bool(value)
+            if self._eof and not ended:
                 self.file_ended.emit()
         elif name in ("track-list", "aid", "sid"):
             self._update_tracks()
@@ -155,7 +155,8 @@ class LibMPVController(QObject):
         if reason == 4:
             name = self._path.name if self._path else "media"
             self.playback_error.emit(f"Could not play {name} (mpv error {error}).")
-        else:
+        elif not self._eof:  # eof-reached may already have reported it
+            self._eof = True
             self.file_ended.emit()
 
     def _read(self, attribute: str) -> Any:

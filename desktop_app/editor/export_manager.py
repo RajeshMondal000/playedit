@@ -5,7 +5,7 @@ import logging
 from copy import copy
 from pathlib import Path
 
-from PySide6.QtCore import QProcess
+from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import (
     QFileDialog, QMessageBox)
 
@@ -29,7 +29,9 @@ class ExportMixin:
             w.itemData(i) for w, i in zip(self.widgets(), indexes))
         crf = round(35 - max(1, min(100, value)) / 100 * 17) if mode == "quality" else min(value, 51)
         return Settings(video, audio, crf, height, kbps or clip.info.audio_kbps, value,
-                        "crf" if mode == "quality" else mode)
+                        "crf" if mode == "quality" else mode, self.fps.currentData(),
+                        self.all_audio.isChecked(), self.surround.isChecked(),
+                        self.keep_subs.isChecked())
 
     def process(self) -> None:
         if not self.clip:
@@ -181,11 +183,22 @@ class ExportMixin:
         self.next_job()
 
     def remove_partial(self) -> None:
-        for path in (self._part, Path(f"{self._part}.txt")):
+        self.discard([self._part, Path(f"{self._part}.txt")])
+
+    def discard(self, paths, tries: int = 20) -> None:
+        """Delete temporary files, retrying while Windows still holds them locked."""
+        left = []
+        for path in paths:
+            if self._process is not None and str(path).startswith(str(self._part)):
+                continue  # a newer export is writing this name
             try:
                 path.unlink(missing_ok=True)
-            except OSError:  # Windows keeps a file locked while FFmpeg holds it
-                logging.warning("Could not delete %s", path, exc_info=True)
+            except OSError:
+                left.append(path)
+        if left and tries:
+            QTimer.singleShot(500, lambda: self.discard(left, tries - 1))
+        elif left:
+            logging.warning("Could not delete %s", left)
 
     def fail(self, message: str) -> None:
         self.remove_partial()

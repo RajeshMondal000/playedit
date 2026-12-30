@@ -34,17 +34,20 @@ class ClipsMixin:
                 fresh.append(path)
         self.ingest.add(fresh)
 
-    def media_loaded(self, path, info, data) -> None:
+    def media_loaded(self, path, info, data, order) -> None:
         image = QPixmap()
         image.loadFromData(data)
-        self.clips.append(Clip(info))
+        clip = Clip(info)
+        clip.seq = order
+        row = next((i for i, c in enumerate(self.clips) if c.seq > order), len(self.clips))
+        self.clips.insert(row, clip)
         item = QListWidgetItem(QIcon(image), path.name)
-        item.setData(Qt.ItemDataRole.UserRole, self.clips[-1])
-        self.list.addItem(item)
+        item.setData(Qt.ItemDataRole.UserRole, clip)
+        self.list.insertItem(row, item)
         add_editor_recent(path)
         self.arrange()
         if self.list.currentRow() < 0:
-            self.list.setCurrentRow(len(self.clips) - 1)
+            self.list.setCurrentRow(row)
 
     def media_progress(self, done: int, total: int) -> None:
         self.loading.setText(f"Loading videos… {done} of {total}")
@@ -110,6 +113,10 @@ class ClipsMixin:
             if group.currentIndex() not in allowed:
                 vp9 = group.findData("libvpx-vp9")
                 group.setCurrentIndex(vp9 if vp9 in allowed else allowed[0])
+        self.keep_subs.setVisible(copying and container == "mkv")
+        if self.fps.label is not None:
+            self.fps.label.setVisible(not copying)
+        self.fps.setVisible(not copying)
         codec = self.video_codec.currentData()
         fixed = codec in ("prores_ks", "dnxhd")  # these have no quality or size control
         for data in ("size", "crf"):

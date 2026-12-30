@@ -27,7 +27,9 @@ def clean(project) -> dict | None:
         if clip.get("mode") not in ("cut", "keep"):
             clip["mode"] = "cut"
         preset = clip.get("preset")
-        if not (isinstance(preset, list) and len(preset) == 2 and number(preset[1])):
+        if not (isinstance(preset, list) and len(preset) == 2 and type(preset[1]) is int
+                and isinstance(preset[0], list) and len(preset[0]) == 6
+                and all(type(i) is int and i >= 0 for i in preset[0])):
             clip["preset"] = None
         clips.append(clip)
     if not clips:

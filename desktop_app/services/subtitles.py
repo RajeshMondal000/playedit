@@ -51,6 +51,30 @@ class SubtitleService(Service):
         return self._memory.setdefault(
             media, {"sub": [], "audio": [], "sid": None, "aid": None, "delay": 0.0})
 
+    def dump(self, limit: int = 500) -> dict:
+        """Choices worth keeping between sessions, newest last."""
+        used = [(str(media), {**e, "sub": [str(p) for p in e["sub"]],
+                              "audio": [str(p) for p in e["audio"]]})
+                for media, e in self._memory.items()
+                if e["sub"] or e["audio"] or e["delay"]
+                or e["sid"] is not None or e["aid"] is not None]
+        return dict(used[-limit:])
+
+    def load(self, data: dict) -> None:
+        def track(value):
+            return value if type(value) is int or value in ("no", "auto") else None
+
+        for media, saved in data.items():
+            if not isinstance(saved, dict):
+                continue
+            entry = self.memory(Path(media))
+            for kind in ("sub", "audio"):
+                if isinstance(saved.get(kind), list):
+                    entry[kind] = [Path(p) for p in saved[kind] if isinstance(p, str)]
+            entry["sid"], entry["aid"] = track(saved.get("sid")), track(saved.get("aid"))
+            if isinstance(saved.get("delay"), (int, float)):
+                entry["delay"] = float(saved["delay"])
+
     def add_file(self, media: Path, path: str | Path, kind: str = "sub") -> None:
         """Load an external subtitle (or audio) file and remember it."""
         path = Path(path).expanduser().resolve()
@@ -86,6 +110,8 @@ class SubtitleService(Service):
         """Before opening: stop the previous file's track choice carrying over."""
         self._set("sid", "no" if self.off else "auto")
         self._set("aid", "auto")
+        if media in self._memory:
+            self._memory[media] = self._memory.pop(media)  # most recently used last
         self.set_delay(self.memory(media)["delay"])
 
     def remember_delay(self, media: Path) -> None:

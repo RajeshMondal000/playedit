@@ -40,13 +40,16 @@ class HoverPreview(QObject):
         target.installEventFilter(self)
         target.destroyed.connect(self.bubble.deleteLater)
 
+    def hide(self) -> None:
+        self.wanted = None
+        self.bubble.hide()
+
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         kind = event.type()
         if kind == QEvent.Type.MouseMove:
             self._show(int(event.position().x()))
         elif kind in (QEvent.Type.Leave, QEvent.Type.Hide):
-            self.wanted = None
-            self.bubble.hide()
+            self.hide()
         return False
 
     def _show(self, x: int) -> None:

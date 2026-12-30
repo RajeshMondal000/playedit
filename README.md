@@ -18,7 +18,7 @@ A Windows desktop video player and editor in one app. Watch with libmpv, then tr
 - Export to MP4, MOV, MKV or WebM
 - H.264, H.265, VP8, VP9, AV1, ProRes and DNxHR video (not every codec fits every format)
 - Compress by quality, target file size or CRF, or copy without re-encoding
-- Three project save slots
+- Ten project save slots
 
 ## Requirements (to build from source)
 

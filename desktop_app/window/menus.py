@@ -83,6 +83,18 @@ class MenusMixin:
         chapter = menu.addMenu("Chapter")
         add(chapter, "Previous chapter", lambda: page.step_chapter(-1))
         add(chapter, "Next chapter", lambda: page.step_chapter(1))
+        listing = chapter.addMenu("All chapters")
+
+        def fill_chapters():
+            listing.clear()
+            found = page.chapters()
+            for number, text in found:
+                listing.addAction(text.replace("&", "&&")).triggered.connect(
+                    lambda _=False, n=number: page.go_to_chapter(n))
+            if not found:
+                listing.addAction("No chapters").setEnabled(False)
+
+        listing.aboutToShow.connect(fill_chapters)
         add(menu, "Add bookmark…\tB", page.add_bookmark)
         menu.addSeparator()
         add(menu, "Set loop A\t[", lambda: page.mark_loop(0))

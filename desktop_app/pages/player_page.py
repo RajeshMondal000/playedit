@@ -167,6 +167,7 @@ class PlayerPage(QWidget):
         self._settings_file = self._state_file.with_name("settings.json")
         saved = load_settings(self._settings_file)
         self.subtitles = SubtitleService(saved.get("subtitles"))
+        self.subtitles.load(load_settings(self._state_file.with_name("track_memory.json")))
         self.audio = AudioService(saved.get("audio"))
         self.video = VideoService(saved.get("video"))
         self._settings: SettingsDialog | None = None
@@ -975,6 +976,15 @@ class PlayerPage(QWidget):
         if self._need_media() and self.controller is not None:
             self.run("Chapter", self.controller.command, "add", "chapter", step)
 
+    def chapters(self) -> list[tuple[int, str]]:
+        found = self.controller.get_property("chapter-list") if self.controller else None
+        return [(n, f"{format_time(c.get('time') or 0)}  {c.get('title') or f'Chapter {n + 1}'}")
+                for n, c in enumerate(found or [])]
+
+    def go_to_chapter(self, number: int) -> None:
+        if self._need_media() and self.controller is not None:
+            self.run("Chapter", self.controller.set_property, "chapter", number)
+
     def remember_delay(self) -> None:
         if self.current_file:
             self.subtitles.remember_delay(self.current_file)
@@ -1418,6 +1428,7 @@ class PlayerPage(QWidget):
             save_settings(self._settings_file, {
                 "subtitles": self.subtitles.state, "audio": self.audio.state,
                 "video": self.video.state})
+            save_settings(self._state_file.with_name("track_memory.json"), self.subtitles.dump())
         except OSError:
             logging.warning("Could not read or write player data", exc_info=True)
         if self._settings is not None:

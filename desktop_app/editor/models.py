@@ -21,6 +21,7 @@ def clock(seconds: float) -> str:
 class Clip:
     def __init__(self, info: MediaInfo) -> None:
         self.info, self.mode = info, "keep"
+        self.seq = 0  # position in the order the files were added
         self.markers, self.selected = [], [False]  # one flag per section
         self.undo: list[tuple[list[float], list[bool]]] = []
         self.redo: list[tuple[list[float], list[bool]]] = []

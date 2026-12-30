@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import math
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +25,33 @@ class MediaInfo:
     audio_kbps: int = 128
     details: tuple = ()      # (section, ((label, value), ...))
     codecs: tuple = ()       # (video, audio): Copy mode cannot mix these
+    channels: tuple = ()     # channel count of each audio stream
+
+
+class Cancelled(RuntimeError):
+    pass
+
+
+def run_tool(args: list, timeout: float, cancel: threading.Event | None = None) -> bytes:
+    """Run a helper and return stdout; the process is killed on cancel or timeout."""
+    if cancel is not None and cancel.is_set():
+        raise Cancelled("Cancelled")
+    process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            try:
+                return process.communicate(timeout=0.1)[0]
+            except subprocess.TimeoutExpired:
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled("Cancelled") from None
+                if time.monotonic() > deadline:
+                    raise
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate()
 
 
 def describe(data: dict) -> tuple:
@@ -79,6 +108,10 @@ class Settings:
     audio_kbps: int = 128
     target_mb: float = 0.0
     mode: str = "crf"        # crf | copy | size
+    fps: float = 0.0         # 0 = same as the first clip
+    all_audio: bool = False  # keep every audio track (re-encode; Copy always does)
+    surround: bool = False   # keep 5.1 / 7.1 instead of mixing down to stereo
+    subtitles: bool = False  # Copy mode into MKV only
 
 
 def _tool(name: str) -> str:
@@ -88,12 +121,10 @@ def _tool(name: str) -> str:
     return path
 
 
-def probe(path) -> MediaInfo:
-    result = subprocess.run(
-        [_tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_streams",
-         "-show_format", str(path)], capture_output=True, text=True, stdin=subprocess.DEVNULL,
-        encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=60)
-    data = json.loads(result.stdout or "{}")
+def probe(path, cancel: threading.Event | None = None) -> MediaInfo:
+    output = run_tool([_tool("ffprobe"), "-v", "error", "-print_format", "json", "-show_streams",
+                       "-show_format", str(path)], 60, cancel)
+    data = json.loads(output.decode("utf-8", "replace") or "{}")
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"
                   and not s.get("disposition", {}).get("attached_pic")), None)
@@ -115,7 +146,8 @@ def probe(path) -> MediaInfo:
     return MediaInfo(str(path), duration, width, height, fps if 0 < fps <= 240 else 30,
                      any(s.get("codec_type") == "audio" for s in streams), max(32, min(512, rate)), describe(data),
                      tuple(next((s.get("codec_name") for s in streams
-                                 if s.get("codec_type") == kind), None) for kind in ("video", "audio")))
+                                 if s.get("codec_type") == kind), None) for kind in ("video", "audio")),
+                     tuple(int(s.get("channels") or 2) for s in streams if s.get("codec_type") == "audio"))
 
 
 def kept_segments(duration: float, ranges, mode: str = "cut") -> list[tuple[float, float]]:
@@ -189,12 +221,25 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             for i, a, n in parts), encoding="utf-8")
         return ([_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
                  "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:v:0",
-                 "-map", "0:a?", "-c", "copy", str(output)], sum(n for _, _, n in parts))
+                 "-map", "0:a?", *(["-map", "0:s?"] if settings.subtitles and container == "mkv" else []),
+                 "-c", "copy", str(output)], sum(n for _, _, n in parts))
     height = settings.height or first.height
     height -= height % 2
     width = round(first.width * height / first.height / 2) * 2
     total = sum(length for _, _, length in parts)
     audio = any(info.has_audio for info, _, _ in parts)
+    webm = container == "webm"
+    video, sound = settings.video_codec, settings.audio_codec
+    if webm:
+        video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
+        sound = sound if sound in ("libopus", "libvorbis") else "libopus"
+    counts = [max(len(i.channels), int(i.has_audio)) for i, _, _ in parts]
+    tracks = (max(counts) if settings.all_audio else 1) if audio else 0
+    most = max((c for i, _, _ in parts for c in i.channels), default=2)
+    layout = "stereo"
+    if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
+        layout = "7.1" if most >= 8 else "5.1"
+    fps = settings.fps or first.fps
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters, pads = [], ""
     for i, (info, start, length) in enumerate(parts):
@@ -202,20 +247,16 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         filters.append(
             f"[{i}:v:0]scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih,setsar=1,"
             f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
-            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={first.fps:.3f},"
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps:.3f},"
             f"format=yuv420p[v{i}]")
         pads += f"[v{i}]"
-        if audio:
-            source = (f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad,"
-                      if info.has_audio else "anullsrc=r=48000:cl=stereo,")
-            filters.append(f"{source}atrim=duration={length:.3f}[a{i}]")
-            pads += f"[a{i}]"
-    filters.append(f"{pads}concat=n={len(parts)}:v=1:a={int(audio)}[v]" + ("[a]" if audio else ""))
-    webm = Path(output).suffix.lower() == ".webm"
-    video, sound = settings.video_codec, settings.audio_codec
-    if webm:
-        video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
-        sound = sound if sound in ("libopus", "libvorbis") else "libopus"
+        for t in range(tracks):  # a clip without this track contributes silence
+            source = (f"[{i}:a:{t}]aresample=48000,aformat=channel_layouts={layout},apad,"
+                      if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
+            filters.append(f"{source}atrim=duration={length:.3f}[a{i}_{t}]")
+            pads += f"[a{i}_{t}]"
+    outputs = "".join(f"[a{t}]" for t in range(tracks))
+    filters.append(f"{pads}concat=n={len(parts)}:v=1:a={tracks}[v]{outputs}")
     bad = UNSUPPORTED.get(container, set()) & ({video, sound} if audio else {video})
     if bad:
         names = ", ".join(sorted(n.removeprefix("lib").removesuffix("_ks") for n in bad))
@@ -226,7 +267,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     elif video == "dnxhd":
         command += ["-profile:v", "dnxhr_lb"]
     elif settings.mode == "size":
-        spare = settings.audio_kbps if audio else 0
+        spare = settings.audio_kbps * tracks
         rate = int(settings.target_mb * 8192 / total - spare)
         if rate < 50:
             smallest = math.ceil((50 + spare) * total / 8192 * 10) / 10
@@ -239,7 +280,9 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     if video == "libaom-av1":
         command += ["-cpu-used", "4"]
     if audio:
-        command += ["-map", "[a]", "-c:a", sound]
+        for t in range(tracks):
+            command += ["-map", f"[a{t}]"]
+        command += ["-c:a", sound]
         if sound != "flac":
             command += ["-b:a", f"{settings.audio_kbps}k"]
     return command + [str(output)], total

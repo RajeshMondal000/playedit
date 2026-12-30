@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
+from desktop_app.services.recent import editor_recents
 from desktop_app.widgets.theme_switch import ThemeSwitch
 from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.library.database import Library
@@ -243,7 +244,7 @@ class Card(QFrame):
             layout.addWidget(self.strip)
         else:
             quick_tools = QWidget()
-            quick_tools.setFixedHeight(88)
+            quick_tools.setFixedHeight(52)
             quick_tools.setStyleSheet(
                 "QPushButton#chip { padding: 2px 5px; min-height: 20px; font-size: 8pt; }")
             quick_layout = QVBoxLayout(quick_tools)
@@ -251,7 +252,11 @@ class Card(QFrame):
             quick_layout.setSpacing(6)
             heading = QLabel("Quick Tools")
             heading.setStyleSheet("font-weight: 700;")
-            quick_layout.addWidget(heading)
+            title_row = QHBoxLayout()
+            title_row.addWidget(heading)
+            title_row.addStretch(1)
+            title_row.addWidget(self.toggle)  # shares the line to save height
+            quick_layout.addLayout(title_row)
             row = QHBoxLayout()
             row.setSpacing(6)
             for text in ("Trim", "Merge", "Compress", "Speed", "Effects", "Convert"):
@@ -259,6 +264,7 @@ class Card(QFrame):
                 chip.setObjectName("chip")
                 if text in ("Speed", "Effects"):
                     chip.setToolTip("Not available yet")
+                    chip.setEnabled(False)
                 else:
                     chip.clicked.connect(lambda *_, t=text: self.tool.emit(t))
                 row.addWidget(chip)
@@ -266,6 +272,7 @@ class Card(QFrame):
             quick_layout.addLayout(row)
             quick_layout.addStretch(1)
             layout.addWidget(quick_tools)
+            layout.addWidget(self.strip)
 
         button = QPushButton(f"Open {title}  →")
         button.setObjectName(kind)
@@ -473,10 +480,11 @@ class HomePage(QWidget):
 
     def bind(self, preferences: Preferences, library: Library) -> None:
         self._preferences, self._library = preferences, library
-        card, key = self.player_card, "recent_player"
-        card.toggle.setChecked(preferences.get(key))
-        card.strip.setVisible(preferences.get(key))
-        card.toggle.toggled.connect(lambda on: self._show_recent(card, key, on))
+        for card, key in ((self.player_card, "recent_player"), (self.editor_card, "recent_editor")):
+            card.toggle.setChecked(preferences.get(key))
+            card.strip.setVisible(preferences.get(key))
+            card.toggle.toggled.connect(
+                lambda on, c=card, k=key: self._show_recent(c, k, on))
 
     def apply_theme(self, theme: str) -> None:
         name = "light" if theme == "light" else "dark"
@@ -503,7 +511,8 @@ class HomePage(QWidget):
             return
         self._queue = []
         lengths = {m.path: m.duration for m in self._library.media()}
-        for card, paths, signal in ((self.player_card, list(lengths), self.play_files),):
+        for card, paths, signal in ((self.player_card, list(lengths), self.play_files),
+                                    (self.editor_card, editor_recents(), self.edit_files)):
             while card.tiles.count():
                 item = card.tiles.takeAt(0)
                 if item is not None:

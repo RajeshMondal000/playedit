@@ -273,12 +273,17 @@ class LayoutMixin:
             ("DNxHD / DNxHR", "dnxhd")], box)
         self.container = combo("Container:", [(x.upper() if x != "webm" else "WebM", x)
                                               for x in ("mp4", "mov", "webm", "mkv")], box, 4)
+        self.fps = combo("Frame rate:", [("First clip", 0), ("24", 24), ("30", 30), ("60", 60)], box, 4)
         box = card("", audio_tab)
         self.audio_codec = combo("Audio codec:", [
             ("AAC", "aac"), ("MP3", "libmp3lame"), ("Opus", "libopus"),
             ("Vorbis", "libvorbis"), ("FLAC (lossless)", "flac")], box)
         self.audio_kbps = combo("Audio bitrate:", [("Original (source)", 0)] + [
             (f"{n} kbps", n) for n in (32, 64, 96, 128, 160, 192, 256, 320)], box, 3)
+        self.all_audio = QCheckBox("Keep all audio tracks")
+        self.surround = QCheckBox("Keep surround (5.1 / 7.1)")
+        box.addWidget(self.all_audio)
+        box.addWidget(self.surround)
         box = card("", compression_tab)
         self.compress = combo("Mode:", [
             ("Copy (no re-encode)", "copy"), ("Quality % (higher is better)", "quality"),
@@ -287,6 +292,8 @@ class LayoutMixin:
         self.resolution = combo("Resolution:", [("Original", 0)] + [
             (f"{w}x{h} ({h}p)", h) for w, h in
             ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
+        self.keep_subs = QCheckBox("Keep subtitle tracks")
+        box.addWidget(self.keep_subs)
         self.value_label = QLabel()
         box.addWidget(self.value_label)
         self.value = QSpinBox()

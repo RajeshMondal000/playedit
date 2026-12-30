@@ -38,6 +38,7 @@ class Timeline(QWidget):
         self.setMinimumHeight(100)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._hover = HoverPreview(self, self._preview_at)  # one for the widget's lifetime
         self.set_media(0, [], [False], "cut")
 
     def set_media(self, duration, markers, selected, mode) -> None:
@@ -45,7 +46,7 @@ class Timeline(QWidget):
         self.duration, self.markers, self.selected, self.mode = duration, markers, selected, mode
         self.start, self.span = 0.0, duration or 1.0
         self.position, self._drag, self._moved = 0.0, None, False
-        HoverPreview(self, self._preview_at)
+        self._hover.hide()
         self.view_changed.emit()
         self.update()
 
