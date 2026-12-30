@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
 
+from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
@@ -47,6 +48,8 @@ class _RoundedMenus(QObject):
 class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
+        self._feedback = ButtonFeedback(self)  # hover and click response on all buttons
+        QApplication.instance().installEventFilter(self._feedback)
         self.setWindowTitle("PlayEdit")
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)

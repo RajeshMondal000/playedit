@@ -329,7 +329,7 @@ class PlayerPage(QWidget):
         self.panel.files_dropped.connect(lambda paths: self.open_paths(paths, play=False))
         self.panel.add_files_requested.connect(self.add_files_dialog)
         self.panel.add_folder_requested.connect(self.add_folder_dialog)
-        self.panel.load_requested.connect(self.load_playlist_dialog)
+        self.panel.load_requested.connect(self.show_load_menu)
         self.panel.save_requested.connect(self.save_playlist_dialog)
         self.panel.clear_requested.connect(self._clear_playlist)
 
@@ -491,7 +491,7 @@ class PlayerPage(QWidget):
         paths = list(paths)
         if any(Path(p).is_dir() or Path(p).suffix.lower() in PLAYLIST_EXT for p in paths):
             self.history.add(self.playlist)
-            self._clear_playlist()
+            self._clear_playlist(keep_current=False)
         try:
             for path in map(Path, paths):
                 if path.is_dir():
@@ -570,7 +570,9 @@ class PlayerPage(QWidget):
         self.panel.refresh(self.playlist.items, self.playlist.current_index)
 
     def _remove_items(self, rows: list) -> None:
-        self.playlist.remove(rows)
+        playing = self._playing_item()
+        self.playlist.remove([r for r in rows
+                              if not (0 <= r < len(self.playlist.items) and self.playlist.items[r] is playing)])
         self._refresh_playlist()
 
     def _reorder_items(self, order: list) -> None:
@@ -601,8 +603,24 @@ class PlayerPage(QWidget):
             return None
         return item.path, item.duration * x / slider.width(), item.duration
 
-    def _clear_playlist(self) -> None:
-        self.playlist.clear()
+    def _playing_item(self):
+        """The entry whose video is loaded; Clear and Remove leave it alone."""
+        item = self.playlist.current
+        return item if item is not None and item.path == self.current_file else None
+
+    def show_load_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Playlist file…", self.load_playlist_dialog)
+        self.fill_history_menu(menu.addMenu("Previous sessions"))
+        menu.exec(QCursor.pos())
+        menu.deleteLater()
+
+    def _clear_playlist(self, *_, keep_current: bool = True) -> None:
+        playing = self._playing_item() if keep_current else None
+        if playing is None:
+            self.playlist.clear()
+        else:
+            self.playlist.remove([i for i, item in enumerate(self.playlist.items) if item is not playing])
         self._probe_queue.clear()
         self._refresh_playlist()
 
@@ -824,7 +842,7 @@ class PlayerPage(QWidget):
 
     def load_saved_playlist(self, name: str) -> None:
         paths = self.library.playlist_paths(name)
-        self._clear_playlist()
+        self._clear_playlist(keep_current=False)
         self.playlist.add(paths)  # missing files stay visible as missing
         self._queue_probes(self.playlist.items)
         self._refresh_playlist()
