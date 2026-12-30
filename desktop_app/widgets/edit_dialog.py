@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRect, Qt, Signal
+from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
     QPushButton, QSpinBox, QWidget)
 
-from desktop_app.services.effects import DEFAULTS, POSITIONS, clean_edits, hardware_encoders
+from desktop_app.services.effects import (
+    DEFAULTS, HARDWARE, POSITIONS, clean_edits, hardware_encoders)
 
 PLACES = [(name.replace("_", " ").title(), name) for name in POSITIONS]
 ASPECTS = [("Original", ""), *((a, a) for a in ("16:9", "9:16", "1:1", "4:5", "4:3"))]
@@ -72,15 +74,47 @@ SECTIONS = {
 
 
 class _EncoderCombo(QComboBox):
-    """Testing the hardware takes a moment, so it waits until the list is opened."""
+    """Testing the hardware takes seconds, so it runs in the background on first use."""
 
-    loaded = False
+    def __init__(self) -> None:
+        super().__init__()
+        self._thread: threading.Thread | None = None
+        self._found: tuple[str, ...] | None = None
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._collect)
 
     def load(self) -> None:
-        if not self.loaded:
-            self.loaded = True
-            for name in hardware_encoders():
+        if self._thread is not None:
+            return
+
+        def check():
+            self._found = hardware_encoders()
+
+        self._thread = threading.Thread(target=check, daemon=True)
+        self._thread.start()
+        self.addItem("Checking hardware…")
+        self.model().item(self.count() - 1).setEnabled(False)
+        self._timer.start(100)
+
+    def _collect(self) -> None:
+        if self._thread is None or self._thread.is_alive():
+            return
+        self._timer.stop()
+        found = self._found or ()
+        for index in range(self.count() - 1, 0, -1):  # keep "Software" at the top
+            if self.itemData(index) not in found:
+                self.removeItem(index)  # the placeholder, or an encoder this PC lacks
+        for name in found:
+            if self.findData(name) < 0:
                 self.addItem(name, name)
+
+    def choose(self, value: str) -> None:
+        """Select a stored encoder at once; the check removes it if it does not work here."""
+        if value in HARDWARE and self.findData(value) < 0:
+            self.addItem(value, value)
+        self.setCurrentIndex(max(0, self.findData(value)))
+        if value:
+            self.load()
 
     def showPopup(self) -> None:  # noqa: N802
         self.load()
@@ -127,9 +161,10 @@ class EditFields(QObject):
                 widget.addItem(text, data)
 
             def write(value, box=widget):
-                if value and isinstance(box, _EncoderCombo):
-                    box.load()
-                box.setCurrentIndex(max(0, box.findData(value)))
+                if isinstance(box, _EncoderCombo):
+                    box.choose(value)
+                else:
+                    box.setCurrentIndex(max(0, box.findData(value)))
 
             widget.currentIndexChanged.connect(self._emit)
             self._fields[key] = widget.currentData, write

@@ -1,6 +1,7 @@
 """libmpv preview and result playback."""
 from __future__ import annotations
 
+import logging
 import time
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from desktop_app.pages.player_page import SeekSlider
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.editor.models import clock
 
+from desktop_app.services import effects
 from desktop_app.services.video import grab_frame
 from desktop_app.widgets.overlay import Toast
 
@@ -59,6 +61,31 @@ class PreviewMixin:
         except Exception as exc:
             self._engine_failed = True
             QMessageBox.warning(self, "Preview unavailable", f"{exc}\n\nExport still works.")
+
+    def apply_preview_effects(self) -> None:
+        """Run the picture edits of the export on the preview, through mpv's filters."""
+        if self.controller is None or not self.controller.is_loaded or not self.clip:
+            return
+        chain = effects.preview_filters(self.edits, self.clip.info.width, self.clip.info.height,
+                                        self.clip.info.fps)
+        try:
+            # Software filters need frames copied back from the hardware decoder.
+            self.controller.set_property("hwdec", "auto-copy" if chain else "auto")
+            self.controller.set_property("vf", f"lavfi=[{chain}]" if chain else "")
+        except PlaybackError:
+            logging.warning("The preview cannot show these edits: %s", chain, exc_info=True)
+        self.sync_preview_speed(self.timeline.position)
+
+    def sync_preview_speed(self, position: float) -> None:
+        if self.controller is None or not self.controller.is_loaded or not self.clip:
+            return
+        speed = self.edits["speed"] * self.clip.fitted_speeds()[self.section_index(position)]
+        if speed != self._preview_speed:
+            try:
+                self.controller.set_property("speed", speed)
+                self._preview_speed = speed
+            except PlaybackError:
+                logging.warning("The preview speed could not be set", exc_info=True)
 
     def build_overlay(self) -> None:
         self.overlay = ControlsOverlay(self, self.surface, lambda: bool(
@@ -131,6 +158,8 @@ class PreviewMixin:
         if self.controller is None:
             return
         self.controller.pause()
+        self._preview_speed = None  # set again for the new file
+        self.apply_preview_effects()
         if self.clip:  # the very first frame is often blank (fade-in)
             try:
                 self.seek(min(1.0, self.clip.info.duration / 2))
@@ -156,6 +185,7 @@ class PreviewMixin:
         if clip is None:
             return
         self.show_position(position)
+        self.sync_preview_speed(position)
         if self.preview.isChecked() and controller is not None and not controller.is_paused:
             segments = clip.segments()
             if not any(a - 0.05 <= position < b for a, b in segments):
@@ -169,9 +199,9 @@ class PreviewMixin:
         clip = self.clip
         if clip is None:
             return
-        segments = clip.segments()
-        done = sum(max(0.0, min(position, b) - a) for a, b in segments)
-        total = sum(b - a for a, b in segments)
+        pieces, overall = clip.pieces(), self.edits["speed"]
+        done = sum(max(0.0, min(position, b) - a) / s for a, b, s in pieces) / overall
+        total = sum((b - a) / s for a, b, s in pieces) / overall
         if not self.result.isSliderDown():
             self.result.setValue(int(done / total * 1000) if total else 0)
             self.result_label.setText(f"{clock(done)[:8]} / {clock(total)[:8]}")
@@ -208,13 +238,12 @@ class PreviewMixin:
         if not self.clip:
             return
         self.preview.setChecked(True)
-        segments = self.clip.segments()
-        self.result_label.setText(
-            f"{clock(sum(b - a for a, b in segments) * value / 1000)[:8]} / "
-            f"{clock(sum(b - a for a, b in segments))[:8]}")
-        left = sum(b - a for a, b in segments) * value / 1000
-        for a, b in segments:
-            if left <= b - a:
-                self.seek(a + left)
+        pieces = self.clip.pieces()
+        lengths = [(b - a) / s / self.edits["speed"] for a, b, s in pieces]
+        left = sum(lengths) * value / 1000
+        self.result_label.setText(f"{clock(left)[:8]} / {clock(sum(lengths))[:8]}")
+        for (a, _, speed), length in zip(pieces, lengths):
+            if left <= length:
+                self.seek(a + left * speed * self.edits["speed"])
                 return
-            left -= b - a
+            left -= length

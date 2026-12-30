@@ -15,7 +15,7 @@ from desktop_app.editor.clip_manager import ClipsMixin
 from desktop_app.editor.cut_tools import CutsMixin
 from desktop_app.editor.preview_controller import PreviewMixin
 from desktop_app.editor.export_manager import ExportMixin
-from desktop_app.editor.models import RIGHT_PANEL_MIN_WIDTH
+from desktop_app.editor.models import RIGHT_PANEL_MIN_WIDTH, RIGHT_PANEL_SMALL_WIDTH
 from desktop_app.editor.theme import STYLE, LIGHT_STYLE
 
 from desktop_app.widgets.icons import icon
@@ -59,7 +59,9 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
     def resizeEvent(self, event) -> None:  # noqa: N802
         """Scale the settings panel; shorten cut labels when the row is too narrow."""
         super().resizeEvent(event)
-        self.right_pane.setFixedWidth(max(RIGHT_PANEL_MIN_WIDTH, round(self.width() * 0.26)))
+        self.right_pane.setFixedWidth(
+            RIGHT_PANEL_SMALL_WIDTH if self.width() < 1200
+            else max(RIGHT_PANEL_MIN_WIDTH, round(self.width() * 0.26)))
         narrow = self.width() < 1450
         if narrow == self._narrow:
             return

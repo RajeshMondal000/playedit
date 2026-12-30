@@ -42,10 +42,18 @@ class ExportMixin:
         self.edits = effects.clean_edits(edits)
         self.fields.fill(self.edits)
         self.sync_edit_count()
+        self.edits_applied()
 
     def edits_changed(self) -> None:
         self.edits = self.fields.values()
         self.sync_edit_count()
+        self.edits_applied()
+
+    def edits_applied(self) -> None:
+        """Show the new edits in the preview and in the duration estimates."""
+        self.apply_preview_effects()
+        if self.clip:
+            self.refresh()
 
     def sync_edit_count(self) -> None:
         count = len(effects.changed(self.edits))
@@ -114,11 +122,14 @@ class ExportMixin:
             return
         stem, ext = Path(clip.info.path).stem, self.container.currentData()
         jobs, number = [], 0
+        pieces = clip.pieces()
         for segment in segments:
             number += 1
             while (target := Path(folder) / f"{stem}_part{number}.{ext}").exists():
                 number += 1
             part = copy(clip)
+            inside = [p for p in pieces if p[0] >= segment[0] - 0.001 and p[1] <= segment[1] + 0.001]
+            part.pieces = lambda chosen=inside: chosen
             part.segments = lambda piece=segment: [piece]
             jobs.append(([part], target))
         self.start(jobs)
@@ -173,7 +184,7 @@ class ExportMixin:
                 first = clips[0].info
                 width, height = effects.geometry(text, first.width, first.height, settings.height)
                 settings.edits["text_image"] = render_text(text["text"], width, height, text["text_size"])
-            self._jobs.append(([(c.info, list(c.segments())) for c in clips], settings, target))
+            self._jobs.append(([(c.info, list(c.pieces())) for c in clips], settings, target))
             self.queue_status[target] = "Waiting"
         self._count = len(self.queue_status)
         self.set_busy(True)

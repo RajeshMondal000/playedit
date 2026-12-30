@@ -122,6 +122,52 @@ def picture(e: dict, fps: float) -> list[str]:
     return out
 
 
+def preview_filters(edits: dict, width: int, height: int, fps: float) -> str:
+    """The edits that change the picture, as one filter chain for the player ("" = none).
+
+    Speed is left out: the player changes it itself.
+    """
+    e = {**clean_edits(edits), "speed": 1.0}
+    chain = shape(e)
+    if e["size"] or (e["out_w"] and e["out_h"]):
+        chain.append(resize(e, *geometry(e, width, height, 0)))
+    return ",".join(chain + picture(e, fps))
+
+
+HDR_TRANSFERS = ("smpte2084", "arib-std-b67")  # PQ and HLG
+
+
+def tonemap(transfer: str, primaries: str = "", matrix: str = "") -> list[str]:
+    """HDR to 8-bit BT.709. Missing tags are taken to be BT.2020, as HDR video is."""
+    return [f"zscale=tin={transfer}:pin={primaries or 'bt2020'}:min={matrix or 'bt2020nc'}"
+            ":t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
+            "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]
+
+
+@lru_cache(maxsize=1)
+def can_tonemap() -> bool:
+    """zscale is only there when FFmpeg was built with libzimg."""
+    ffmpeg = find_tool("ffmpeg")
+    if not ffmpeg:
+        return False
+    try:
+        found = subprocess.run([ffmpeg, "-hide_banner", "-filters"], capture_output=True,
+                               text=True, stdin=subprocess.DEVNULL, timeout=20,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return " zscale " in found.stdout
+
+
+def tempo(speed: float) -> list[str]:
+    """atempo filters for any speed (one filter cannot go below 0.5)."""
+    out = []
+    while speed < 0.5:
+        out.append("atempo=0.5")
+        speed /= 0.5
+    return out + ([f"atempo={speed}"] if speed != 1 else [])
+
+
 def chroma(e: dict) -> str:
     colour = "0x0000FF" if e["key_color"] == "blue" else "0x00FF00"
     return f"chromakey={colour}:{max(1, e['key_strength']) / 200}:0.05"
@@ -129,12 +175,7 @@ def chroma(e: dict) -> str:
 
 def sound(e: dict, seconds: float, speed: float | None = None) -> list[str]:
     speed = e["speed"] if speed is None else speed
-    out = []
-    while speed < 0.5:
-        out.append("atempo=0.5")
-        speed /= 0.5
-    if speed != 1:
-        out.append(f"atempo={speed}")
+    out = tempo(speed)
     if e["volume"] != 100:
         out.append(f"volume={e['volume'] / 100}")
     if e["normalize"]:

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from desktop_app.services.export import (estimate_mb)
 from desktop_app.widgets.timeline import GAP
-from desktop_app.editor.models import clock
+from desktop_app.editor.models import SECTION_SPEEDS, clock
 
 
 class CutsMixin:
@@ -45,7 +45,8 @@ class CutsMixin:
             self.refresh()
 
     def clear_markers(self) -> None:
-        if self.clip and (self.clip.markers or any(self.clip.selected)):
+        if self.clip and (self.clip.markers or any(self.clip.selected)
+                          or any(s != 1 for s in self.clip.speeds)):
             self.snapshot()
             self.clip.restore(([], [False]))
             self.refresh()
@@ -70,8 +71,10 @@ class CutsMixin:
         if any(abs(at - t) < GAP for t in (0.0, *markers, self.clip.info.duration)):
             return
         self.snapshot()
+        speeds = self.clip.fitted_speeds()
         index = bisect(markers, at)
         markers.insert(index, at)
+        speeds.insert(index, speeds[index])
         self.clip.selected.insert(index, self.clip.selected[index])
         self.refresh()
 
@@ -82,9 +85,37 @@ class CutsMixin:
         markers, chosen = self.clip.markers, self.clip.selected
         index = min(range(len(markers)), key=lambda i: abs(markers[i] - self.timeline.position))
         self.snapshot()
+        speeds = self.clip.fitted_speeds()
+        del speeds[index + 1]  # the joined section keeps the left one's speed
         del markers[index]
         chosen[index:index + 2] = [chosen[index] or chosen[index + 1]]
         self.refresh()
+
+    def section_index(self, position: float) -> int:
+        return bisect(self.clip.markers, position) if self.clip else 0
+
+    def set_section_speed(self, speed: float) -> None:
+        """Change the speed of the section under the playhead."""
+        if not self.clip:
+            return
+        speeds = self.clip.fitted_speeds()
+        index = self.section_index(self.timeline.position)
+        if speeds[index] != speed:
+            self.snapshot()
+            speeds[index] = speed
+            self.refresh()
+
+    def fill_speed_menu(self, menu) -> None:
+        menu.clear()
+        if not self.clip:
+            menu.addAction("Add a video first").setEnabled(False)
+            return
+        current = self.clip.fitted_speeds()[self.section_index(self.timeline.position)]
+        for speed in SECTION_SPEEDS:
+            action = menu.addAction(f"{speed:g}×")
+            action.setCheckable(True)
+            action.setChecked(speed == current)
+            action.triggered.connect(lambda _=False, s=speed: self.set_section_speed(s))
 
     def step(self, redo: bool) -> None:
         if not self.clip:
@@ -107,7 +138,7 @@ class CutsMixin:
         if clip is None:
             return
         info = clip.info
-        kept = sum(b - a for a, b in clip.segments())
+        kept = sum((b - a) / s for a, b, s in clip.pieces()) / self.edits["speed"]
         source = Path(info.path)
         size = source.stat().st_size / 1048576 if source.is_file() else 0.0
         ratio = size * kept / info.duration
@@ -136,4 +167,5 @@ class CutsMixin:
         self.info_label.setText(f"{Path(info.path).name}\n{info.width}×{info.height}")
         self.show_position(self.timeline.position)
         self.timeline.update()
+        self.sync_preview_speed(self.timeline.position)
         self.sync_options()

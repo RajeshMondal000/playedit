@@ -41,9 +41,10 @@ class Timeline(QWidget):
         self._hover = HoverPreview(self, self._preview_at)  # one for the widget's lifetime
         self.set_media(0, [], [False], "cut")
 
-    def set_media(self, duration, markers, selected, mode) -> None:
+    def set_media(self, duration, markers, selected, mode, speeds=()) -> None:
         """markers and selected (one flag per section) are edited in place."""
         self.duration, self.markers, self.selected, self.mode = duration, markers, selected, mode
+        self.speeds = speeds
         self.start, self.span = 0.0, duration or 1.0
         self.position, self._drag, self._moved = 0.0, None, False
         self._hover.hide()
@@ -119,6 +120,13 @@ class Timeline(QWidget):
             p.drawRoundedRect(box.adjusted(1.5, 1, -1.5, -1), 5, 5)
             for x in (box.left() + 2, box.right() - 8):
                 p.fillRect(QRectF(x, 42, 6, 20), QColor("#17b37d"))
+        for i, speed in enumerate(self.speeds[:len(bounds) - 1]):
+            if speed != 1:
+                left = max(0.0, self._x(bounds[i]))
+                box = QRectF(left, 32, min(self.width(), self._x(bounds[i + 1])) - left, 16)
+                if box.width() >= 30:
+                    p.setPen(QColor(color("#eaf3f0")))
+                    p.drawText(box, Qt.AlignmentFlag.AlignCenter, f"{speed:g}×")
         for t in self.markers:
             p.setPen(QColor("#17b37d"))
             p.setBrush(QColor("#f6fefc"))

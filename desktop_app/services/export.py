@@ -27,6 +27,7 @@ class MediaInfo:
     details: tuple = ()      # (section, ((label, value), ...))
     codecs: tuple = ()       # (video, audio): Copy mode cannot mix these
     channels: tuple = ()     # channel count of each audio stream
+    color: tuple = ()        # (transfer, primaries, matrix) as tagged in the video
 
 
 class Cancelled(RuntimeError):
@@ -149,7 +150,9 @@ def probe(path, cancel: threading.Event | None = None) -> MediaInfo:
                      any(s.get("codec_type") == "audio" for s in streams), max(32, min(512, rate)), describe(data),
                      tuple(next((s.get("codec_name") for s in streams
                                  if s.get("codec_type") == kind), None) for kind in ("video", "audio")),
-                     tuple(int(s.get("channels") or 2) for s in streams if s.get("codec_type") == "audio"))
+                     tuple(int(s.get("channels") or 2) for s in streams if s.get("codec_type") == "audio"),
+                     tuple("" if video.get(k) in (None, "unknown") else video[k]
+                           for k in ("color_transfer", "color_primaries", "color_space")))
 
 
 def kept_segments(duration: float, ranges, mode: str = "cut") -> list[tuple[float, float]]:
@@ -204,9 +207,15 @@ def join_overlaps(parts: list) -> list:
     return joined
 
 
+def timed_parts(clips) -> list:
+    """[(info, start, length, speed)]; a segment may be (start, end) or (start, end, speed)."""
+    return [(info, s[0], s[1] - s[0], s[2] if len(s) > 2 else 1.0)
+            for info, segments in clips for s in segments]
+
+
 def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     """clips: [(MediaInfo, [(start, end), ...])]. Returns (command, output seconds)."""
-    parts = [(info, a, b - a) for info, segments in clips for a, b in segments]
+    parts = timed_parts(clips)
     if not parts:
         raise ValueError("Everything is cut out. Nothing to export.")
     first = parts[0][0]
@@ -219,7 +228,10 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
             raise ValueError("These videos differ in size, frame rate, codec or audio, so they cannot "
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
-        parts = join_overlaps(parts)
+        if any(speed != 1 for *_, speed in parts):
+            raise ValueError("A speed change needs re-encoding. Choose Quality, Size or CRF "
+                             "instead of Copy.")
+        parts = join_overlaps([part[:3] for part in parts])
         listing = Path(f"{output}.txt")
         listing.write_text("".join(
             "file '{}'\ninpoint {:.3f}\noutpoint {:.3f}\n".format(
@@ -230,41 +242,48 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                  "-map", "0:a?", *(["-map", "0:s?"] if settings.subtitles and container == "mkv" else []),
                  "-c", "copy", str(output)], sum(n for _, _, n in parts))
     width, height = effects.geometry(e, first.width, first.height, settings.height)
-    source_seconds = sum(length for _, _, length in parts)
+    source_seconds = sum(length for _, _, length, _ in parts)
+    lengths = [length / speed for _, _, length, speed in parts]  # after section speeds
+    hdr = [bool(i.color) and i.color[0] in effects.HDR_TRANSFERS for i, *_ in parts]
+    if any(hdr) and not effects.can_tonemap():
+        raise ValueError("This video is HDR and your FFmpeg cannot convert it (no zscale filter). "
+                         "Install a full FFmpeg build, or use Copy mode.")
     overlap = e["transition_s"] if e["transition"] and len(parts) > 1 else 0
-    if overlap and min(n for _, _, n in parts) <= 2 * overlap:
+    if overlap and min(lengths) <= 2 * overlap:
         raise ValueError("Every section must be more than twice as long as the transition.")
     if e["reverse"] and source_seconds > 120:  # reversing holds all frames in memory
         raise ValueError("Reverse is limited to 2 minutes of video. Keep a shorter section.")
-    total = (source_seconds - overlap * (len(parts) - 1)) / e["speed"]
+    total = (sum(lengths) - overlap * (len(parts) - 1)) / e["speed"]
     music = "" if e["mute"] or gif else e["music"]
     replaced = bool(e["audio_file"]) and not e["mute"] and not gif
     audio = not (gif or e["mute"]) and (replaced or bool(music)
-                                      or any(i.has_audio for i, _, _ in parts))
+                                      or any(i.has_audio for i, *_ in parts))
     if e["subs"] == "copy" and not (len(parts) == 1 and e["speed"] == 1 and not e["reverse"] and parts[0][1] < 0.05
-                                    and parts[0][2] >= first.duration - 0.05
+                                    and parts[0][2] >= first.duration - 0.05 and parts[0][3] == 1
                                     and container in ("mkv", "mp4", "mov")):
         raise ValueError("Copying subtitles while re-encoding needs one uncut video at normal speed "
                          "in MKV, MP4 or MOV. Burn them in, or use Copy mode with MKV.")
-    if e["subs"] == "burn" and e["sub_file"] and len({i.path for i, _, _ in parts}) > 1:
+    if e["subs"] == "burn" and e["sub_file"] and len({i.path for i, *_ in parts}) > 1:
         raise ValueError("A subtitle file can only be burned into a single video.")
     webm = container == "webm"
     video, sound = settings.video_codec, settings.audio_codec
     if webm:
         video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
         sound = sound if sound in ("libopus", "libvorbis") else "libopus"
-    counts = [max(len(i.channels), int(i.has_audio)) for i, _, _ in parts]
+    counts = [max(len(i.channels), int(i.has_audio)) for i, *_ in parts]
     tracks = (max(1, *counts) if settings.all_audio and not replaced else 1) if audio else 0
-    most = max((c for i, _, _ in parts for c in i.channels), default=2)
+    most = max((c for i, *_ in parts for c in i.channels), default=2)
     layout = "stereo"
     if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
         layout = "7.1" if most >= 8 else "5.1"
     fps = settings.fps or first.fps
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters, pads = [], ""
-    for i, (info, start, length) in enumerate(parts):
+    for i, (info, start, length, speed) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
         chain = ["scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih", "setsar=1"]
+        if hdr[i]:  # before anything is drawn on the picture
+            chain += effects.tonemap(*info.color)
         if e["subs"] == "burn":  # shift to source time so the cues line up
             burn = (f"filename={effects.escape(e['sub_file'])}" if e["sub_file"] else
                     f"filename={effects.escape(Path(info.path).resolve())}"
@@ -272,20 +291,23 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             chain += [f"setpts=PTS+{start:.3f}/TB", f"subtitles={burn}", "setpts=PTS-STARTPTS"]
         chain += ["deshake"] * e["stabilize"] + ["reverse"] * e["reverse"]
         chain += [*effects.shape(e), effects.resize(e, width, height), "setsar=1",
+                  *([f"setpts=(PTS-STARTPTS)/{speed}"] if speed != 1 else []),
                   f"fps={fps:.3f}", "format=yuv420p", *(["settb=AVTB"] if overlap else [])]
         filters.append(f"[{i}:v:0]{','.join(chain)}[v{i}]")
         pads += f"[v{i}]"
         for t in range(0 if replaced else tracks):  # a missing track contributes silence
             backwards = "areverse," if e["reverse"] else ""
-            source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},apad,"
+            faster = "".join(f"{step}," for step in effects.tempo(speed))
+            source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},"
+                      f"{faster}apad,"
                       if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
-            filters.append(f"{source}atrim=duration={length:.3f}[a{i}_{t}]")
+            filters.append(f"{source}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
     joined = 0 if replaced else tracks
     if overlap:
         video_label, offset = "v0", 0.0
         for i in range(1, len(parts)):
-            offset += parts[i - 1][2] - overlap
+            offset += lengths[i - 1] - overlap
             filters.append(f"[{video_label}][v{i}]xfade=transition={e['transition']}:"
                            f"duration={overlap}:offset={offset:.3f}[x{i}]")
             video_label = f"x{i}"
@@ -379,9 +401,13 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         names = ", ".join(sorted(n.removeprefix("lib").removesuffix("_ks") for n in bad))
         raise ValueError(f"{container.upper()} cannot hold {names}. Choose MKV or another codec.")
     command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-c:v", video]
+    if any(hdr):  # the output is SDR now; say so instead of keeping the HDR tags
+        command += ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
     if cover:
         command += ["-map", f"{number}:v:0", "-c:v:1", "png", "-frames:v:1", "1",
                     "-disposition:v:1", "attached_pic"]
+        if hdr[0]:
+            command += ["-filter:v:1", ",".join(effects.tonemap(*first.color))]
     if e["subs"] == "copy":
         track = f":{e['sub_track'] - 1}" if e["sub_track"] else ""
         command += ["-map", f"0:s{track}?", "-c:s", "copy" if container == "mkv" else "mov_text"]
@@ -418,18 +444,19 @@ AUDIO_OUTPUTS = {"mp3": "libmp3lame", "m4a": "aac", "wav": "pcm_s16le", "flac": 
 
 def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     """The first audio track of the kept sections, with the audio edits applied."""
-    parts = [(info, a, b - a) for info, segments in clips for a, b in segments]
-    if not any(info.has_audio for info, _, _ in parts):
+    parts = timed_parts(clips)
+    if not any(info.has_audio for info, *_ in parts):
         raise ValueError("There is no audio to extract.")
     e = effects.clean_edits(settings.edits)
-    total = sum(n for _, _, n in parts) / e["speed"]
+    total = sum(n / speed for _, _, n, speed in parts) / e["speed"]
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters = []
-    for i, (info, start, length) in enumerate(parts):
+    for i, (info, start, length, speed) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
         head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad," if info.has_audio \
             else "anullsrc=r=48000:cl=stereo,"
-        filters.append(f"{head}atrim=duration={length:.3f}[a{i}]")
+        faster = "".join(f"{step}," for step in effects.tempo(speed)) if info.has_audio else ""
+        filters.append(f"{head}{faster}apad,atrim=duration={length / speed:.3f}[a{i}]")
     filters.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[ac]")
     filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[a]")
     codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]

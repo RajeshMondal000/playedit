@@ -119,7 +119,8 @@ class ResourcePanel(QWidget):
         self.app_label = QLabel()
         self.app_label.setWordWrap(True)
         layout.addWidget(self.app_label)
-        note = QLabel("Export currently encodes on the CPU, so high CPU and low GPU is normal.")
+        note = QLabel("Software export encodes on the CPU. With a hardware encoder (Video tab), "
+                      "the GPU does the encoding; effects still use the CPU.")
         note.setWordWrap(True)
         layout.addWidget(note)
         layout.addStretch(1)

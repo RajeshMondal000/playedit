@@ -59,7 +59,8 @@ class ProjectsMixin:
         first = Path(self.clips[0].info.path).stem
         more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
         entries = [(c.seq, {"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
-                            "selected": c.selected, "preset": c.preset}) for c in self.clips]
+                            "selected": c.selected, "speeds": c.speeds,
+                            "preset": c.preset}) for c in self.clips]
         current = self.clips.index(self.clip) if self.clip in self.clips else 0
         # Files still loading are part of the project: a save now must not drop them.
         for order, path in self.ingest.pending_items():
@@ -192,6 +193,8 @@ class ProjectsMixin:
             clip.markers[:] = markers
             clip.selected[:] = flags + [False] * (len(markers) + 1 - len(flags))
             clip.mode = data.get("mode", "cut")
+            clip.speeds[:] = data.get("speeds", [])
+            clip.fitted_speeds()
             preset = data.get("preset")  # every index must exist in its control
             clip.preset = preset if preset and all(
                 i < w.count() for i, w in zip(preset[0], self.widgets())) else None

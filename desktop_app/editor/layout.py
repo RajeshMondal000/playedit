@@ -19,7 +19,7 @@ from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.timeline import Timeline
-from desktop_app.editor.models import Clip, RIGHT_PANEL_MIN_WIDTH
+from desktop_app.editor.models import Clip, RIGHT_PANEL_SMALL_WIDTH
 from desktop_app.editor.theme import STYLE
 from desktop_app.widgets.settings_tabs import SettingsTabs
 
@@ -169,6 +169,8 @@ class LayoutMixin:
                            ("Save current frame as image…\tS", self.save_frame),
                            ("Keyboard and mouse help", self.show_help)):
             menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
+        speed_menu = menu.addMenu("Speed of the section at the playhead")
+        speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
         more.setMenu(menu)
         self._icon_buttons.append((more, "more"))
         tools.addWidget(more)
@@ -244,7 +246,7 @@ class LayoutMixin:
             group.addButton(heading, index)
         self.settings_heading.setChecked(True)
         group.idClicked.connect(self.views.setCurrentIndex)
-        right_pane.setFixedWidth(RIGHT_PANEL_MIN_WIDTH)
+        right_pane.setFixedWidth(RIGHT_PANEL_SMALL_WIDTH)
 
         self.list = QListWidget()
         self.list.setIconSize(QSize(96, 54))
@@ -328,6 +330,7 @@ class LayoutMixin:
         for widget in (self.video_codec, self.resolution):
             widget.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
         self.edits = dict(DEFAULTS)
+        self._preview_speed = None
         self.queue_status: dict = {}
         self.fields = EditFields(self)
         for name, column in (("Video", video_tab), ("Frame", frame_tab), ("Color", color_tab),
@@ -338,6 +341,11 @@ class LayoutMixin:
             self.fields.build(name, box)
             if name == "Subtitles":
                 box.addWidget(self.keep_subs)
+            if name == "Video":
+                section = button("Speed of section at playhead", lambda: None, box, "plain")
+                choices = QMenu(section)
+                choices.aboutToShow.connect(lambda m=choices: self.fill_speed_menu(m))
+                section.setMenu(choices)
         box = card("Other outputs", export_tab)
         button("Export queue…", self.show_queue, box, "plain")
         button("Export GIF…", self.export_gif, box, "plain")

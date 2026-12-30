@@ -78,7 +78,7 @@ class ClipsMixin:
     def remove_clip(self) -> None:
         row = self.list.currentRow()
         if row >= 0 and self._process is None:
-            if self.clips[row].markers and QMessageBox.question(
+            if (self.clips[row].markers or any(s != 1 for s in self.clips[row].speeds)) and QMessageBox.question(
                     self, "Remove clip", "Discard the cuts made on this clip?") \
                     != QMessageBox.StandardButton.Yes:
                 return
@@ -186,7 +186,8 @@ class ClipsMixin:
             if self.controller is not None:
                 self.controller.stop()
             return
-        self.timeline.set_media(clip.info.duration, clip.markers, clip.selected, clip.mode)
+        self.timeline.set_media(clip.info.duration, clip.markers, clip.selected, clip.mode,
+                                clip.fitted_speeds())
         self.mode.setCurrentIndex(self.mode.findData(clip.mode))
         self.refresh()
         QTimer.singleShot(0, self.open_preview)

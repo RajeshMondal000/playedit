@@ -25,6 +25,10 @@ def clean(project) -> dict | None:
         markers, selected = clip.get("markers"), clip.get("selected")
         clip["markers"] = sorted(filter(number, markers)) if isinstance(markers, list) else []
         clip["selected"] = [bool(v) for v in selected] if isinstance(selected, list) else []
+        if "speeds" in clip:  # older projects have none
+            speeds = clip["speeds"]
+            clip["speeds"] = [float(v) if number(v) and 0.25 <= v <= 4 else 1.0
+                              for v in speeds] if isinstance(speeds, list) else []
         if clip.get("mode") not in ("cut", "keep"):
             clip["mode"] = "cut"
         preset = clip.get("preset")
