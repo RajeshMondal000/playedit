@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QButtonGroup, QStackedWidget,
     QCheckBox, QDialog, QFrame, QHBoxLayout, QScrollArea, QSlider,
     QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QWidget)
@@ -207,7 +208,9 @@ class LayoutMixin:
         columns.setStretchFactor(1, 1)
         tabs = SettingsTabs()
         self.tabs = tabs
-        right.addWidget(tabs, 1)
+        self.views = QStackedWidget()  # settings, or computer usage
+        self.views.addWidget(tabs)
+        right.addWidget(self.views, 1)
 
         def page(title):
             content = QWidget()
@@ -226,7 +229,21 @@ class LayoutMixin:
             page, ("Mode", "Video", "Frame", "Color", "Effects", "Audio", "Subtitles", "Overlay",
                    "Compression", "Merge", "Export"))
         self.audio_tab_index = 5
-        tabs.addTab(ResourcePanel(), "Usage")
+        usage = QScrollArea()
+        usage.setWidgetResizable(True)
+        usage.setWidget(ResourcePanel())
+        self.views.addWidget(usage)
+        # Heading buttons for this panel; the main window puts them in the header.
+        self.settings_heading, self.usage_button = QPushButton("Settings"), QPushButton("Usage")
+        group = QButtonGroup(self)
+        for index, heading in enumerate((self.settings_heading, self.usage_button)):
+            heading.setObjectName("paneTab")
+            heading.setCheckable(True)
+            heading.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            heading.setCursor(Qt.CursorShape.PointingHandCursor)
+            group.addButton(heading, index)
+        self.settings_heading.setChecked(True)
+        group.idClicked.connect(self.views.setCurrentIndex)
         right_pane.setFixedWidth(RIGHT_PANEL_MIN_WIDTH)
 
         self.list = QListWidget()

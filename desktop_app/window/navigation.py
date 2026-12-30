@@ -45,7 +45,8 @@ class NavigationMixin:
         self.bar.setVisible(player)
         self.back_button.setVisible(editor)
         self.switch_button.setVisible(player)
-        for widget in self.editor_tools:
+        for widget in (*self.editor_tools, self.editor_page.settings_heading,
+                       self.editor_page.usage_button):
             widget.setVisible(editor)
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
@@ -98,6 +99,7 @@ class NavigationMixin:
         self.show_editor()
         title = {"Trim": "Mode", "Merge": "Merge", "Compress": "Compression", "Convert": "Video",
                  "Speed": "Video", "Effects": "Effects"}[name]
+        self.editor_page.settings_heading.click()  # leave the Usage view
         tabs = self.editor_page.tabs
         for index in range(tabs.count()):
             if tabs.tabText(index) == title:

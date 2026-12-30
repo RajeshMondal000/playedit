@@ -231,7 +231,9 @@ class MenusMixin:
         end = QHBoxLayout(self.tail)
         end.setContentsMargins(0, 0, 0, 0)
         end.setSpacing(8)
+        end.insertWidget(0, self.editor_page.settings_heading)
         end.addStretch(1)
+        end.addWidget(self.editor_page.usage_button)
         for widget in (self.nav_theme, WindowButtons()):
             end.addWidget(widget)
         line.addWidget(self.tail)
@@ -261,6 +263,7 @@ class MenusMixin:
             QPushButton:hover {{ background: {hover}; }}
             QPushButton#accent {{ color: white; border: none; background: qlineargradient(
                 x1:0, y1:0, x2:1, y2:0, stop:0 #e96a12, stop:1 #ff9438); }}
+            QPushButton#paneTab:checked {{ color: white; border: none; background: #f07816; }}
             QPushButton#brand {{ background: transparent; border: none; font-size: 14pt;
                 font-weight: 800; padding: 2px 6px; }}
             QPushButton#brand:hover {{ background: {hover}; }}
