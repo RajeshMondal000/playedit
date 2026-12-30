@@ -148,6 +148,54 @@ def _draw(p: QPainter, name: str, ink: QColor) -> None:
                            ((5.3, 5.3), (6.7, 6.7)), ((17.3, 17.3), (18.7, 18.7)),
                            ((5.3, 18.7), (6.7, 17.3)), ((17.3, 6.7), (18.7, 5.3))):
             line(start, end)
+    elif name == "menu":
+        for y in (6, 12, 18):
+            line((4, y), (20, y))
+    elif name == "tab-mode":  # two switches
+        box(3, 4, 18, 7, 3.5)
+        box(3, 13, 18, 7, 3.5)
+        p.setBrush(ink)
+        circle(17.5, 7.5, 1.8)
+        circle(6.5, 16.5, 1.8)
+    elif name == "tab-video":  # film strip
+        box(3, 4, 18, 16, 2)
+        line((7, 4), (7, 20))
+        line((17, 4), (17, 20))
+        for y in (8, 12, 16):
+            line((3, y), (7, y))
+            line((17, y), (21, y))
+    elif name == "tab-frame":  # crop corners
+        line((7, 2), (7, 17), (22, 17))
+        line((2, 7), (17, 7), (17, 22))
+    elif name == "tab-color":  # droplet, half filled
+        drop = QPainterPath(QPointF(12, 3))
+        drop.cubicTo(14, 7, 19, 10, 19, 14.5)
+        drop.cubicTo(19, 23.5, 5, 23.5, 5, 14.5)
+        drop.cubicTo(5, 10, 10, 7, 12, 3)
+        p.drawPath(drop)
+        solid((12, 7), (12, 19), (9, 18), (7.5, 14.5), (9, 11))
+    elif name == "tab-effects":  # sparkles
+        solid((10, 4), (12, 11), (19, 13), (12, 15), (10, 22), (8, 15), (1, 13), (8, 11))
+        line((18, 2), (18, 8))
+        line((15, 5), (21, 5))
+    elif name == "tab-overlay":  # stacked layers
+        line((12, 3), (21, 8), (12, 13), (3, 8), (12, 3))
+        line((3, 12.5), (12, 17.5), (21, 12.5))
+        line((3, 16.5), (12, 21.5), (21, 16.5))
+    elif name == "tab-compression":  # arrows pressing inwards
+        line((4, 12), (20, 12))
+        line((12, 2), (12, 8))
+        line((9, 5.5), (12, 8.5), (15, 5.5))
+        line((12, 22), (12, 16))
+        line((9, 18.5), (12, 15.5), (15, 18.5))
+    elif name == "tab-merge":  # two paths joining
+        line((4, 4), (12, 12), (12, 21))
+        line((20, 4), (12, 12))
+        line((9, 18), (12, 21), (15, 18))
+    elif name == "tab-export":  # out of the tray
+        line((4, 14), (4, 20), (20, 20), (20, 14))
+        line((12, 15), (12, 3))
+        line((7, 8), (12, 3), (17, 8))
     elif name == "settings":
         for y, knob in ((6, 15), (12, 8), (18, 13)):
             line((4, y), (knob - 2.5, y))

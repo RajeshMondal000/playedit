@@ -48,11 +48,13 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         for index, name in enumerate(("keep", "scissors")):
             self.mode.setItemIcon(index, icon(name, ink, on="#ffffff"))
         self._ink = ink
+        self.tabs.set_ink(ink)
         self.sync_result_button()
         self.update()
 
     def show_usage(self, shown: bool) -> None:
         self.views.setCurrentIndex(int(shown))
+        self.tabs.menu_button.setVisible(not shown)
         self.pane_title.setText("Usage" if shown else "Settings")
         self.usage_button.setToolTip("Back to settings" if shown else "Computer usage")
 

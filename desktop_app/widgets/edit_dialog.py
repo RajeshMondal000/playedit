@@ -170,6 +170,7 @@ class EditFields(QObject):
             self._fields[key] = widget.currentData, write
         else:
             line = QLineEdit()
+            line.setMinimumWidth(40)  # lets the panel stay narrow
             line.textChanged.connect(self._emit)
             self._fields[key] = line.text, line.setText
             if kind == "text":

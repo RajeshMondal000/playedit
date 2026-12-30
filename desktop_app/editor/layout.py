@@ -214,7 +214,11 @@ class LayoutMixin:
         self.views.addWidget(tabs)
         self.pane_title = QLabel("Settings")
         self.pane_title.setStyleSheet("font-size:13pt; font-weight:700; padding:2px 6px 4px 6px;")
-        right.addWidget(self.pane_title)
+        heading = QHBoxLayout()
+        heading.addWidget(self.pane_title)
+        heading.addStretch(1)
+        heading.addWidget(tabs.menu_button)
+        right.addLayout(heading)
         right.addWidget(self.views, 1)
 
         def page(title):
@@ -225,8 +229,10 @@ class LayoutMixin:
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setWidget(content)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            tabs.addTab(scroll, title)
+            # A sideways bar only if the names leave too little room in a small window.
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            tabs.addTab(scroll, title, f"tab-{title.lower()}" if title not in ("Audio", "Subtitles")
+                        else title.lower())
             return layout
 
         (mode_tab, video_tab, frame_tab, color_tab, effects_tab, audio_tab, subtitle_tab,
