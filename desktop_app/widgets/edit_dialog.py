@@ -1,14 +1,14 @@
-"""The export edits dialog, and titles rendered to images for FFmpeg to overlay."""
+"""Export edit controls, placed in the editor tabs, and titles rendered to images."""
 from __future__ import annotations
 
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QRect, Qt
+from PySide6.QtCore import QObject, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QLineEdit, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
+    QPushButton, QSpinBox, QWidget)
 
 from desktop_app.services.effects import DEFAULTS, POSITIONS, clean_edits, hardware_encoders
 
@@ -23,112 +23,144 @@ TRANSITIONS = [("None", ""), ("Crossfade", "fade"), ("Fade to black", "fadeblack
                ("Dissolve", "dissolve"), ("Wipe left", "wipeleft"), ("Wipe right", "wiperight"),
                ("Slide left", "slideleft"), ("Circle open", "circleopen")]
 VIDEO = "Video or image (*.mp4 *.mkv *.mov *.webm *.avi *.png *.jpg *.jpeg *.webp)"
-TABS = {
-    "Video": [("speed", "Speed", (0.25, 4.0)), ("brightness", "Brightness", (-100, 100)),
-              ("contrast", "Contrast %", (0, 200)), ("saturation", "Saturation %", (0, 300)),
-              ("gamma", "Gamma %", (10, 300)), ("blur", "Blur", (0, 20)),
-              ("sharpen", "Sharpen", (0, 100)), ("grayscale", "Grayscale", None),
-              ("vignette", "Vignette", None), ("encoder", "Hardware encoder", "encoder")],
-    "Frame": [("aspect", "Crop to aspect", ASPECTS), ("crop_left", "Crop left %", (0, 45)),
-              ("crop_top", "Crop top %", (0, 45)), ("crop_right", "Crop right %", (0, 45)),
-              ("crop_bottom", "Crop bottom %", (0, 45)),
-              ("rotate", "Rotate", [(f"{d}°", d) for d in (0, 90, 180, 270)]),
-              ("flip_h", "Flip horizontally", None), ("flip_v", "Flip vertically", None),
-              ("size", "Output size", SIZES), ("out_w", "Custom width", (0, 7680)),
-              ("out_h", "Custom height", (0, 4320)),
-              ("fit", "Fit", [("Add bars", "pad"), ("Fill and crop", "fill")])],
-    "Color": [("temperature", "Temperature", (-100, 100)), ("tint", "Tint (green / magenta)", (-100, 100)),
-              ("exposure", "Exposure", (-100, 100)), ("shadows", "Shadows", (-100, 100)),
-              ("highlights", "Highlights", (-100, 100)), ("curve", "Curve preset", CURVES)],
-    "Compose": [("transition", "Transition between sections", TRANSITIONS),
-                ("transition_s", "Transition length (s)", (0.2, 5.0)),
-                ("reverse", "Reverse", None), ("stabilize", "Stabilize", None),
-                ("pip_file", "Picture-in-picture", VIDEO), ("pip_pos", "PiP position", PLACES),
-                ("pip_width", "PiP width %", (10, 90)),
-                ("key_color", "Chroma key", [("Off", ""), ("Green", "green"), ("Blue", "blue")]),
-                ("key_strength", "Key strength", (1, 100)),
-                ("key_bg", "New background (else keys PiP)", VIDEO)],
-    "Audio": [("volume", "Volume %", (0, 400)), ("mute", "Remove audio", None),
-              ("normalize", "Normalize loudness", None), ("fade_in", "Fade in (s)", (0.0, 30.0)),
-              ("fade_out", "Fade out (s)", (0.0, 30.0)), ("audio_file", "Replace with", MEDIA),
-              ("music", "Background music", MEDIA), ("music_volume", "Music volume %", (0, 200)),
-              ("duck", "Lower music during sound", None)],
-    "Subtitles": [("subs", "Subtitles", [("Remove", ""), ("Keep as track", "copy"),
-                                         ("Burn into video", "burn")]),
-                  ("sub_track", "Track (0 = default)", (0, 32)),
-                  ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)")],
-    "Overlay": [("text", "Text", "text"), ("text_pos", "Text position", PLACES),
-                ("text_size", "Text height %", (2, 25)), ("text_from", "Show from (s)", (0.0, 1e5)),
-                ("text_to", "Until (s, 0 = end)", (0.0, 1e5)),
-                ("image", "Image / logo", "Images (*.png *.jpg *.jpeg *.webp *.bmp)"),
-                ("image_pos", "Image position", PLACES), ("image_width", "Image width %", (1, 100)),
-                ("image_opacity", "Opacity %", (5, 100)), ("cover", "Embed cover (MP4/MOV)", None),
-                ("cover_at", "Cover frame at (s)", (0.0, 1e5))],
+# tab -> (section title, [(key, label, kind)])
+SECTIONS = {
+    "Video": ("Playback", [("speed", "Speed", (0.25, 4.0)), ("reverse", "Reverse", None),
+                           ("stabilize", "Stabilize", None), ("encoder", "Encoder", "encoder")]),
+    "Frame": ("Crop and resize", [
+        ("aspect", "Aspect", ASPECTS), ("crop_left", "Crop left %", (0, 45)),
+        ("crop_top", "Crop top %", (0, 45)), ("crop_right", "Crop right %", (0, 45)),
+        ("crop_bottom", "Crop bottom %", (0, 45)),
+        ("rotate", "Rotate", [(f"{d}°", d) for d in (0, 90, 180, 270)]),
+        ("flip_h", "Flip horizontally", None), ("flip_v", "Flip vertically", None),
+        ("size", "Output size", SIZES), ("out_w", "Custom width", (0, 7680)),
+        ("out_h", "Custom height", (0, 4320)),
+        ("fit", "Fit", [("Add bars", "pad"), ("Fill and crop", "fill")])]),
+    "Color": ("Color", [
+        ("brightness", "Brightness", (-100, 100)), ("contrast", "Contrast %", (0, 200)),
+        ("saturation", "Saturation %", (0, 300)), ("gamma", "Gamma %", (10, 300)),
+        ("exposure", "Exposure", (-100, 100)), ("temperature", "Temperature", (-100, 100)),
+        ("tint", "Tint", (-100, 100)), ("shadows", "Shadows", (-100, 100)),
+        ("highlights", "Highlights", (-100, 100)), ("curve", "Curve", CURVES)]),
+    "Effects": ("Effects", [
+        ("blur", "Blur", (0, 20)), ("sharpen", "Sharpen", (0, 100)),
+        ("grayscale", "Grayscale", None), ("vignette", "Vignette", None),
+        ("transition", "Transition", TRANSITIONS), ("transition_s", "Length (s)", (0.2, 5.0)),
+        ("key_color", "Chroma key", [("Off", ""), ("Green", "green"), ("Blue", "blue")]),
+        ("key_strength", "Key strength", (1, 100)), ("key_bg", "Background", VIDEO)]),
+    "Audio": ("Sound", [
+        ("volume", "Volume %", (0, 400)), ("mute", "Remove audio", None),
+        ("normalize", "Normalize", None), ("fade_in", "Fade in (s)", (0.0, 30.0)),
+        ("fade_out", "Fade out (s)", (0.0, 30.0)), ("audio_file", "Replace with", MEDIA),
+        ("music", "Music", MEDIA), ("music_volume", "Music volume %", (0, 200)),
+        ("duck", "Duck music", None)]),
+    "Subtitles": ("Subtitles", [
+        ("subs", "Action", [("Remove", ""), ("Keep as track", "copy"), ("Burn in", "burn")]),
+        ("sub_track", "Track (0 = default)", (0, 32)),
+        ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)")]),
+    "Overlay": ("Text, image and picture-in-picture", [
+        ("text", "Text", "text"), ("text_pos", "Text position", PLACES),
+        ("text_size", "Text height %", (2, 25)), ("text_from", "Show from (s)", (0.0, 1e5)),
+        ("text_to", "Until (s, 0 = end)", (0.0, 1e5)),
+        ("image", "Image", "Images (*.png *.jpg *.jpeg *.webp *.bmp)"),
+        ("image_pos", "Image position", PLACES), ("image_width", "Image width %", (1, 100)),
+        ("image_opacity", "Opacity %", (5, 100)), ("pip_file", "PiP video", VIDEO),
+        ("pip_pos", "PiP position", PLACES), ("pip_width", "PiP width %", (10, 90))]),
+    "Export": ("Cover frame (MP4 / MOV)", [("cover", "Embed cover", None),
+                                           ("cover_at", "Frame at (s)", (0.0, 1e5))]),
 }
 
 
-class EditDialog(QDialog):
-    def __init__(self, parent, edits: dict) -> None:
+class _EncoderCombo(QComboBox):
+    """Testing the hardware takes a moment, so it waits until the list is opened."""
+
+    loaded = False
+
+    def load(self) -> None:
+        if not self.loaded:
+            self.loaded = True
+            for name in hardware_encoders():
+                self.addItem(name, name)
+
+    def showPopup(self) -> None:  # noqa: N802
+        self.load()
+        super().showPopup()
+
+
+class EditFields(QObject):
+    """Every edit control; ``changed`` fires when the person alters one."""
+
+    changed = Signal()
+
+    def __init__(self, parent) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Edits (applied to every export)")
         self._fields: dict = {}
-        layout = QVBoxLayout(self)
-        tabs = QTabWidget()
-        layout.addWidget(tabs)
-        for title, fields in TABS.items():
-            page = QWidget()
-            form = QFormLayout(page)
-            for key, label, kind in fields:
-                form.addRow(label, self._field(key, kind))
-            tabs.addTab(page, title)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
-                                   | QDialogButtonBox.StandardButton.Cancel
-                                   | QDialogButtonBox.StandardButton.Reset)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        buttons.button(QDialogButtonBox.StandardButton.Reset).clicked.connect(
-            lambda *_: self._fill(DEFAULTS))
-        layout.addWidget(buttons)
-        self._fill(clean_edits(edits))
+        self._filling = False
+
+    def build(self, tab: str, layout) -> None:
+        form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        layout.addLayout(form)
+        for key, label, kind in SECTIONS[tab][1]:
+            form.addRow(label, self._field(key, kind))
+
+    def _emit(self, *_) -> None:
+        if not self._filling:
+            self.changed.emit()
 
     def _field(self, key, kind) -> QWidget:
         if kind is None:
             widget = QCheckBox()
+            widget.toggled.connect(self._emit)
             self._fields[key] = widget.isChecked, widget.setChecked
         elif isinstance(kind, tuple):
             widget = QDoubleSpinBox() if isinstance(kind[0], float) else QSpinBox()
             widget.setRange(*kind)
+            if key == "speed":
+                widget.setSingleStep(0.25)
+            widget.valueChanged.connect(self._emit)
             self._fields[key] = widget.value, widget.setValue
         elif isinstance(kind, list) or kind == "encoder":
-            widget = QComboBox()
-            items = kind if isinstance(kind, list) else \
-                [("Off (software)", ""), *((n, n) for n in hardware_encoders())]
-            for text, data in items:
+            widget = _EncoderCombo() if kind == "encoder" else QComboBox()
+            for text, data in ([("Software", "")] if kind == "encoder" else kind):
                 widget.addItem(text, data)
-            self._fields[key] = widget.currentData, \
-                lambda v, w=widget: w.setCurrentIndex(max(0, w.findData(v)))
+
+            def write(value, box=widget):
+                if value and isinstance(box, _EncoderCombo):
+                    box.load()
+                box.setCurrentIndex(max(0, box.findData(value)))
+
+            widget.currentIndexChanged.connect(self._emit)
+            self._fields[key] = widget.currentData, write
         else:
             line = QLineEdit()
+            line.textChanged.connect(self._emit)
             self._fields[key] = line.text, line.setText
             if kind == "text":
                 return line
             widget = QWidget()
             row = QHBoxLayout(widget)
             row.setContentsMargins(0, 0, 0, 0)
-            row.addWidget(line)
-            browse = QPushButton("Browse…")
+            row.addWidget(line, 1)
+            browse = QPushButton("…")
+            browse.setObjectName("plain")
+            browse.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            browse.setToolTip("Browse")
             row.addWidget(browse)
 
             def pick(*_):
-                if chosen := QFileDialog.getOpenFileName(self, "Choose file", "", kind)[0]:
+                if chosen := QFileDialog.getOpenFileName(self.parent(), "Choose file", "", kind)[0]:
                     line.setText(chosen)
 
             browse.clicked.connect(pick)
         return widget
 
-    def _fill(self, edits: dict) -> None:
+    def fill(self, edits: dict) -> None:
+        self._filling = True
         for key, (_, write) in self._fields.items():
-            write(edits[key])
+            write(edits.get(key, DEFAULTS[key]))
+        self._filling = False
 
     def values(self) -> dict:
         return clean_edits({key: read() for key, (read, _) in self._fields.items()})

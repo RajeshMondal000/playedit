@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QWidget)
 
+from desktop_app.widgets.edit_dialog import SECTIONS, EditFields
 from desktop_app.services.effects import DEFAULTS
 from desktop_app.player.mpv_controller import LibMPVController
 from desktop_app.runtime import data_dir
@@ -206,8 +207,6 @@ class LayoutMixin:
         columns.setStretchFactor(1, 1)
         tabs = SettingsTabs()
         self.tabs = tabs
-        tabs.tabBar().setExpanding(False)
-        tabs.tabBar().setDrawBase(False)  # no stray white line above the tabs
         right.addWidget(tabs, 1)
 
         def page(title):
@@ -222,10 +221,12 @@ class LayoutMixin:
             tabs.addTab(scroll, title)
             return layout
 
-        mode_tab, video_tab, audio_tab, compression_tab, merge_tab = map(
-            page, ("Mode", "Video", "Audio", "Compression", "Merge"))
+        (mode_tab, video_tab, frame_tab, color_tab, effects_tab, audio_tab, subtitle_tab,
+         overlay_tab, compression_tab, merge_tab, export_tab) = map(
+            page, ("Mode", "Video", "Frame", "Color", "Effects", "Audio", "Subtitles", "Overlay",
+                   "Compression", "Merge", "Export"))
+        self.audio_tab_index = 5
         tabs.addTab(ResourcePanel(), "Usage")
-        tabs.tabBar().ensurePolished()
         right_pane.setFixedWidth(RIGHT_PANEL_MIN_WIDTH)
 
         self.list = QListWidget()
@@ -296,8 +297,7 @@ class LayoutMixin:
         self.resolution = combo("Resolution:", [("Original", 0)] + [
             (f"{w}x{h} ({h}p)", h) for w, h in
             ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
-        self.keep_subs = QCheckBox("Keep subtitle tracks")
-        box.addWidget(self.keep_subs)
+        self.keep_subs = QCheckBox("Keep subtitle tracks (Copy, MKV)")
         self.value_label = QLabel()
         box.addWidget(self.value_label)
         self.value = QSpinBox()
@@ -310,20 +310,31 @@ class LayoutMixin:
         self.value.valueChanged.connect(lambda *_: self.clip and self.refresh())
         for widget in (self.video_codec, self.resolution):
             widget.currentIndexChanged.connect(lambda *_: self.clip and self.refresh())
-        for layout in (mode_tab, video_tab, audio_tab, compression_tab):
-            layout.addStretch(1)
-        self.export_buttons = [button("Process Video", self.process, right)]
-        extras = QHBoxLayout()
-        right.addLayout(extras)
         self.edits = dict(DEFAULTS)
         self.queue_status: dict = {}
-        self.edits_button = button("Edits…", self.show_edits, extras, "plain")
-        more = button("More ▾", lambda: None, extras, "plain")
-        menu = QMenu(more)
-        menu.addAction("Export queue…").triggered.connect(lambda _=False: self.show_queue())
-        menu.addAction("Export GIF…").triggered.connect(lambda _=False: self.export_gif())
-        menu.addAction("Extract audio…").triggered.connect(lambda _=False: self.extract_audio())
-        more.setMenu(menu)
+        self.fields = EditFields(self)
+        for name, column in (("Video", video_tab), ("Frame", frame_tab), ("Color", color_tab),
+                             ("Effects", effects_tab), ("Audio", audio_tab),
+                             ("Subtitles", subtitle_tab), ("Overlay", overlay_tab),
+                             ("Export", export_tab)):
+            box = card(SECTIONS[name][0], column)
+            self.fields.build(name, box)
+            if name == "Subtitles":
+                box.addWidget(self.keep_subs)
+        box = card("Other outputs", export_tab)
+        button("Export queue…", self.show_queue, box, "plain")
+        button("Export GIF…", self.export_gif, box, "plain")
+        button("Extract audio…", self.extract_audio, box, "plain")
+        self.edit_count = QLabel()
+        self.edit_count.setWordWrap(True)
+        export_tab.addWidget(self.edit_count)
+        self.reset_button = button("Reset all edits", lambda: self.set_edits({}), export_tab, "plain")
+        self.fields.changed.connect(self.edits_changed)
+        self.set_edits({})
+        for layout in (mode_tab, video_tab, frame_tab, color_tab, effects_tab, audio_tab,
+                       subtitle_tab, overlay_tab, compression_tab, export_tab):
+            layout.addStretch(1)
+        self.export_buttons = [button("Process Video", self.process, right)]
         self.progress = QProgressBar()
         right.addWidget(self.progress)
         self.cancel_button = button("Cancel", self.cancel, right, "plain")

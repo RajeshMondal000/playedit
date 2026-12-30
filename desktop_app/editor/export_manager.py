@@ -14,7 +14,7 @@ from desktop_app.services import effects
 from desktop_app.services.export import (
     AUDIO_OUTPUTS, Settings, build_command, extract_audio_command)
 from desktop_app.editor.models import Clip
-from desktop_app.widgets.edit_dialog import EditDialog, render_text
+from desktop_app.widgets.edit_dialog import render_text
 from desktop_app.widgets.queue_dialog import QueueDialog
 
 
@@ -38,16 +38,20 @@ class ExportMixin:
                         self.all_audio.isChecked(), self.surround.isChecked(),
                         self.keep_subs.isChecked(), dict(self.edits))
 
-    def show_edits(self) -> None:
-        dialog = EditDialog(self, self.edits)
-        if dialog.exec():
-            self.set_edits(dialog.values())
-        dialog.deleteLater()
-
     def set_edits(self, edits) -> None:
         self.edits = effects.clean_edits(edits)
+        self.fields.fill(self.edits)
+        self.sync_edit_count()
+
+    def edits_changed(self) -> None:
+        self.edits = self.fields.values()
+        self.sync_edit_count()
+
+    def sync_edit_count(self) -> None:
         count = len(effects.changed(self.edits))
-        self.edits_button.setText(f"Edits ({count})…" if count else "Edits…")
+        self.edit_count.setText(f"{count} edit(s) active, applied to every export" if count
+                                else "No edits active")
+        self.reset_button.setEnabled(bool(count))
 
     def show_queue(self) -> None:
         dialog = QueueDialog(self)

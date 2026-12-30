@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QWidget)
 
 from pathlib import Path
+from desktop_app.editor.theme import field_arrows
 from desktop_app.styles import accented
 from desktop_app.editor.layout import LayoutMixin
 from desktop_app.editor.project_manager import ProjectsMixin
@@ -39,7 +40,8 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         self.setStyleSheet(accented((LIGHT_STYLE if light else STYLE)
                            + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
                            "QTabBar::tab { padding:8px 4px; font-size:9pt; }"
-                           "QSplitter::handle:horizontal { background:transparent; }"))
+                           "QSplitter::handle:horizontal { background:transparent; }"
+                           + field_arrows()))
         ink = "#1c2430" if light else "#eaf0f7"
         for button, name in self._icon_buttons:
             button.setIcon(icon(name, ink))

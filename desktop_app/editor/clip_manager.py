@@ -140,8 +140,7 @@ class ClipsMixin:
             widget.setVisible(not copying and not fixed)
         self.value_label.setText({"quality": "Quality %", "size": "Target size (MB)",
                                   "crf": "CRF (lower is better)"}.get(mode, ""))
-        sound = not copying and (not self.clips or any(c.info.has_audio for c in self.clips))
-        self.tabs.setTabVisible(2, sound)
+        self.tabs.setTabVisible(self.audio_tab_index, not copying)  # music can be added to any video
         lossless = self.audio_codec.currentData() == "flac"
         if self.audio_kbps.label is not None:
             self.audio_kbps.label.setVisible(not lossless)

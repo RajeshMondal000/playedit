@@ -9,7 +9,7 @@ from desktop_app.services.export import (MediaInfo, kept_segments)
 VIDEO_FILTER = "Video files (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.flv *.ts);;All files (*.*)"
 
 
-RIGHT_PANEL_MIN_WIDTH = 400
+RIGHT_PANEL_MIN_WIDTH = 480
 
 
 def clock(seconds: float) -> str:
