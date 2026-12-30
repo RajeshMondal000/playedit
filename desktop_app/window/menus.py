@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QHBoxLayout, QPushButton, QWidget)
 
+from desktop_app.widgets.theme_switch import HomeIcon, ThemeSwitch
 from desktop_app.runtime import bundle_root
 from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.widgets.icons import icon
@@ -188,7 +189,9 @@ class MenusMixin:
         self.home_button = make("PlayEdit", self.show_home, "Home (Ctrl+H)", "brand")
         self.home_button.setIcon(QIcon(str(bundle_root() / "assets" / "logo.png")))
         self.home_button.setIconSize(QSize(28, 28))
-        make("⌂", self.show_home, "Home", "icon")
+        house = HomeIcon()
+        house.clicked.connect(lambda *_: self.show_home())
+        line.addWidget(house)
         line.addSpacing(6)
         self.back_button = make("Player", self.show_player, "", "accent")
         self.back_button.setIcon(icon("play"))
@@ -204,7 +207,8 @@ class MenusMixin:
         self.ambient_button = make("Ambient", self.toggle_ambient, "Ambient mode", "ambient")
         self.ambient_button.setCheckable(True)
         self.settings_button = make("Settings", self.player_page.show_preferences)
-        self.nav_theme = make("", self.toggle_theme, "", "icon")
+        self.nav_theme = ThemeSwitch()
+        self.nav_theme.clicked.connect(lambda *_: self.toggle_theme())
         self.tail = QWidget()
         end = QHBoxLayout(self.tail)
         end.setContentsMargins(0, 0, 0, 0)

@@ -100,10 +100,14 @@ class ChevronMenuBar(QMenuBar):
 class ThemeFade(QWidget):
     """A picture of the old theme that fades away to reveal the new one."""
 
-    def __init__(self, window: QWidget, holes: list) -> None:
+    def __init__(self, window: QWidget, holes: list, switch=None) -> None:
+        if switch is not None:
+            switch.skip = True  # drawn live on top instead, so it can animate
         picture = window.grab()  # taken before this widget exists
+        if switch is not None:
+            switch.skip = False
         super().__init__(window)
-        self._picture, self._opacity = picture, 1.0
+        self._picture, self._opacity, self._switch = picture, 1.0, switch
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setGeometry(window.rect())
         area = QRegion(self.rect())
@@ -114,7 +118,7 @@ class ThemeFade(QWidget):
         self._animation = QVariantAnimation(self)
         self._animation.setStartValue(1.0)
         self._animation.setEndValue(0.0)
-        self._animation.setDuration(380)
+        self._animation.setDuration(600)
         self._animation.setEasingCurve(QEasingCurve.Type.InOutSine)
         self._animation.valueChanged.connect(self._step)
         self._animation.finished.connect(self.deleteLater)
@@ -132,3 +136,6 @@ class ThemeFade(QWidget):
         painter = QPainter(self)
         painter.setOpacity(self._opacity)
         painter.drawPixmap(0, 0, self._picture)
+        if self._switch is not None and self._switch.isVisible():
+            painter.setOpacity(1.0)
+            self._switch.draw(painter, self._switch.mapTo(self.window(), QPoint(0, 0)))

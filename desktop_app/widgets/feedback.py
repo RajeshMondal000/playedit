@@ -32,6 +32,8 @@ class ButtonFeedback(QObject):
         if kind not in self.KINDS or not (isinstance(watched, QAbstractButton)
                                           or type(watched).__name__ == "DropZone"):
             return False
+        if watched.property("noFeedback"):
+            return False
         tint = next((c for c in watched.children() if type(c) is _Tint), None)
         if kind in (QEvent.Type.Leave, QEvent.Type.Hide) or not watched.isEnabled():
             if tint:

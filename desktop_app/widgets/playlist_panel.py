@@ -71,9 +71,13 @@ class _List(QListWidget):
 
 
 PANEL_STYLE = """
-QFrame#playlist { background: #0f0f0f; }
+QFrame#playlist { background: transparent; }
 QFrame#playlist QLabel { background: transparent; color: #f1f1f1; }
-QFrame#playlist QListWidget { background: #0f0f0f; border: none; padding: 0; }
+QFrame#playlist QScrollBar:vertical { background: transparent; width: 8px; margin: 0; }
+QFrame#playlist QScrollBar::handle:vertical { background: rgba(128,140,145,120); border-radius: 4px; min-height: 30px; }
+QFrame#playlist QScrollBar::add-line:vertical, QFrame#playlist QScrollBar::sub-line:vertical { height: 0; }
+QFrame#playlist QScrollBar::add-page:vertical, QFrame#playlist QScrollBar::sub-page:vertical { background: transparent; }
+QFrame#playlist QListWidget { background: transparent; border: none; padding: 0; }
 QFrame#playlist QToolButton { background: #272727; color: #f1f1f1; border: 1px solid #3f3f3f;
     border-radius: 8px; padding: 0 12px; min-height: 30px; min-width: 14px; font-weight: 600; }
 QFrame#playlist QToolButton:pressed { background: #2d2d2d; }
@@ -225,13 +229,13 @@ class PlaylistPanel(QFrame):
         self.title.setStyleSheet("font-size: 12pt; font-weight: 700;")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self.title, 1)
-        more = tool("⋯", "Playlist options", header)
+        more = tool("☰", "Playlist options", header)
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_menu = QMenu(more)
         more_menu.addAction("Save playlist…").triggered.connect(self.save_requested)
         more_menu.addAction("Clear").triggered.connect(self.clear_requested)
         more.setMenu(more_menu)
-        more.setStyleSheet("QToolButton::menu-indicator { width: 0; }")
+        more.setStyleSheet("QToolButton { font-size: 13pt; } QToolButton::menu-indicator { width: 0; }")
         close = tool("×", "Close playlist", header)
         close.clicked.connect(lambda _=False: self.close_requested.emit())
 

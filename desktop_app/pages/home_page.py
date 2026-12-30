@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
+from desktop_app.widgets.theme_switch import ThemeSwitch
 from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.library.database import Library
 from desktop_app.preferences import Preferences
@@ -340,8 +341,7 @@ class HomePage(QWidget):
         top.setContentsMargins(10, 4, 6, 4)
         top.setSpacing(8)
         top.addStretch(1)
-        self.theme_button = QPushButton()
-        self.theme_button.setObjectName("theme")
+        self.theme_button = ThemeSwitch()
         self.theme_button.clicked.connect(lambda *_: self.theme_requested.emit())
         top.addWidget(self.theme_button)
         top.addWidget(WindowButtons())

@@ -147,7 +147,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         for old in self.findChildren(ThemeFade):
             old.hide()
             old.deleteLater()
-        fade = ThemeFade(self, [self.player_page.video_surface, self.editor_page.surface])
+        switch = self.home_page.theme_button if self.stack.currentWidget() is self.home_page else self.nav_theme
+        fade = ThemeFade(self, [self.player_page.video_surface, self.editor_page.surface], switch)
         fade.repaint()  # on screen before the restyle blocks the event loop
         self.apply_theme()
         QTimer.singleShot(0, fade.start)  # start once the new layout has settled
@@ -193,13 +194,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.settings_button.setIcon(icon("settings", "#1c2430" if theme == "light" else "#eaf0f7"))
         self.update()
         mode, ink = ("moon", "#1c2430") if theme == "light" else ("sun", "#eaf0f7")
-        self.nav_theme.setIcon(icon(mode, ink))
-        self.nav_theme.setIconSize(QSize(18, 18))
-        self.nav_theme.setToolTip("Switch to dark mode" if theme == "light" else "Switch to light mode")
-        for page in (self.home_page,):
-            page.theme_button.setIcon(icon(mode, ink))
-            page.theme_button.setIconSize(QSize(18, 18))
-            page.theme_button.setText("Dark mode" if theme == "light" else "Light mode")
+        self.nav_theme.set_dark(theme != "light")
+        self.home_page.theme_button.set_dark(theme != "light")
 
 
     def show_about(self) -> None:
