@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 
+from PySide6.QtCore import QTimer
+from PySide6.QtGui import QCursor
+from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtCore import QRectF, QTimer
 from PySide6.QtGui import QPainterPath, QRegion
 from PySide6.QtCore import QEvent, Qt
@@ -63,6 +66,7 @@ class FrameMixin:
             action = watched.actionAt(event.position().toPoint())
             if action and action.menu() and action.isEnabled() and not action.menu().isVisible():
                 watched.setActiveAction(action)
+                self._watch_menus()
         kinds = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
         if (watched in (getattr(self, "bar", None), getattr(self, "top", None)) and watched and event.type() in kinds
                 and event.button() == Qt.MouseButton.LeftButton
@@ -73,6 +77,32 @@ class FrameMixin:
                 self.windowHandle().startSystemMove()
             return True
         return super().eventFilter(watched, event)
+
+    # Hover-opened menus close again once the pointer has left them.
+    _menu_timer = None
+    _menu_misses = 0
+
+    def _watch_menus(self) -> None:
+        if self._menu_timer is None:
+            self._menu_timer = QTimer(self)
+            self._menu_timer.timeout.connect(self._close_abandoned_menus)
+        self._menu_misses = 0
+        self._menu_timer.start(120)
+
+    def _close_abandoned_menus(self) -> None:
+        menus = [w for w in QApplication.topLevelWidgets() if isinstance(w, QMenu) and w.isVisible()]
+        if not menus:
+            self._menu_timer.stop()
+            return
+        pos = QCursor.pos()
+        inside = (any(m.frameGeometry().adjusted(-8, -8, 8, 8).contains(pos) for m in menus)
+                  or self.bar.actionAt(self.bar.mapFromGlobal(pos)) is not None)
+        self._menu_misses = 0 if inside else self._menu_misses + 1
+        if self._menu_misses >= 3:  # about a third of a second, so a slip is forgiven
+            for menu in reversed(menus):
+                menu.close()
+            self.bar.setActiveAction(None)
+            self._menu_timer.stop()
 
     def changeEvent(self, event) -> None:  # noqa: N802
         if event.type() == QEvent.Type.WindowStateChange:

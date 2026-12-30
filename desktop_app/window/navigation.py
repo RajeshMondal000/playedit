@@ -37,6 +37,8 @@ class NavigationMixin:
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
         self.top.setVisible((player or editor) and not self.isFullScreen())
+        gap = 3 if (player or editor) and not self.isFullScreen() else 0
+        self.stack.setContentsMargins(gap, 0, gap, gap)  # keep panels off the screen edges
         self._align_timer.start(0)
         # See-through widgets keep the last page's pixels unless the whole window repaints.
         self.update()
@@ -127,6 +129,8 @@ class NavigationMixin:
         if enabled:
             self._was_maximized = self.isMaximized()
         self.top.setVisible(not enabled)
+        gap = 0 if enabled or self.stack.currentWidget() is self.home_page else 3
+        self.stack.setContentsMargins(gap, 0, gap, gap)
         self.player_page.set_fullscreen(enabled)
         if enabled:
             self.showFullScreen()  # on the monitor that currently holds the window

@@ -100,7 +100,7 @@ class ChevronMenuBar(QMenuBar):
 class ThemeFade(QWidget):
     """A picture of the old theme that fades away to reveal the new one."""
 
-    def __init__(self, window: QWidget, holes: list, switch=None, duration: int = 600) -> None:
+    def __init__(self, window: QWidget, holes: list, switch=None, duration: int = 260) -> None:
         if switch is not None:
             switch.skip = True  # drawn live on top instead, so it can animate
         picture = window.grab()  # taken before this widget exists

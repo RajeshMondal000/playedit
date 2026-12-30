@@ -5,8 +5,8 @@ from PySide6.QtWidgets import QAbstractButton, QToolButton
 
 from desktop_app.styles import color
 
-DURATION = 600
-SUN, MOON = QColor("#f47716"), QColor("#6d55d9")  # theme orange, night purple
+DURATION = 240
+SUN, MOON = QColor("#f47716"), QColor("#14805f")  # theme orange, night green
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:

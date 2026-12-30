@@ -216,7 +216,8 @@ class PlaylistPanel(QFrame):
             row.addWidget(widget)
             return widget
 
-        add = tool("+ Add", "Add media", header)
+        add = tool("＋ Add", "Add media", header)
+        add.setStyleSheet("QToolButton { font-size: 11pt; font-weight: 600; padding: 3px 10px; }")
         add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         add_menu = QMenu(add)
         add_menu.addAction("Add files…").triggered.connect(self.add_files_requested)
@@ -240,6 +241,8 @@ class PlaylistPanel(QFrame):
         more_menu.addAction("Clear").triggered.connect(self.clear_requested)
         more.setMenu(more_menu)
         close = tool("×", "Close playlist", header)
+        close.setStyleSheet("QToolButton { font-size: 18pt; padding: 0 0 3px 0; }")
+        close.setFixedSize(40, 34)
         close.clicked.connect(lambda _=False: self.close_requested.emit())
 
         options = QMenu(self.title)
