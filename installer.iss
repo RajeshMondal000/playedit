@@ -78,6 +78,11 @@ Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType:
 Root: HKA; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ts"; ValueData: "PlayEdit.Video"
 Root: HKA; Subkey: "Software\Classes\.ts\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Video"; ValueData: ""; Flags: uninsdeletevalue
+; PlayEdit project files open with PlayEdit.
+Root: HKA; Subkey: "Software\Classes\.playedit"; ValueType: string; ValueData: "PlayEdit.Project"; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Project"; ValueType: string; ValueData: "PlayEdit project"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Project\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName}"; Flags: nowait postinstall skipifsilent

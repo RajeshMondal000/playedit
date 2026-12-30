@@ -17,6 +17,12 @@ ASPECTS = [("Original", ""), *((a, a) for a in ("16:9", "9:16", "1:1", "4:5", "4
 SIZES = [("Automatic", ""), *((s.replace("x", " × "), s) for s in
                               ("1920x1080", "1280x720", "1080x1920", "1080x1080", "1080x1350"))]
 MEDIA = "Media (*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.mp4 *.mkv)"
+CURVES = [("None", ""), *((n.replace("_", " ").title(), n) for n in
+                          ("vintage", "lighter", "darker", "increase_contrast", "strong_contrast"))]
+TRANSITIONS = [("None", ""), ("Crossfade", "fade"), ("Fade to black", "fadeblack"),
+               ("Dissolve", "dissolve"), ("Wipe left", "wipeleft"), ("Wipe right", "wiperight"),
+               ("Slide left", "slideleft"), ("Circle open", "circleopen")]
+VIDEO = "Video or image (*.mp4 *.mkv *.mov *.webm *.avi *.png *.jpg *.jpeg *.webp)"
 TABS = {
     "Video": [("speed", "Speed", (0.25, 4.0)), ("brightness", "Brightness", (-100, 100)),
               ("contrast", "Contrast %", (0, 200)), ("saturation", "Saturation %", (0, 300)),
@@ -31,9 +37,22 @@ TABS = {
               ("size", "Output size", SIZES), ("out_w", "Custom width", (0, 7680)),
               ("out_h", "Custom height", (0, 4320)),
               ("fit", "Fit", [("Add bars", "pad"), ("Fill and crop", "fill")])],
+    "Color": [("temperature", "Temperature", (-100, 100)), ("tint", "Tint (green / magenta)", (-100, 100)),
+              ("exposure", "Exposure", (-100, 100)), ("shadows", "Shadows", (-100, 100)),
+              ("highlights", "Highlights", (-100, 100)), ("curve", "Curve preset", CURVES)],
+    "Compose": [("transition", "Transition between sections", TRANSITIONS),
+                ("transition_s", "Transition length (s)", (0.2, 5.0)),
+                ("reverse", "Reverse", None), ("stabilize", "Stabilize", None),
+                ("pip_file", "Picture-in-picture", VIDEO), ("pip_pos", "PiP position", PLACES),
+                ("pip_width", "PiP width %", (10, 90)),
+                ("key_color", "Chroma key", [("Off", ""), ("Green", "green"), ("Blue", "blue")]),
+                ("key_strength", "Key strength", (1, 100)),
+                ("key_bg", "New background (else keys PiP)", VIDEO)],
     "Audio": [("volume", "Volume %", (0, 400)), ("mute", "Remove audio", None),
               ("normalize", "Normalize loudness", None), ("fade_in", "Fade in (s)", (0.0, 30.0)),
-              ("fade_out", "Fade out (s)", (0.0, 30.0)), ("audio_file", "Replace with", MEDIA)],
+              ("fade_out", "Fade out (s)", (0.0, 30.0)), ("audio_file", "Replace with", MEDIA),
+              ("music", "Background music", MEDIA), ("music_volume", "Music volume %", (0, 200)),
+              ("duck", "Lower music during sound", None)],
     "Subtitles": [("subs", "Subtitles", [("Remove", ""), ("Keep as track", "copy"),
                                          ("Burn into video", "burn")]),
                   ("sub_track", "Track (0 = default)", (0, 32)),

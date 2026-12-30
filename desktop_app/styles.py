@@ -1,4 +1,5 @@
 """Shared themes for the desktop application."""
+import colorsys
 import re
 
 from desktop_app.runtime import bundle_root
@@ -132,8 +133,34 @@ def color(value: str) -> str:
     return _THEMES[_current].get(value, value)
 
 
+ACCENTS = {"green": None, "blue": 215, "purple": 265, "rose": 340}  # hue
+GREENS = ("#1fb58a", "#0f8f6c", "#17a87e", "#14997a", "#13805f", "#17ad7c", "#0caf86")
+_accent = None
+
+
+def set_accent(name: str) -> None:
+    global _accent
+    _accent = ACCENTS.get(name)
+
+
+def accented(css: str) -> str:
+    """Move the green highlight colours to the chosen hue."""
+    if _accent is None:
+        return css
+
+    def shift(match):
+        if match[0].lower() not in GREENS:
+            return match[0]
+        red, green, blue = (int(match[0][i:i + 2], 16) / 255 for i in (1, 3, 5))
+        _, light, saturation = colorsys.rgb_to_hls(red, green, blue)
+        rgb = colorsys.hls_to_rgb(_accent / 360, min(0.62, light * 1.15), saturation)
+        return "#" + "".join(f"{round(v * 255):02x}" for v in rgb)
+
+    return re.sub("#[0-9a-fA-F]{6}", shift, css)
+
+
 def themed(css: str) -> str:
-    return re.sub("#[0-9a-f]{6}", lambda m: color(m[0]), css)
+    return accented(re.sub("#[0-9a-f]{6}", lambda m: color(m[0]), css))
 
 
 def set_theme(theme: str) -> None:
@@ -192,6 +219,6 @@ def dialog_style(theme: str) -> str:
 def stylesheet(theme: str) -> str:
     set_theme(theme)
     # Only windows paint the gradient; the widgets on top are clear or frosted.
-    return (themed(APP_STYLESHEET) + f"QMainWindow, QDialog {{ background: {gradient()}; }}"
+    return accented((themed(APP_STYLESHEET) + f"QMainWindow, QDialog {{ background: {gradient()}; }}"
             + themed("QToolTip { background: #1d2d28; color: #eaf3f0; border: 1px solid #2c3834; }")
-            + checkbox_style() + menu_style(theme) + dialog_style(theme))
+            + checkbox_style() + menu_style(theme) + dialog_style(theme)))

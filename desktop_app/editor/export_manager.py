@@ -9,6 +9,7 @@ from PySide6.QtCore import QProcess, QTimer
 from PySide6.QtWidgets import (
     QFileDialog, QMessageBox)
 
+from desktop_app.services.recent import add_recent_export
 from desktop_app.services import effects
 from desktop_app.services.export import (
     AUDIO_OUTPUTS, Settings, build_command, extract_audio_command)
@@ -139,7 +140,7 @@ class ExportMixin:
             jobs.append(([clip], target))
         self.start(jobs)
 
-    def start(self, jobs) -> None:
+    def start(self, jobs, fixed: Settings | None = None) -> None:
         """Run the jobs, or add them to the queue when an export is already running."""
         for clips, _ in jobs:
             for c in clips:
@@ -149,7 +150,8 @@ class ExportMixin:
                         self, "Nothing to export",
                         f"{Path(c.info.path).name}: double-click the sections to keep or cut.")
                     return
-        sources = {Path(c.info.path).resolve() for c in self.clips}
+        sources = {Path(c.info.path).resolve()
+                   for c in [*self.clips, *(c for clips, _ in jobs for c in clips)]}
         if any(target.resolve() in sources for _, target in jobs):
             QMessageBox.warning(self, "Choose another name", "Source videos are never overwritten.")
             return
@@ -161,7 +163,7 @@ class ExportMixin:
         if not busy:
             self._jobs, self._done, self.queue_status = [], [], {}
         for clips, target in jobs:
-            settings = self.settings(clips[0])
+            settings = copy(fixed) if fixed else self.settings(clips[0])
             text = effects.clean_edits(settings.edits)
             if text["text"] and target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
                 first = clips[0].info
@@ -233,6 +235,7 @@ class ExportMixin:
             return
         Path(f"{self._part}.txt").unlink(missing_ok=True)
         self._done.append(self._target)
+        add_recent_export(self._target)
         self.queue_status[self._target] = "Done"
         if self.clip:
             self.refresh(f"{self._target.stat().st_size / 1048576:.1f} MB")

@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
+from desktop_app.styles import accented
 from desktop_app.services.recent import editor_recents
 from desktop_app.widgets.theme_switch import ThemeSwitch
 from desktop_app.widgets.window_frame import WindowButtons
@@ -262,11 +263,7 @@ class Card(QFrame):
             for text in ("Trim", "Merge", "Compress", "Speed", "Effects", "Convert"):
                 chip = QPushButton(text)
                 chip.setObjectName("chip")
-                if text in ("Speed", "Effects"):
-                    chip.setToolTip("Not available yet")
-                    chip.setEnabled(False)
-                else:
-                    chip.clicked.connect(lambda *_, t=text: self.tool.emit(t))
+                chip.clicked.connect(lambda *_, t=text: self.tool.emit(t))
                 row.addWidget(chip)
             row.addStretch(1)
             quick_layout.addLayout(row)
@@ -277,7 +274,15 @@ class Card(QFrame):
         button = QPushButton(f"Open {title}  →")
         button.setObjectName(kind)
         button.clicked.connect(lambda *_: self.opened.emit())
-        layout.addWidget(button)
+        actions = QHBoxLayout()
+        actions.addWidget(button, 1)
+        if kind == "edit":
+            self.recent_button = QPushButton("Recent ▾")
+            self.recent_button.setObjectName("chip")
+            self.recent_button.setToolTip("Recent projects and exports, batch convert, file information")
+            self.recent_button.setMinimumHeight(38)
+            actions.addWidget(self.recent_button)
+        layout.addLayout(actions)
 
     def paintEvent(self, event) -> None:  # noqa: N802
         p = painter_for(self)
@@ -319,6 +324,7 @@ class HomePage(QWidget):
     edit_files = Signal(list)
     theme_requested = Signal()
     tool_requested = Signal(str)
+    recent_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -404,6 +410,7 @@ class HomePage(QWidget):
         tip.setObjectName("tip")
         body.addWidget(tip, 0, Qt.AlignmentFlag.AlignHCenter)
         self.editor_card.tool.connect(self.tool_requested)
+        self.editor_card.recent_button.clicked.connect(lambda *_: self.recent_requested.emit())
         self._root, self._body = root, (brand, tagline, cards)
         self._logo = logo
 
@@ -489,7 +496,8 @@ class HomePage(QWidget):
     def apply_theme(self, theme: str) -> None:
         name = "light" if theme == "light" else "dark"
         self.colors = PALETTES[name]
-        self.setStyleSheet(STYLE.format(tick=(ASSETS / "check.png").as_posix(), green=GREEN, orange=ORANGE, **self.colors))
+        self.setStyleSheet(accented(STYLE.format(
+            tick=(ASSETS / "check.png").as_posix(), green=GREEN, orange=ORANGE, **self.colors)))
         if name not in self._art_cache:  # decode each large picture only once
             self._art_cache[name] = QPixmap(str(ASSETS / f"home_{name}.png"))
         self.art = self._art_cache[name]

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QFormLayout, QKeySequenceEdit, QLineEdit, QMessageBox,
                                QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
+from desktop_app.styles import ACCENTS
 from desktop_app.preferences import SHORTCUTS
 
 
@@ -42,6 +43,7 @@ class PreferencesDialog(QDialog):
                             ("always", "Always resume"), ("never", "Start from beginning")),
                             prefs.get("resume"))
         self.theme = combo("Theme", (("dark", "Dark"), ("light", "Light")), prefs.get("theme"))
+        self.accent = combo("Accent color", tuple((n, n.title()) for n in ACCENTS), prefs.get("accent"))
         self.subtitle_language = QLineEdit(prefs.get("subtitle_language"))
         self.audio_language = QLineEdit(prefs.get("audio_language"))
         for label, edit in (("Subtitle language", self.subtitle_language),
@@ -101,6 +103,7 @@ class PreferencesDialog(QDialog):
                            ("hold_speed", self.hold_speed.currentData()),
                            ("resume", self.resume.currentData()),
                            ("theme", self.theme.currentData()),
+                           ("accent", self.accent.currentData()),
                            ("subtitle_language", self.subtitle_language.text().strip()),
                            ("audio_language", self.audio_language.text().strip()),
                            ("subtitles_on", self.subtitles_on.isChecked())):

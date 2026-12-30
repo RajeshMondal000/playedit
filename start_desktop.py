@@ -94,6 +94,7 @@ def main() -> int:
     try:
         window = MainWindow()
         window.show()
+        window.start_session()
         window.open_paths(app.arguments()[1:])
     except Exception as exc:
         logging.exception("Startup failed")

@@ -231,10 +231,17 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                  "-c", "copy", str(output)], sum(n for _, _, n in parts))
     width, height = effects.geometry(e, first.width, first.height, settings.height)
     source_seconds = sum(length for _, _, length in parts)
-    total = source_seconds / e["speed"]
+    overlap = e["transition_s"] if e["transition"] and len(parts) > 1 else 0
+    if overlap and min(n for _, _, n in parts) <= 2 * overlap:
+        raise ValueError("Every section must be more than twice as long as the transition.")
+    if e["reverse"] and source_seconds > 120:  # reversing holds all frames in memory
+        raise ValueError("Reverse is limited to 2 minutes of video. Keep a shorter section.")
+    total = (source_seconds - overlap * (len(parts) - 1)) / e["speed"]
+    music = "" if e["mute"] or gif else e["music"]
     replaced = bool(e["audio_file"]) and not e["mute"] and not gif
-    audio = not (gif or e["mute"]) and (replaced or any(i.has_audio for i, _, _ in parts))
-    if e["subs"] == "copy" and not (len(parts) == 1 and e["speed"] == 1 and parts[0][1] < 0.05
+    audio = not (gif or e["mute"]) and (replaced or bool(music)
+                                      or any(i.has_audio for i, _, _ in parts))
+    if e["subs"] == "copy" and not (len(parts) == 1 and e["speed"] == 1 and not e["reverse"] and parts[0][1] < 0.05
                                     and parts[0][2] >= first.duration - 0.05
                                     and container in ("mkv", "mp4", "mov")):
         raise ValueError("Copying subtitles while re-encoding needs one uncut video at normal speed "
@@ -247,7 +254,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
         sound = sound if sound in ("libopus", "libvorbis") else "libopus"
     counts = [max(len(i.channels), int(i.has_audio)) for i, _, _ in parts]
-    tracks = (max(counts) if settings.all_audio and not replaced else 1) if audio else 0
+    tracks = (max(1, *counts) if settings.all_audio and not replaced else 1) if audio else 0
     most = max((c for i, _, _ in parts for c in i.channels), default=2)
     layout = "stereo"
     if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
@@ -263,24 +270,57 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                     f"filename={effects.escape(Path(info.path).resolve())}"
                     f":si={max(0, e['sub_track'] - 1)}")
             chain += [f"setpts=PTS+{start:.3f}/TB", f"subtitles={burn}", "setpts=PTS-STARTPTS"]
+        chain += ["deshake"] * e["stabilize"] + ["reverse"] * e["reverse"]
         chain += [*effects.shape(e), effects.resize(e, width, height), "setsar=1",
-                  f"fps={fps:.3f}", "format=yuv420p"]
+                  f"fps={fps:.3f}", "format=yuv420p", *(["settb=AVTB"] if overlap else [])]
         filters.append(f"[{i}:v:0]{','.join(chain)}[v{i}]")
         pads += f"[v{i}]"
         for t in range(0 if replaced else tracks):  # a missing track contributes silence
-            source = (f"[{i}:a:{t}]aresample=48000,aformat=channel_layouts={layout},apad,"
+            backwards = "areverse," if e["reverse"] else ""
+            source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},apad,"
                       if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
             filters.append(f"{source}atrim=duration={length:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
     joined = 0 if replaced else tracks
-    filters.append(f"{pads}concat=n={len(parts)}:v=1:a={joined}[vc]"
-                   + "".join(f"[ac{t}]" for t in range(joined)))
+    if overlap:
+        video_label, offset = "v0", 0.0
+        for i in range(1, len(parts)):
+            offset += parts[i - 1][2] - overlap
+            filters.append(f"[{video_label}][v{i}]xfade=transition={e['transition']}:"
+                           f"duration={overlap}:offset={offset:.3f}[x{i}]")
+            video_label = f"x{i}"
+        filters.append(f"[{video_label}]null[vc]")
+        for t in range(joined):
+            label = f"a0_{t}"
+            for i in range(1, len(parts)):
+                filters.append(f"[{label}][a{i}_{t}]acrossfade=d={overlap}[x{i}_{t}]")
+                label = f"x{i}_{t}"
+            filters.append(f"[{label}]anull[ac{t}]")
+    else:
+        filters.append(f"{pads}concat=n={len(parts)}:v=1:a={joined}[vc]"
+                       + "".join(f"[ac{t}]" for t in range(joined)))
     number = len(parts)  # index of the next extra input
     last = "vc"
     steps = effects.picture(e, fps)
     if steps:
         filters.append(f"[{last}]{','.join(steps)}[fx]")
         last = "fx"
+    if e["key_color"] and e["key_bg"]:  # green screen: put the video over a new background
+        still = Path(e["key_bg"]).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+        command += [*(["-loop", "1"] if still else ["-stream_loop", "-1"]), "-i", e["key_bg"]]
+        filters.append(f"[{number}:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+                       f"crop={width}:{height},setsar=1,fps={fps:.3f}[bg]")
+        filters.append(f"[{last}]{effects.chroma(e)}[keyed]")
+        filters.append("[bg][keyed]overlay=shortest=1[kb]")
+        last, number = "kb", number + 1
+    if e["pip_file"]:
+        command += ["-i", e["pip_file"]]
+        x, y = effects.POSITIONS.get(e["pip_pos"], effects.POSITIONS["center"])
+        key = f",{effects.chroma(e)}" if e["key_color"] and not e["key_bg"] else ""
+        filters.append(f"[{number}:v]setpts=PTS-STARTPTS,scale={max(2, width * e['pip_width'] // 100)}:-2,"
+                       f"setsar=1{key}[pip]")
+        filters.append(f"[{last}][pip]overlay=x={x}:y={y}:eof_action=pass[pb]")
+        last, number = "pb", number + 1
     overlays = []
     if e["text"] and settings.edits.get("text_image"):
         overlays.append((settings.edits["text_image"], e["text_pos"], None, 100,
@@ -308,7 +348,21 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         number += 1
     for t in range(tracks):
         steps = effects.sound(e, total, 1 if replaced else None) or ["anull"]
-        filters.append(f"[ac{t}]{','.join(steps)}[a{t}]")
+        filters.append(f"[ac{t}]{','.join(steps)}[{'main' if music else 'a'}{t}]")
+    if music:  # looped to the video's length, optionally ducked under the main sound
+        command += ["-stream_loop", "-1", "-i", music]
+        filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},"
+                       f"volume={e['music_volume'] / 100},atrim=duration={total:.3f},asplit={tracks}"
+                       + "".join(f"[mu{t}]" for t in range(tracks)))
+        number += 1
+        for t in range(tracks):
+            bed, main = f"mu{t}", f"main{t}"
+            if e["duck"]:
+                filters.append(f"[{main}]asplit[mm{t}][sc{t}]")
+                filters.append(f"[{bed}][sc{t}]sidechaincompress=threshold=0.03:ratio=8:"
+                               f"attack=20:release=400[dk{t}]")
+                bed, main = f"dk{t}", f"mm{t}"
+            filters.append(f"[{main}][{bed}]amix=inputs=2:duration=first:normalize=0[a{t}]")
     if gif:
         return command + ["-filter_complex", ";".join(filters), "-map", "[v]", str(output)], total
     hardware = e["encoder"] if e["encoder"] in effects.HARDWARE else ""

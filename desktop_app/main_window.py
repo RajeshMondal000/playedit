@@ -9,6 +9,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
                                QMessageBox, QScrollArea, QStackedWidget, QWidget)
 
+from desktop_app.window.hub import HubMixin
 from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
@@ -18,7 +19,7 @@ from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_f
 from desktop_app.widgets.overlay import ControlsOverlay
 from desktop_app.widgets.resume_dialog import ResumeDialog
 from desktop_app.widgets.window_frame import ChevronMenuBar
-from desktop_app.styles import menu_style, set_theme, stylesheet, themed
+from desktop_app.styles import menu_style, set_accent, set_theme, stylesheet, themed
 from desktop_app.window.menus import MenusMixin
 from desktop_app.window.frame import FrameMixin
 from desktop_app.window.navigation import NavigationMixin
@@ -76,7 +77,7 @@ def _fit_width(dialog: QDialog) -> None:
         dialog.move(dialog.x() - (dialog.width() - before) // 2, dialog.y())  # stay centred
 
 
-class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
+class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self._feedback = ButtonFeedback(self)  # hover and click response on all buttons
@@ -126,6 +127,7 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.home_page.bind(self.player_page.preferences, self.player_page.library)
         self.home_page.play_files.connect(self.play_from_home)
         self.home_page.edit_files.connect(self.edit_from_home)
+        self.home_page.recent_requested.connect(self.show_recent_menu)
         self.apply_theme()
         geometry = self.player_page.preferences.blob("geometry")
         if geometry:
@@ -200,6 +202,7 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
 
     def apply_theme(self) -> None:
         theme = self.player_page.preferences.get("theme")
+        set_accent(self.player_page.preferences.get("accent"))
         set_theme(theme)
         QApplication.instance().setStyleSheet(stylesheet(theme))
         for widget in (self, *self.findChildren(QWidget)):
@@ -250,4 +253,5 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.player_page.preferences.set("geometry", self.saveGeometry())
         self.player_page.shutdown()
         self.editor_page.shutdown()
+        self.end_session()
         event.accept()

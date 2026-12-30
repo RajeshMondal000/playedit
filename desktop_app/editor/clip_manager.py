@@ -23,6 +23,11 @@ class ClipsMixin:
 
     def add_files(self, paths, done=None) -> None:
         """Queue videos for background loading; `done` runs when all are in."""
+        paths = list(paths)
+        project = next((p for p in paths if str(p).lower().endswith(".playedit")), None)
+        if project is not None:  # a dropped or double-clicked project file
+            self.open_project_path(Path(project))
+            return
         if done:
             self._after_load.append(done)
         known = [Path(c.info.path) for c in self.clips]

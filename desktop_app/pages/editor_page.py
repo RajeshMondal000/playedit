@@ -6,6 +6,8 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QMessageBox, QWidget)
 
+from pathlib import Path
+from desktop_app.styles import accented
 from desktop_app.editor.layout import LayoutMixin
 from desktop_app.editor.project_manager import ProjectsMixin
 from desktop_app.editor.clip_manager import ClipsMixin
@@ -26,6 +28,7 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.build_ui()
+        self.setAcceptDrops(True)
 
 
     # --- called by the main window ---
@@ -33,10 +36,10 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         light = theme == "light"
         card, line = (("rgba(255,255,255,125)", "rgba(30,80,65,45)") if light else
                       ("rgba(10,18,30,110)", "rgba(255,255,255,30)"))
-        self.setStyleSheet((LIGHT_STYLE if light else STYLE)
+        self.setStyleSheet(accented((LIGHT_STYLE if light else STYLE)
                            + f"QFrame#card {{ background:{card}; border:1px solid {line}; }}"
                            "QTabBar::tab { padding:8px 4px; font-size:9pt; }"
-                           "QSplitter::handle:horizontal { background:transparent; }")
+                           "QSplitter::handle:horizontal { background:transparent; }"))
         ink = "#1c2430" if light else "#eaf0f7"
         for button, name in self._icon_buttons:
             button.setIcon(icon(name, ink))
@@ -68,6 +71,15 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
 
     def activate(self) -> None:
         self.setFocus()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if paths := [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]:
+            event.acceptProposedAction()
+            self.add_files([p for p in paths if Path(p).is_file()])
 
     def load_file(self, path) -> None:
         self.add_files([path])

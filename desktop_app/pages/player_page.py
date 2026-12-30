@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop_app.runtime import portable_dir
 from desktop_app.playlist.service import AUDIO_EXT
 from desktop_app.services.media import URL, is_url, nearby_subtitles, source
 from desktop_app.styles import color
@@ -166,7 +167,9 @@ class PlayerPage(QWidget):
         self._probe_queue: list[Item] = []
         self._probe: QProcess | None = None
         self.playlist = PlaylistService()
-        data_dir = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
+        portable = portable_dir()
+        data_dir = str(portable) if portable else \
+            QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         self._state_file = state_file or Path(data_dir) / "last_playlist.m3u8"
         self.history = History(self._state_file.parent / "history")
         self._settings_file = self._state_file.with_name("settings.json")

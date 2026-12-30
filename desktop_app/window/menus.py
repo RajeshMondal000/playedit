@@ -50,6 +50,8 @@ class MenusMixin:
         add(menu, "Add to playlist…", page.add_files_dialog)
         add(menu, "Load playlist…", page.load_playlist_dialog)
         add(menu, "Save playlist…", page.save_playlist_dialog)
+        add(menu, "File information…", self.show_file_info, player=False)
+        add(menu, "Batch convert files…", lambda: self.batch_convert(False), player=False)
         history = menu.addMenu("History")
         history.aboutToShow.connect(lambda: page.fill_history_menu(history))
         menu.addSeparator()

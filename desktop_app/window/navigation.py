@@ -84,6 +84,9 @@ class NavigationMixin:
             self.edit_current()
 
     def play_from_home(self, paths: list) -> None:
+        if project := next((p for p in paths if str(p).lower().endswith(".playedit")), None):
+            self.open_project_file(project)
+            return
         self.show_player()
         self.player_page.open_paths(paths)
 
@@ -93,6 +96,9 @@ class NavigationMixin:
 
     def open_tool(self, name: str) -> None:
         self.show_editor()
+        if name in ("Speed", "Effects"):
+            self.editor_page.show_edits()
+            return
         title = {"Trim": "Mode", "Merge": "Merge", "Compress": "Compression", "Convert": "Video"}[name]
         tabs = self.editor_page.tabs
         for index in range(tabs.count()):
@@ -129,8 +135,7 @@ class NavigationMixin:
     def open_paths(self, paths: list[str]) -> None:
         """Files passed on the command line, e.g. Explorer's "Open with"."""
         if paths:
-            self.show_player()
-            self.player_page.open_paths(paths)
+            self.play_from_home(paths)
 
     _mini = False
 

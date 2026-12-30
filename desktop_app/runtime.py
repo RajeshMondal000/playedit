@@ -17,14 +17,24 @@ def bundle_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+def portable_dir() -> Path | None:
+    """With a portable.txt beside the application, data is kept there too."""
+    root = Path(sys.executable).parent if FROZEN else bundle_root()
+    return root / "PlayEditData" if (root / "portable.txt").is_file() else None
+
+
 def data_dir() -> Path:
-    """Writable per-user folder, never inside the installation directory."""
+    """Writable per-user folder, or the portable folder."""
+    if portable := portable_dir():
+        return portable
     base = os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share"
     return Path(base) / "PlayEdit"
 
 
 def migrate_old_data() -> None:
     """Copy data saved under the app's previous name, once. The old folders are kept."""
+    if portable_dir():
+        return
     old = "Video Trimmer " + "& Compressor"
     for variable, source, target in (
             ("LOCALAPPDATA", "VideoTrimmer" + "Compressor", "PlayEdit"),

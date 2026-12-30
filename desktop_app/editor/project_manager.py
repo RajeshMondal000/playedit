@@ -9,6 +9,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QFileDialog, QMessageBox)
 
+from desktop_app.services.recent import add_recent_project
 from desktop_app.services.projects import (
     EXTENSION, load_slots, pick_slot, read_project, save_slot, write_project)
 from desktop_app.widgets.project_dialog import ProjectDialog
@@ -131,15 +132,19 @@ class ProjectsMixin:
             target = target.with_name(target.name + EXTENSION)
         try:
             write_project(target, self.project_data())
+            add_recent_project(target)
         except OSError as exc:
             QMessageBox.warning(self, "Could not save project", str(exc))
 
     def open_file(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
             self, "Open project", "", f"PlayEdit project (*{EXTENSION})")
-        if not chosen:
-            return
-        if project := read_project(Path(chosen)):
+        if chosen:
+            self.open_project_path(Path(chosen))
+
+    def open_project_path(self, path: Path) -> None:
+        if project := read_project(path):
+            add_recent_project(path)
             self.open_project(project, None)
         else:
             QMessageBox.warning(self, "Open project", "That project file could not be read.")
