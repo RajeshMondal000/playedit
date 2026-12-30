@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QWidget, QAbstractItemView, QFrame, QHBoxLayout, 
                                QStyledItemDelegate,
                                QToolButton, QVBoxLayout)
 
+from desktop_app.widgets.theme_switch import MenuButton
 from desktop_app.styles import color
 
 from desktop_app.runtime import find_tool
@@ -229,13 +230,15 @@ class PlaylistPanel(QFrame):
         self.title.setStyleSheet("font-size: 12pt; font-weight: 700;")
         self.title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(self.title, 1)
-        more = tool("☰", "Playlist options", header)
+        more = MenuButton()
+        more.setToolTip("Playlist options")
+        more.setAccessibleName("Playlist options")
+        header.addWidget(more)
         more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         more_menu = QMenu(more)
         more_menu.addAction("Save playlist…").triggered.connect(self.save_requested)
         more_menu.addAction("Clear").triggered.connect(self.clear_requested)
         more.setMenu(more_menu)
-        more.setStyleSheet("QToolButton { font-size: 13pt; } QToolButton::menu-indicator { width: 0; }")
         close = tool("×", "Close playlist", header)
         close.clicked.connect(lambda _=False: self.close_requested.emit())
 

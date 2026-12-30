@@ -7,8 +7,22 @@ from PySide6.QtCore import QPoint, QTimer
 
 
 
+from desktop_app.widgets.window_frame import ThemeFade
 class NavigationMixin:
     """Part of MainWindow."""
+
+    def _go(self, page) -> None:
+        """Change page under a picture of the old one, so relayouts are never seen."""
+        if not self.isVisible() or self.isFullScreen() or self.stack.currentWidget() is page:
+            self.stack.setCurrentWidget(page)
+            return
+        for old in self.findChildren(ThemeFade):
+            old.hide()
+            old.deleteLater()
+        fade = ThemeFade(self, [], duration=260)
+        fade.repaint()
+        self.stack.setCurrentWidget(page)
+        QTimer.singleShot(120, fade.start)  # after the header, artwork and video have settled
 
     def _update_nav(self) -> None:
         page = self.stack.currentWidget()
@@ -73,15 +87,15 @@ class NavigationMixin:
     def show_home(self) -> None:
         self._leave_player()
         self.home_page.refresh()
-        self.stack.setCurrentWidget(self.home_page)
+        self._go(self.home_page)
 
     def show_player(self) -> None:
-        self.stack.setCurrentWidget(self.player_page)
+        self._go(self.player_page)
         self.player_page.activate()
 
     def show_editor(self) -> None:
         self._leave_player()
-        self.stack.setCurrentWidget(self.editor_page)
+        self._go(self.editor_page)
         self.editor_page.activate()
 
     def edit_current(self) -> None:

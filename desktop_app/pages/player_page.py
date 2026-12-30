@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRectF
 from PySide6.QtCore import QProcess, QSignalBlocker, QSize, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -26,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from desktop_app.styles import color
 from desktop_app.services.history import History
 from desktop_app.widgets.hover_preview import HoverPreview
 from desktop_app.runtime import find_tool
@@ -101,6 +104,18 @@ class VideoStage(VideoSurface):
 
     fitter: StageFitter | None = None
     picture: QWidget | None = None
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        """A slightly darker panel sets the video area apart from the playlist."""
+        super().paintEvent(event)
+        if self.window().isFullScreen():
+            return
+        light = color("#111a17") != "#111a17" and QColor(color("#eaf3f0")).lightness() < 128
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(QColor(20, 50, 40, 30) if light else QColor(0, 0, 0, 75))
+        painter.setPen(QColor(20, 70, 50, 60) if light else QColor(255, 255, 255, 30))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
 
     def _on_picture(self, event) -> bool:
         return self.picture is None or self.picture.geometry().contains(event.position().toPoint())

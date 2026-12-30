@@ -1,12 +1,12 @@
 """The sliding sun/moon theme switch and the plain home icon."""
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QAbstractButton
+from PySide6.QtWidgets import QAbstractButton, QToolButton
 
 from desktop_app.styles import color
 
 DURATION = 600
-SUN, MOON = QColor("#ef8181"), QColor("#0d0b80")
+SUN, MOON = QColor("#f47716"), QColor("#6d55d9")  # theme orange, night purple
 
 
 def _mix(a: QColor, b: QColor, t: float) -> QColor:
@@ -112,3 +112,23 @@ class HomeIcon(QAbstractButton):
         for x, y in ((8, 24), (12.5, 24), (12.5, 17), (17.5, 17), (17.5, 24), (22, 24), (22, 12)):
             house.lineTo(x, y)
         p.drawPath(house)
+
+
+class MenuButton(QToolButton):
+    """Three thin bars with no box; they turn green under the pointer."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFixedSize(34, 34)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.setProperty("noFeedback", True)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        ink = QColor("#1fc896") if self.underMouse() else QColor(color("#eaf3f0"))
+        p.setPen(QPen(ink, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for y in (11.5, 17.0, 22.5):
+            p.drawLine(QPointF(9, y), QPointF(25, y))
