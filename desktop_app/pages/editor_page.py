@@ -51,6 +51,11 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         self.sync_result_button()
         self.update()
 
+    def show_usage(self, shown: bool) -> None:
+        self.views.setCurrentIndex(int(shown))
+        self.pane_title.setText("Usage" if shown else "Settings")
+        self.usage_button.setToolTip("Back to settings" if shown else "Computer usage")
+
     def show_info(self) -> None:
         self.info_dialog.show()
         self.info_dialog.raise_()

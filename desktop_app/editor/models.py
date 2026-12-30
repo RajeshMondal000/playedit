@@ -10,7 +10,7 @@ VIDEO_FILTER = "Video files (*.mp4 *.mkv *.mov *.avi *.webm *.m4v *.wmv *.flv *.
 
 
 RIGHT_PANEL_MIN_WIDTH = 480
-RIGHT_PANEL_SMALL_WIDTH = 400  # small windows: the video controls need the room
+RIGHT_PANEL_SMALL_WIDTH = 456  # small windows: the video controls need the room
 SECTION_SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 4.0)
 
 

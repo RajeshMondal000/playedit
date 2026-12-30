@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QButtonGroup, QStackedWidget,
+    QStackedWidget,
     QCheckBox, QDialog, QFrame, QHBoxLayout, QScrollArea, QSlider,
     QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QWidget)
@@ -212,6 +212,9 @@ class LayoutMixin:
         self.tabs = tabs
         self.views = QStackedWidget()  # settings, or computer usage
         self.views.addWidget(tabs)
+        self.pane_title = QLabel("Settings")
+        self.pane_title.setStyleSheet("font-size:13pt; font-weight:700; padding:2px 6px 4px 6px;")
+        right.addWidget(self.pane_title)
         right.addWidget(self.views, 1)
 
         def page(title):
@@ -235,17 +238,13 @@ class LayoutMixin:
         usage.setWidgetResizable(True)
         usage.setWidget(ResourcePanel())
         self.views.addWidget(usage)
-        # Heading buttons for this panel; the main window puts them in the header.
-        self.settings_heading, self.usage_button = QPushButton("Settings"), QPushButton("Usage")
-        group = QButtonGroup(self)
-        for index, heading in enumerate((self.settings_heading, self.usage_button)):
-            heading.setObjectName("paneTab")
-            heading.setCheckable(True)
-            heading.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            heading.setCursor(Qt.CursorShape.PointingHandCursor)
-            group.addButton(heading, index)
-        self.settings_heading.setChecked(True)
-        group.idClicked.connect(self.views.setCurrentIndex)
+        # The main window puts this button in the header; pressing it again goes back.
+        self.usage_button = QPushButton("Usage")
+        self.usage_button.setObjectName("paneTab")
+        self.usage_button.setCheckable(True)
+        self.usage_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.usage_button.toggled.connect(self.show_usage)
         right_pane.setFixedWidth(RIGHT_PANEL_SMALL_WIDTH)
 
         self.list = QListWidget()

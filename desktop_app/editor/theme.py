@@ -26,7 +26,7 @@ QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
 QTabBar::tab { background:#2a3a52; color:#f2f6fc; border:0; border-radius:9px; margin:0 2px 6px 2px; font-weight:600; }
 QWidget#tabColumn { background:transparent; }
-QPushButton#tab { background:#2a3a52; color:#f2f6fc; border:0; border-radius:9px; padding:8px 14px; font-weight:600; }
+QPushButton#tab { background:#2a3a52; color:#f2f6fc; border:0; border-radius:9px; padding:0 4px; font-weight:600; }
 QTabBar::tab:selected { background:#f07816; color:#ffffff; }
 QPushButton#tab:checked { background:#f07816; color:#ffffff; }
 QTabBar::tab:hover:!selected { background:#384c6a; }
@@ -69,7 +69,7 @@ QScrollArea { border:0; background:transparent; }
 QTabWidget::pane { background:transparent; border:0; }
 QTabBar::tab { background:#e3e9f0; color:#1d2938; border:0; border-radius:9px; margin:0 2px 6px 2px; font-weight:600; }
 QWidget#tabColumn { background:transparent; }
-QPushButton#tab { background:#e3e9f0; color:#1d2938; border:0; border-radius:9px; padding:8px 14px; font-weight:600; }
+QPushButton#tab { background:#e3e9f0; color:#1d2938; border:0; border-radius:9px; padding:0 4px; font-weight:600; }
 QTabBar::tab:selected { background:#f07816; color:#ffffff; }
 QPushButton#tab:checked { background:#f07816; color:#ffffff; }
 QTabBar::tab:hover:!selected { background:#d3dce7; }

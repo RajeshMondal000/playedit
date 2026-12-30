@@ -231,9 +231,8 @@ class MenusMixin:
         end = QHBoxLayout(self.tail)
         end.setContentsMargins(0, 0, 0, 0)
         end.setSpacing(8)
-        end.insertWidget(0, self.editor_page.settings_heading)
+        end.insertWidget(0, self.editor_page.usage_button)
         end.addStretch(1)
-        end.addWidget(self.editor_page.usage_button)
         for widget in (self.nav_theme, WindowButtons()):
             end.addWidget(widget)
         line.addWidget(self.tail)
