@@ -132,7 +132,8 @@ class Timeline(QWidget):
             box = QRectF(left, 56, min(self.width(), self._x(bounds[i + 1])) - left, 16)
             if quiet and box.width() >= 30:
                 p.setPen(QColor(color("#eaf3f0")))
-                p.drawText(box, Qt.AlignmentFlag.AlignCenter, "muted")
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter,
+                           "muted" if quiet is True else "fade" if quiet == "fade" else f"vol {quiet}%")
         for t in self.markers:
             p.setPen(QColor("#17b37d"))
             p.setBrush(QColor("#f6fefc"))

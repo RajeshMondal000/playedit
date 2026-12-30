@@ -11,8 +11,10 @@ from PySide6.QtWidgets import (
 
 from desktop_app.services.recent import add_recent_export
 from desktop_app.services import effects
+from desktop_app.services.effects import DEFAULTS
 from desktop_app.services.export import (
-    AUDIO_OUTPUTS, PROFILES, Settings, build_command, extract_audio_command)
+    AUDIO_OUTPUTS, PROFILES, Settings, build_command, extract_audio_command,
+    probe_audio)
 from desktop_app.editor.models import Clip
 from desktop_app.widgets.edit_dialog import render_text
 from desktop_app.widgets.queue_dialog import QueueDialog
@@ -44,13 +46,20 @@ class ExportMixin:
         if extension in AUDIO_OUTPUTS:
             self.extract_audio()
             return
+        mode = "quality" if profile.video_codec == "prores_ks" else "crf"
         for widget, value in ((self.container, extension), (self.video_codec, profile.video_codec),
-                              (self.audio_codec, profile.audio_codec), (self.compress, "crf")):
+                              (self.audio_codec, profile.audio_codec), (self.compress, mode)):
             widget.setCurrentIndex(widget.findData(value))
         self.value.setValue(profile.crf)
         self.ten_bit.setChecked(profile.ten_bit)
-        if profile.ten_bit and self.edits["encoder"]:
-            self.set_edits({**self.edits, "encoder": ""})
+        # Undo the framing of the previous profile unless it has been changed since.
+        undo = {k: DEFAULTS[k] for k, v in self._profile_edits.items() if self.edits[k] == v}
+        edits = {**self.edits, **undo, **profile.edits}
+        if profile.ten_bit:
+            edits["encoder"] = ""
+        self._profile_edits = dict(profile.edits)
+        if edits != self.edits:
+            self.set_edits(edits)
 
     def set_edits(self, edits) -> None:
         self.edits = effects.clean_edits(edits)
@@ -96,6 +105,31 @@ class ExportMixin:
             if target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
                 target = target.with_name(f"{target.name}.mp3")
             self.start([([self.clip], target)])
+
+    def merge_audio(self) -> None:
+        """Join separate audio files, in name order, into one; the audio edits apply."""
+        kinds = "Audio (*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.opus *.wma)"
+        files = sorted(QFileDialog.getOpenFileNames(self, "Audio files to merge", "", kinds)[0],
+                       key=lambda p: Path(p).name.lower())
+        if not files:
+            return
+        if len(files) < 2:
+            QMessageBox.information(self, "Merge audio", "Choose at least two files.")
+            return
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, "Save merged audio", str(Path(files[0]).with_name("merged.mp3")),
+            "Audio (*.mp3 *.m4a *.wav *.flac)")
+        if not chosen:
+            return
+        target = Path(chosen)
+        if target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
+            target = target.with_name(f"{target.name}.mp3")
+        try:
+            clips = [Clip(probe_audio(path)) for path in files]
+        except Exception as exc:
+            QMessageBox.warning(self, "Merge audio", str(exc))
+            return
+        self.start([(clips, target)])
 
     def process(self) -> None:
         if not self.clip:

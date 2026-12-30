@@ -52,11 +52,10 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
         self.sync_result_button()
         self.update()
 
-    def show_usage(self, shown: bool) -> None:
-        self.views.setCurrentIndex(int(shown))
-        self.tabs.menu_button.setVisible(not shown)
-        self.pane_title.setText("Usage" if shown else "Settings")
-        self.usage_button.setToolTip("Back to settings" if shown else "Computer usage")
+    def show_usage(self) -> None:
+        self.usage_dialog.show()
+        self.usage_dialog.raise_()
+        self.usage_dialog.activateWindow()
 
     def show_info(self) -> None:
         self.info_dialog.show()
@@ -106,6 +105,7 @@ class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin
             self.controller = None
 
     def hideEvent(self, event) -> None:  # noqa: N802
+        self.usage_dialog.hide()
         if self.controller is not None and self.clip:
             self.controller.pause()
         super().hideEvent(event)

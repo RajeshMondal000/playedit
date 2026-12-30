@@ -270,7 +270,7 @@ class PlaylistPanel(QFrame):
         self.list.files_dropped.connect(self.files_dropped)
         self.list.delete_requested.connect(lambda row: self.remove_requested.emit([row]))
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Search: name, type, >10 or <5 (minutes)")
+        self.search.setPlaceholderText("Search: name, type, artist, >10 or <5 (min)")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda *_: self._filter())
         self._meta: list[tuple[str, float]] = []
@@ -301,7 +301,7 @@ class PlaylistPanel(QFrame):
         scroll = self.list.verticalScrollBar().value()
         self.list.clear()
         self._queue = []
-        self._meta = [(f"{i.name} {i.kind}".casefold(), i.duration or 0) for i in items]
+        self._meta = [(f"{i.name} {i.kind} {i.tags or ''}".casefold(), i.duration or 0) for i in items]
         for index, item in enumerate(items):
             missing = item.missing
             duration = format_time(item.duration) if item.duration else ""

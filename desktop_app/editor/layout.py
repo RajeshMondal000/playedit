@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import QProcess, QSize, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QStackedWidget,
     QCheckBox, QDialog, QFrame, QHBoxLayout, QScrollArea, QSlider,
     QLabel, QListWidget, QMenu, QScrollBar, QProgressBar, QPushButton, QSpinBox, QVBoxLayout,
     QSplitter, QWidget)
@@ -111,6 +110,7 @@ class LayoutMixin:
         self._slot: int | None = None
         self.project_file = data_dir() / "projects.json"
         self._saved_state = None  # what the open project's slot already holds
+        self._profile_edits: dict = {}  # framing set by the last export profile
         self._thumbs: dict[str, str] = {}  # project thumbnails by first video
         self._autosave = QTimer(self)
         self._autosave.timeout.connect(self.autosave)
@@ -171,8 +171,8 @@ class LayoutMixin:
                            ("Save current frame as image…\tS", self.save_frame),
                            ("Keyboard and mouse help", self.show_help)):
             menu.addAction(text).triggered.connect(lambda _=False, run=slot: run())
-        menu.addAction("Mute / unmute the section at the playhead").triggered.connect(
-            lambda _=False: self.toggle_section_mute())
+        sound_menu = menu.addMenu("Audio of the section at the playhead")
+        sound_menu.aboutToShow.connect(lambda: self.fill_sound_menu(sound_menu))
         speed_menu = menu.addMenu("Speed of the section at the playhead")
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
         more.setMenu(menu)
@@ -214,8 +214,6 @@ class LayoutMixin:
         columns.setStretchFactor(1, 1)
         tabs = SettingsTabs()
         self.tabs = tabs
-        self.views = QStackedWidget()  # settings, or computer usage
-        self.views.addWidget(tabs)
         self.pane_title = QLabel("Settings")
         self.pane_title.setStyleSheet("font-size:13pt; font-weight:700; padding:2px 6px 4px 6px;")
         heading = QHBoxLayout()
@@ -223,7 +221,7 @@ class LayoutMixin:
         heading.addStretch(1)
         heading.addWidget(tabs.menu_button)
         right.addLayout(heading)
-        right.addWidget(self.views, 1)
+        right.addWidget(tabs, 1)
 
         def page(title):
             content = QWidget()
@@ -244,17 +242,20 @@ class LayoutMixin:
             page, ("Mode", "Video", "Frame", "Color", "Effects", "Audio", "Subtitles", "Overlay",
                    "Compression", "Merge", "Export"))
         self.audio_tab_index = 5
+        self.usage_dialog = QDialog(self)  # a pop-up that stays open while you work
+        self.usage_dialog.setWindowTitle("Computer usage")
+        self.usage_dialog.resize(440, 520)
         usage = QScrollArea()
         usage.setWidgetResizable(True)
         usage.setWidget(ResourcePanel())
-        self.views.addWidget(usage)
-        # The main window puts this button in the header; pressing it again goes back.
+        QVBoxLayout(self.usage_dialog).addWidget(usage)
+        # The main window puts this button in the header.
         self.usage_button = QPushButton("Usage")
         self.usage_button.setObjectName("paneTab")
-        self.usage_button.setCheckable(True)
         self.usage_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.usage_button.toggled.connect(self.show_usage)
+        self.usage_button.setToolTip("Computer usage")
+        self.usage_button.clicked.connect(lambda *_: self.show_usage())
         right_pane.setFixedWidth(RIGHT_PANEL_SMALL_WIDTH)
 
         self.list = QListWidget()
@@ -366,6 +367,7 @@ class LayoutMixin:
         button("Export queue…", self.show_queue, box, "plain")
         button("Export GIF…", self.export_gif, box, "plain")
         button("Extract audio…", self.extract_audio, box, "plain")
+        button("Merge audio files…", self.merge_audio, box, "plain")
         self.edit_count = QLabel()
         self.edit_count.setWordWrap(True)
         export_tab.addWidget(self.edit_count)

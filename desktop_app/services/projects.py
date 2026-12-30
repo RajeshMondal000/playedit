@@ -31,7 +31,8 @@ def clean(project) -> dict | None:
                               for v in speeds] if isinstance(speeds, list) else []
         if "muted" in clip:
             muted = clip["muted"]
-            clip["muted"] = [v is True for v in muted] if isinstance(muted, list) else []
+            clip["muted"] = [v if v is True or v == "fade" or (type(v) is int and 1 < v <= 400)
+                             else False for v in muted] if isinstance(muted, list) else []
         if clip.get("mode") not in ("cut", "keep"):
             clip["mode"] = "cut"
         preset = clip.get("preset")

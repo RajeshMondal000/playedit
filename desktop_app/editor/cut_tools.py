@@ -9,7 +9,7 @@ from pathlib import Path
 
 from desktop_app.services.export import (estimate_mb)
 from desktop_app.widgets.timeline import GAP
-from desktop_app.editor.models import SECTION_SPEEDS, clock
+from desktop_app.editor.models import SECTION_SOUNDS, SECTION_SPEEDS, clock
 
 
 class CutsMixin:
@@ -120,15 +120,28 @@ class CutsMixin:
             action.setChecked(speed == current)
             action.triggered.connect(lambda _=False, s=speed: self.set_section_speed(s))
 
-    def toggle_section_mute(self) -> None:
-        """Mute or unmute the section under the playhead."""
+    def set_section_sound(self, value) -> None:
+        """Change the audio of the section under the playhead."""
         if not self.clip:
             return
-        self.snapshot()
-        muted = self.clip.fitted_muted()
+        sounds = self.clip.fitted_muted()
         index = self.section_index(self.timeline.position)
-        muted[index] = not muted[index]
-        self.refresh()
+        if sounds[index] != value:
+            self.snapshot()
+            sounds[index] = value
+            self.refresh()
+
+    def fill_sound_menu(self, menu) -> None:
+        menu.clear()
+        if not self.clip:
+            menu.addAction("Add a video first").setEnabled(False)
+            return
+        current = self.clip.fitted_muted()[self.section_index(self.timeline.position)]
+        for text, value in SECTION_SOUNDS:
+            action = menu.addAction(text)
+            action.setCheckable(True)
+            action.setChecked(value == current)
+            action.triggered.connect(lambda _=False, v=value: self.set_section_sound(v))
 
     def step(self, redo: bool) -> None:
         if not self.clip:

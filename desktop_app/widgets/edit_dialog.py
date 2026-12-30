@@ -128,6 +128,18 @@ class _EncoderCombo(QComboBox):
         super().showPopup()
 
 
+class _FilterList(QListWidget):
+    """As tall as its rows, whatever the theme's row height, so nothing scrolls inside it."""
+
+    def fit(self) -> None:
+        rows = sum(self.sizeHintForRow(i) for i in range(self.count()))
+        self.setFixedHeight(rows + 2 * self.frameWidth() + 16)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.fit()
+
+
 class EditFields(QObject):
     """Every edit control; ``changed`` fires when the person alters one."""
 
@@ -140,11 +152,16 @@ class EditFields(QObject):
 
     def build(self, tab: str, layout) -> None:
         form = QFormLayout()
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)  # name above its control
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         layout.addLayout(form)
         for key, label, kind in SECTIONS[tab][1]:
-            form.addRow(label, self._field(key, kind))
+            field = self._field(key, kind)
+            if isinstance(field, QCheckBox):  # its name sits beside the tick
+                field.setText(label)
+                form.addRow(field)
+            else:
+                form.addRow(label, field)
 
     def _emit(self, *_) -> None:
         if not self._filling:
@@ -202,9 +219,9 @@ class EditFields(QObject):
         return widget
 
     def _filter_list(self) -> QListWidget:
-        box = QListWidget()
+        box = _FilterList()
         box.setDragDropMode(QListWidget.DragDropMode.InternalMove)
-        box.setMinimumHeight(200)
+        box.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         def write(value):
             box.clear()
@@ -214,6 +231,7 @@ class EditFields(QObject):
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
                 box.addItem(item)
+            box.fit()
 
         def read():
             items = [box.item(i) for i in range(box.count())]

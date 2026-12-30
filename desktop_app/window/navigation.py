@@ -98,7 +98,6 @@ class NavigationMixin:
         self.show_editor()
         title = {"Trim": "Mode", "Merge": "Merge", "Compress": "Compression", "Convert": "Video",
                  "Speed": "Video", "Effects": "Effects"}[name]
-        self.editor_page.usage_button.setChecked(False)  # leave the Usage view
         tabs = self.editor_page.tabs
         for index in range(tabs.count()):
             if tabs.tabText(index) == title:

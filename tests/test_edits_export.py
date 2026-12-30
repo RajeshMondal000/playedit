@@ -17,6 +17,15 @@ class EditTests(unittest.TestCase):
         item.restore(state)
         self.assertEqual(item.muted, [False, True])
 
+    def test_section_volume_and_fade(self):
+        item = clip([4], [1, 1])
+        item.muted[:] = [50, "fade"]
+        self.assertEqual(item.pieces(), [(0.0, 4, 1, 50), (4, 10, 1, "fade")])
+        command, _ = build_command([(item.info, item.pieces())], Settings(), "o.mp4")
+        graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("volume=0.5", graph)
+        self.assertIn("afade=t=out:st=5.000", graph)
+
     def test_filter_order_and_switch_off(self):
         edits = effects.clean_edits({"blur": 3, "grayscale": True,
                                      "filters": [["grayscale", True], ["blur", True]]})

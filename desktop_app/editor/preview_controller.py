@@ -81,11 +81,14 @@ class PreviewMixin:
         if self.controller is None or not self.controller.is_loaded or not self.clip:
             return
         index = self.section_index(position)
-        muted = self.clip.fitted_muted()[index]
-        if muted != self._section_muted:
+        own = self.clip.fitted_muted()[index]  # fades are heard only in the export
+        muted = own is True
+        level = 1.0 if isinstance(own, (bool, str)) else own / 100
+        if (muted, level) != self._section_muted:
             try:
                 self.controller.set_muted(self._muted or muted)
-                self._section_muted = muted
+                self.controller.set_volume(round(self.volume.value() * level))
+                self._section_muted = muted, level
             except PlaybackError:
                 logging.warning("The preview could not be muted", exc_info=True)
         speed = self.edits["speed"] * self.clip.fitted_speeds()[index]
@@ -136,12 +139,13 @@ class PreviewMixin:
         self.time_label = QLabel()
         row.addWidget(self.time_label)
         row.addStretch(1)
-        self._muted = self._section_muted = False
+        self._muted = False
+        self._section_muted = (False, 1.0)
 
     def toggle_mute(self) -> None:
         if self.controller is not None:
             self._muted = not self._muted
-            self.controller.set_muted(self._muted or self._section_muted)
+            self.controller.set_muted(self._muted or bool(self._section_muted and self._section_muted[0]))
             self.mute_button.setIcon(icon("muted" if self._muted else "volume"))
 
     def on_paused(self, paused: bool) -> None:

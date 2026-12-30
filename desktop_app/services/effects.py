@@ -28,7 +28,7 @@ DEFAULTS = {
     "audio_delay": 0.0, "filters": [], "sub_size": 0, "sub_color": "", "sub_margin": 0,
 }
 # Picture filters that can be reordered or switched off, in their default order.
-FILTERS = {"color": "Brightness / contrast / saturation / gamma", "blur": "Blur",
+FILTERS = {"color": "Brightness and contrast", "blur": "Blur",
            "sharpen": "Sharpen", "balance": "Temperature / tint", "exposure": "Exposure",
            "tone": "Shadows / highlights", "curve": "Curve", "grayscale": "Grayscale",
            "vignette": "Vignette"}

@@ -19,6 +19,7 @@ PLAYLIST_EXT = {".m3u", ".m3u8"}
 class Item:
     path: Path
     duration: float | None = None
+    tags: str | None = None  # title, artist and album, for searching
 
     @property
     def name(self) -> str:

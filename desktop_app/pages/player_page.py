@@ -748,7 +748,7 @@ class PlayerPage(QWidget):
 
     def _queue_probes(self, items: list[Item]) -> None:
         """Read durations with ffprobe (if installed), one file at a time."""
-        self._probe_queue += [i for i in items if i.duration is None and not i.missing
+        self._probe_queue += [i for i in items if i.tags is None and not i.missing
                               and not isinstance(i.path, URL)]
         self._probe_next()
 
@@ -760,9 +760,12 @@ class PlayerPage(QWidget):
         process = self._probe = QProcess(self)
 
         def done(*_):
+            item.tags = ""
             try:
-                item.duration = float(bytes(process.readAllStandardOutput().data()).decode().strip())
-            except ValueError:
+                found = json.loads(bytes(process.readAllStandardOutput().data())).get("format", {})
+                item.tags = " ".join(str(v) for v in found.get("tags", {}).values())
+                item.duration = float(found["duration"])
+            except (ValueError, KeyError, AttributeError):
                 pass
             self._probe = None
             process.deleteLater()
@@ -772,8 +775,9 @@ class PlayerPage(QWidget):
         process.finished.connect(done)
         process.errorOccurred.connect(
             lambda error: done() if error == QProcess.ProcessError.FailedToStart else None)
-        process.start(ffprobe, ["-v", "error", "-show_entries", "format=duration",
-                                "-of", "default=nw=1:nk=1", str(item.path)])
+        process.start(ffprobe, ["-v", "error", "-show_entries",
+                                "format=duration:format_tags=title,artist,album",
+                                "-of", "json", str(item.path)])
 
     # --- transport ---
     def toggle_play(self) -> None:

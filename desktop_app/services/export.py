@@ -123,6 +123,12 @@ PROFILES = {  # name -> (extension, settings), shared by the Editor and Batch co
     "Smaller MP4 (H.265)": ("mp4", Settings(video_codec="libx265", crf=28)),
     "Web (WebM VP9 / Opus)": ("webm", Settings("libvpx-vp9", "libopus", 32)),
     "Archive (10-bit H.265 / FLAC, MKV)": ("mkv", Settings("libx265", "flac", 16, ten_bit=True)),
+    "High quality (H.265)": ("mp4", Settings("libx265", crf=20)),
+    "Social vertical 9:16": ("mp4", Settings(edits={"aspect": "9:16", "size": "1080x1920",
+                                                    "fit": "fill"})),
+    "Social square 1:1": ("mp4", Settings(edits={"aspect": "1:1", "size": "1080x1080",
+                                                 "fit": "fill"})),
+    "Professional (ProRes HQ, MOV)": ("mov", Settings("prores_ks", audio_kbps=320)),
     "Audio only (MP3)": ("mp3", Settings(audio_kbps=192)),
 }
 TEN_BIT = ("libx264", "libx265", "libvpx-vp9", "libaom-av1")
@@ -224,9 +230,35 @@ def timed_parts(clips) -> list:
             for info, segments in clips for s in segments]
 
 
-def muted_parts(clips) -> list[bool]:
-    """One flag per part, in the order of timed_parts()."""
-    return [len(s) > 3 and bool(s[3]) for _, segments in clips for s in segments]
+def part_sounds(clips) -> list:
+    """Each part's own audio setting (False = unchanged), in the order of timed_parts()."""
+    return [s[3] if len(s) > 3 else False for _, segments in clips for s in segments]
+
+
+def sound_filter(value, seconds: float) -> str:
+    """The filters for one part's audio setting, each followed by a comma."""
+    if value is True:
+        return "volume=0,"
+    if value == "fade":
+        ramp = min(1.0, seconds / 2)
+        return f"afade=t=in:d={ramp:.3f},afade=t=out:st={seconds - ramp:.3f}:d={ramp:.3f},"
+    return f"volume={value / 100}," if value else ""
+
+
+def faststart(container: str) -> list[str]:
+    """Put the index at the start, so MP4 and MOV can play while still downloading."""
+    return ["-movflags", "+faststart"] if container in ("mp4", "mov") else []
+
+
+def probe_audio(path) -> MediaInfo:
+    """An audio file as a source for extract_audio_command (used to merge files)."""
+    output = run_tool([_tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries",
+                       "stream=codec_type:format=duration", "-of", "json", str(path)], 60)
+    data = json.loads(output.decode("utf-8", "replace") or "{}")
+    duration = float(data.get("format", {}).get("duration") or 0)
+    if not data.get("streams") or duration <= 0:
+        raise ValueError(f"{Path(path).name} has no readable audio.")
+    return MediaInfo(str(path), duration, 0, 0, 30, True)
 
 
 def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
@@ -234,7 +266,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     parts = timed_parts(clips)
     if not parts:
         raise ValueError("Everything is cut out. Nothing to export.")
-    quiet = muted_parts(clips)
+    sounds = part_sounds(clips)
     first = parts[0][0]
     container = Path(output).suffix.lower().lstrip(".")
     e = effects.clean_edits(settings.edits)
@@ -248,8 +280,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         if any(speed != 1 for *_, speed in parts):
             raise ValueError("A speed change needs re-encoding. Choose Quality, Size or CRF "
                              "instead of Copy.")
-        if any(quiet):
-            raise ValueError("A muted section needs re-encoding. Choose Quality, Size or CRF "
+        if any(sounds):
+            raise ValueError("A section audio change needs re-encoding. Choose Quality, Size or CRF "
                              "instead of Copy.")
         parts = join_overlaps([part[:3] for part in parts])
         listing = Path(f"{output}.txt")
@@ -260,7 +292,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         return ([_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1",
                  "-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0:v:0",
                  "-map", "0:a?", *(["-map", "0:s?"] if settings.subtitles and container == "mkv" else []),
-                 "-c", "copy", str(output)], sum(n for _, _, n in parts))
+                 "-c", "copy", *faststart(container), str(output)], sum(n for _, _, n in parts))
     width, height = effects.geometry(e, first.width, first.height, settings.height)
     source_seconds = sum(length for _, _, length, _ in parts)
     lengths = [length / speed for _, _, length, speed in parts]  # after section speeds
@@ -329,8 +361,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},"
                       f"{faster}apad,"
                       if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
-            silence = "volume=0," if quiet[i] else ""
-            filters.append(f"{source}{silence}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
+            own = sound_filter(sounds[i], lengths[i])
+            filters.append(f"{source}{own}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
     joined = 0 if replaced else tracks
     if overlap:
@@ -465,7 +497,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         command += ["-c:a", sound]
         if sound != "flac":
             command += ["-b:a", f"{settings.audio_kbps}k"]
-    return command + [str(output)], total
+    return command + [*faststart(container), str(output)], total
 
 
 AUDIO_OUTPUTS = {"mp3": "libmp3lame", "m4a": "aac", "wav": "pcm_s16le", "flac": "flac"}
@@ -478,7 +510,7 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
         raise ValueError("There is no audio to extract.")
     e = effects.clean_edits(settings.edits)
     total = sum(n / speed for _, _, n, speed in parts) / e["speed"]
-    quiet = muted_parts(clips)
+    sounds = part_sounds(clips)
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters = []
     for i, (info, start, length, speed) in enumerate(parts):
@@ -486,8 +518,8 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
         head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad," if info.has_audio \
             else "anullsrc=r=48000:cl=stereo,"
         faster = "".join(f"{step}," for step in effects.tempo(speed)) if info.has_audio else ""
-        silence = "volume=0," if quiet[i] else ""
-        filters.append(f"{head}{faster}apad,{silence}atrim=duration={length / speed:.3f}[a{i}]")
+        own = sound_filter(sounds[i], length / speed)
+        filters.append(f"{head}{faster}apad,{own}atrim=duration={length / speed:.3f}[a{i}]")
     filters.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[ac]")
     filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[a]")
     codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]
