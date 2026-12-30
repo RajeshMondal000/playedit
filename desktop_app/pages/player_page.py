@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QImage, QColor, QPainter
 from PySide6.QtCore import QRectF
 from PySide6.QtCore import QProcess, QSignalBlocker, QSize, QStandardPaths, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QCursor, QKeySequence, QShortcut
@@ -216,6 +216,8 @@ class PlayerPage(QWidget):
         self.panel = PlaylistPanel()
         self.drawer = SlideDrawer(self.panel)
         root.addWidget(self.drawer)
+        self.drawer.sliding.connect(self._freeze_picture)
+        self.drawer.settled.connect(self._thaw_picture)
 
         # Controls hide whenever the mouse rests, once something is loaded.
         has_media = lambda: self.current_file is not None
@@ -386,6 +388,21 @@ class PlayerPage(QWidget):
         self._ink_timer = QTimer(self)
         self._ink_timer.timeout.connect(self.refresh_ink)
         self._ink_timer.start(200)
+
+    def _freeze_picture(self, growth: int) -> None:
+        image = None
+        if not self.stage.fitter.frozen and self.has_video():
+            try:
+                frame = self.controller.still()
+                image = QImage(frame["data"], frame["w"], frame["h"], frame["stride"],
+                               QImage.Format.Format_RGB32).copy()
+            except Exception:
+                logging.debug("No still for the slide", exc_info=True)
+        self.stage.fitter.freeze(image, self.stage.width() - growth)
+
+    def _thaw_picture(self) -> None:
+        if self.stage.fitter is not None:
+            self.stage.fitter.thaw()
 
     def _repaint_backdrop(self) -> None:
         if self.isVisible():  # other pages do not use the video's colours
@@ -592,7 +609,8 @@ class PlayerPage(QWidget):
         return point if self._ask_resume(point) else 0.0
 
     def _ask_resume(self, position: float) -> bool:
-        dialog = ResumeDialog(self, format_time(position), self.preferences.get("theme"))
+        dialog = ResumeDialog(self, format_time(position), self.preferences.get("theme"),
+                              self.window().popup_tint())
         resume = bool(dialog.exec())
         dialog.deleteLater()
         return resume

@@ -2,20 +2,19 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from desktop_app.styles import MENU_LOOK
+from desktop_app.styles import menu_colors
 
 
 class ResumeDialog(QDialog):
     """exec() is truthy for Resume; Escape or the other button starts over."""
 
-    def __init__(self, parent: QWidget, time_text: str, theme: str) -> None:
+    def __init__(self, parent: QWidget, time_text: str, theme: str, tint=None) -> None:
         super().__init__(parent, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
                          | Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle("Resume playback?")
         self.setStyleSheet("QDialog { background: transparent; }")
-        (start, middle, end), text, edge, _hover, _dim = MENU_LOOK[
-            "light" if theme == "light" else "dark"]
+        (start, middle, end), text, edge, _hover, _dim = menu_colors(theme, tint)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)

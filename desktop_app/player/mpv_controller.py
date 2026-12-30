@@ -271,6 +271,12 @@ class LibMPVController(QObject):
             "screenshot-raw", "video",
             callback=lambda error, result: done(None if error else result)))
 
+    def still(self):
+        """The picture as shown now, with subtitles, as a libmpv bgr0 frame."""
+        frames = []
+        self._run(lambda player: frames.append(player.command("screenshot-raw", "subtitles")))
+        return frames[0] if frames else None
+
     # --- cached state ---
     @property
     def position(self) -> float:

@@ -513,7 +513,14 @@ class HomePage(QWidget):
                         widget.deleteLater()
             if not card.toggle.isChecked():
                 continue
-            found = [p for p in paths if p.suffix.lower() in VIDEO_EXT and p.is_file()][:4]
+            # Newest first; the same video reached by another path or a copy counts once.
+            unique = {}
+            for p in paths:
+                if p.suffix.lower() in VIDEO_EXT and p.is_file():
+                    unique.setdefault((p.name.casefold(), p.stat().st_size), p)
+                    if len(unique) == 4:
+                        break
+            found = list(unique.values())
             for path in found:
                 tile = Tile()
                 tile.length = lengths.get(path, 0)

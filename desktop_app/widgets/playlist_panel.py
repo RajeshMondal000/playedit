@@ -345,6 +345,9 @@ class SlideDrawer(QWidget):
     The panel keeps its full width throughout, so its contents never squash.
     """
 
+    sliding = Signal(int)  # about to animate; how much wider the drawer will get
+    settled = Signal()
+
     def __init__(self, panel: QWidget) -> None:
         super().__init__()
         self.panel = panel
@@ -361,6 +364,7 @@ class SlideDrawer(QWidget):
     def _settled(self) -> None:
         self.setVisible(self._open)
         self.window().setProperty("sliding", False)
+        self.settled.emit()
 
     def set_open(self, opened: bool, animate: bool = True) -> None:
         self._open = opened
@@ -371,7 +375,9 @@ class SlideDrawer(QWidget):
         if not animate or not self.window().isVisible():
             self.setFixedWidth(end)
             self.setVisible(opened)
+            self.settled.emit()
             return
+        self.sliding.emit(end - start)
         self.setFixedWidth(start)
         self.setVisible(True)
         # The floating controls are separate windows that would trail behind the

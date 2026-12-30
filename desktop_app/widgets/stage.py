@@ -1,50 +1,83 @@
 """The area the video lives in: libmpv's window takes the picture's own shape."""
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QPainterPath, QRegion
+from PySide6.QtCore import QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 
-PAD, RADIUS = 8, 12
+PAD = 4
+PARKED = 20000  # how far off to the side libmpv's window waits during a slide
+
+
+class _Still(QWidget):
+    """A frozen copy of the picture, which Qt can move and scale smoothly."""
+
+    def __init__(self, fitter: "StageFitter") -> None:
+        super().__init__(fitter.stage)
+        self.fitter, self.image = fitter, QImage()
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(self.fitter.target(self.width(), self.height()), self.image)
 
 
 class StageFitter:
     """Fits `surface` into `stage` at the video's aspect ratio, inside a margin."""
 
-    _shape = None
-
     def __init__(self, stage: QWidget, surface: QWidget, size_of) -> None:
         self.stage, self.surface, self._size_of = stage, surface, size_of
         self.moved = None  # called after the picture changes place or size
+        self.frozen = False
+        self._still = _Still(self)
         self._timer = QTimer(stage)
         self._timer.timeout.connect(self.fit)
         self._timer.start(150)
 
-    def fit(self) -> None:
-        full = self.stage.window().isFullScreen()
-        pad = 0 if full else PAD  # the video stays inside its box on every side
-        width = max(1, self.stage.width() - 2 * pad)
-        height = max(1, self.stage.height() - 2 * pad)
+    def target(self, stage_width: int, stage_height: int) -> QRect:
+        pad = 0 if self.stage.window().isFullScreen() else PAD
+        width = max(1, stage_width - 2 * pad)
+        height = max(1, stage_height - 2 * pad)
         size = self._size_of()  # None fills the stage; empty means no picture
         if size is None:
-            target = QRect(pad, pad, width, height)
-        elif size.isEmpty():
-            target = QRect(pad + width // 2, pad + height // 2, 1, 1)
-        else:
-            fitted = QSize(size).scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio)
-            target = QRect(pad + (width - fitted.width()) // 2, pad + (height - fitted.height()) // 2,
-                           fitted.width(), fitted.height())
+            return QRect(pad, pad, width, height)
+        if size.isEmpty():
+            return QRect(pad + width // 2, pad + height // 2, 1, 1)
+        fitted = QSize(size).scaled(width, height, Qt.AspectRatioMode.KeepAspectRatio)
+        return QRect(pad + (width - fitted.width()) // 2, pad + (height - fitted.height()) // 2,
+                     fitted.width(), fitted.height())
+
+    def freeze(self, image: QImage | None, final_width: int) -> None:
+        """Show `image` in place of the video while the stage changes width.
+
+        Resizing libmpv's window on every frame stutters, so it is resized once,
+        out of sight, and brought back when the stage has settled.
+        """
+        if not self.frozen:
+            if image is None or image.isNull():
+                return
+            self.frozen = True
+            self._still.image = image
+        self.surface.setGeometry(self.target(final_width, self.stage.height())
+                                 .translated(PARKED, 0))
+        self._still.setGeometry(self.stage.rect())
+        self._still.show()
+
+    def thaw(self) -> None:
+        if self.frozen:
+            self.frozen = False
+            self.fit()
+            self._still.hide()
+
+    def fit(self) -> None:
+        if self.frozen:
+            self._still.setGeometry(self.stage.rect())
+            return
+        target = self.target(self.stage.width(), self.stage.height())
         if target != self.surface.geometry():
             self.surface.setGeometry(target)
             if self.moved is not None:
                 self.moved()
-        shape = (target.size(), full)
-        if shape != self._shape:  # round the corners of libmpv's window
-            self._shape = shape
-            if full or target.width() <= 2 * RADIUS:
-                self.surface.clearMask()
-            else:
-                path = QPainterPath()
-                path.addRoundedRect(QRectF(0, 0, target.width(), target.height()), RADIUS, RADIUS)
-                self.surface.setMask(QRegion(path.toFillPolygon().toPolygon()))

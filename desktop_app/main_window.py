@@ -6,7 +6,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QPainter
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
-from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QMenu,
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
                                QMessageBox, QStackedWidget, QWidget)
 
 from desktop_app.widgets.feedback import ButtonFeedback
@@ -16,8 +16,9 @@ from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
 from desktop_app.widgets.overlay import ControlsOverlay
+from desktop_app.widgets.resume_dialog import ResumeDialog
 from desktop_app.widgets.window_frame import ChevronMenuBar
-from desktop_app.styles import set_theme, stylesheet, themed
+from desktop_app.styles import menu_style, set_theme, stylesheet, themed
 from desktop_app.window.menus import MenusMixin
 from desktop_app.window.frame import FrameMixin
 from desktop_app.window.navigation import NavigationMixin
@@ -42,6 +43,19 @@ class _RoundedMenus(QObject):
             obj.setWindowFlag(Qt.WindowType.FramelessWindowHint)
             obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
             obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        elif isinstance(obj, QMenu) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            tint = self.parent().popup_tint() if event.type() == QEvent.Type.Show else None
+            theme = self.parent().player_page.preferences.get("theme")
+            if tint or obj.styleSheet():
+                obj.setStyleSheet(menu_style(theme, tint) if tint else "")
+        elif (isinstance(obj, QDialog) and not isinstance(obj, ResumeDialog)
+              and event.type() == QEvent.Type.Show):
+            obj.setWindowOpacity(0.93)
+            tint = self.parent().popup_tint()
+            if tint:
+                obj.setStyleSheet(
+                    "QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+                    f"stop:0 {tint[0].name()}, stop:0.5 {tint[1].name()}, stop:1 {tint[2].name()}); }}")
         return False
 
 
@@ -100,6 +114,14 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         self.show_home()
 
 
+    def popup_tint(self) -> list | None:
+        """The ambient colours for popups, or None for their normal look."""
+        page = self.player_page
+        if (self.stack.currentWidget() is page and page.preferences.get("ambient")
+                and page.ambient.colors):
+            return self.backdrop_colors()
+        return None
+
     def backdrop_colors(self) -> list:
         light = self.player_page.preferences.get("theme") == "light"
         playing = self.stack.currentWidget() is self.player_page
@@ -116,16 +138,8 @@ class MainWindow(MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
         built once and reused until something that shapes it changes.
         """
         colors = self.backdrop_colors()
-        page, picture, top = self.player_page, None, None
-        light = page.preferences.get("theme") == "light"
-        if self.stack.currentWidget() is page and not self.isFullScreen() and page.has_video():
-            surface = page.video_surface
-            if surface.width() > 1:
-                picture = QRect(surface.mapTo(self, QPoint(0, 0)), surface.size())
-                top = page.ambient.colors[2:] if page.ambient.colors else None
         ratio = self.devicePixelRatioF()
-        key = (self.width(), self.height(), ratio, light,
-               picture and picture.getRect(), tuple(c.rgba() for c in [*colors, *(top or [])]))
+        key = (self.width(), self.height(), ratio, tuple(c.rgba() for c in colors))
         if key != self._backdrop_key:
             cache = QPixmap(round(self.width() * ratio), round(self.height() * ratio))
             cache.setDevicePixelRatio(ratio)

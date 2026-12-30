@@ -98,15 +98,25 @@ _current = "dark"
 
 # Popup menus: the window's green-to-orange backdrop, solid so text stays readable.
 MENU_LOOK = {
-    "dark": (("rgba(18,60,64,255)", "rgba(16,24,40,255)", "rgba(74,42,28,255)"),
+    "dark": (("rgba(18,60,64,188)", "rgba(16,24,40,188)", "rgba(74,42,28,188)"),
              "#eef5f4", "rgba(255,255,255,55)", "rgba(255,255,255,38)", "#8ba09f"),
-    "light": (("rgba(201,239,224,255)", "rgba(247,241,228,255)", "rgba(255,213,181,255)"),
+    "light": (("rgba(201,239,224,200)", "rgba(247,241,228,200)", "rgba(255,213,181,200)"),
               "#17241f", "rgba(255,255,255,210)", "rgba(23,168,122,60)", "#788a84"),
 }
 
 
-def menu_style(theme: str) -> str:
-    (start, middle, end), text, edge, hover, dim = MENU_LOOK["light" if theme == "light" else "dark"]
+def menu_colors(theme: str, tint=None):
+    """Popup colours; `tint` (three colours) is the ambient backdrop, if it is on."""
+    name = "light" if theme == "light" else "dark"
+    fills, text, edge, hover, dim = MENU_LOOK[name]
+    if tint:
+        alpha = 200 if name == "light" else 188
+        fills = tuple(f"rgba({c.red()},{c.green()},{c.blue()},{alpha})" for c in tint)
+    return fills, text, edge, hover, dim
+
+
+def menu_style(theme: str, tint=None) -> str:
+    (start, middle, end), text, edge, hover, dim = menu_colors(theme, tint)
     fill = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {start}, stop:0.5 {middle}, stop:1 {end})"
     return (f"QMenu {{ background: {fill}; color: {text}; border: 1px solid {edge};"
             " border-radius: 14px; padding: 7px; }"
