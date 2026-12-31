@@ -33,7 +33,15 @@ MIGRATIONS = [
         media_path TEXT NOT NULL, position INTEGER NOT NULL);
     """.replace(" DEFAULT (unixepoch_now())", ""),
     "ALTER TABLE bookmarks ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+    """
+    CREATE TABLE music_tracks(
+        media_id INTEGER PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+        title TEXT, artist TEXT, album TEXT, album_artist TEXT, genre TEXT, year INTEGER,
+        track_number INTEGER, disc_number INTEGER, codec TEXT, cover_path TEXT, mtime REAL);
+    """,
 ]
+TRACK_FIELDS = ("title", "artist", "album", "album_artist", "genre", "year",
+                "track_number", "disc_number", "codec", "cover_path", "mtime")
 SORTS = {"recent": "last_opened DESC", "name": "file_name COLLATE NOCASE",
          "duration": "duration DESC"}
 
@@ -110,6 +118,25 @@ class Library:
             for path in paths:
                 self._db.execute("UPDATE media SET file_size=? WHERE id=?",
                                  (Path(path).stat().st_size, self._media_id(Path(path))))
+
+    @safe(None)
+    def save_track(self, track: dict, now: float) -> None:
+        with self._db:
+            media = self._media_id(track["path"])
+            self._db.execute("UPDATE media SET duration=?, file_size=? WHERE id=?",
+                             (track["duration"], track["size"], media))
+            self._db.execute(
+                f"INSERT OR REPLACE INTO music_tracks(media_id, {', '.join(TRACK_FIELDS)}) "
+                f"VALUES(?{',?' * len(TRACK_FIELDS)})",
+                (media, *(track[name] for name in TRACK_FIELDS)))
+
+    @safe(list)
+    def tracks(self) -> list[dict]:
+        rows = self._db.execute(
+            f"SELECT m.file_path, m.duration, {', '.join('t.' + n for n in TRACK_FIELDS)} "
+            "FROM music_tracks t JOIN media m ON m.id=t.media_id")
+        return [dict(zip(("path", "duration", *TRACK_FIELDS), (source(r[0]), *r[1:])))
+                for r in rows]
 
     @safe(None)
     def forget(self, path: Path) -> None:

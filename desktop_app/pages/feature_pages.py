@@ -1,4 +1,4 @@
-"""Music Player and Image Editor: the shell pages the two tools will be built into."""
+"""Image Editor: the shell page the tool will be built into."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,7 +7,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
-from desktop_app.app_mode import AUDIO_PATTERNS, IMAGE_PATTERNS
+from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.widgets.window_frame import WindowButtons
 
 
@@ -57,18 +57,6 @@ class _FeaturePage(QWidget):
         if paths:
             event.acceptProposedAction()
             self.open_files(paths)
-
-
-class MusicPlayerPage(_FeaturePage):
-    play_requested = Signal(list)  # until the music library exists
-    TITLE = "Music Player"
-    NOTE = ("Albums, artists and playlists are coming.\n"
-            "For now, audio files play in the Video Player.")
-    OPEN = "Open audio files…"
-    PATTERNS = AUDIO_PATTERNS
-
-    def open_files(self, paths: list) -> None:
-        self.play_requested.emit(paths)
 
 
 class ImageEditorPage(_FeaturePage):

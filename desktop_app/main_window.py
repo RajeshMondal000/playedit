@@ -14,7 +14,8 @@ from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
-from desktop_app.pages.feature_pages import ImageEditorPage, MusicPlayerPage
+from desktop_app.pages.feature_pages import ImageEditorPage
+from desktop_app.pages.music_page import MusicPlayerPage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
 from desktop_app.widgets.overlay import ControlsOverlay
@@ -104,16 +105,15 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.player_page)
         self.stack.addWidget(self.editor_page)
-        self.music_page = MusicPlayerPage(self)
+        self.music_page = MusicPlayerPage(self.player_page, self)
         self.image_page = ImageEditorPage(self)
         self.stack.addWidget(self.music_page)
         self.stack.addWidget(self.image_page)
         for page in (self.music_page, self.image_page):
             page.home_requested.connect(self.show_home)
-        self.music_page.play_requested.connect(self.play_from_home)
         self.home_page.open_music_requested.connect(self.show_music)
         self.home_page.open_image_requested.connect(self.show_image_editor)
-        self.home_page.music_files.connect(self.play_from_home)
+        self.home_page.music_files.connect(self.open_music)
         self.home_page.image_files.connect(self.open_images)
         self.home_page.dropped.connect(self.open_by_type)
 
@@ -265,6 +265,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.set_mini(False)
         self.set_fullscreen(False)
         self.player_page.preferences.set("geometry", self.saveGeometry())
+        self.music_page.shutdown()
         self.player_page.shutdown()
         self.editor_page.shutdown()
         self.end_session()
