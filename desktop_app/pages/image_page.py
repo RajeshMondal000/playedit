@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QScrollArea
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services import image_ops as ops
 from desktop_app.widgets.icons import icon
+from desktop_app.widgets.image_tools import Advanced, Layers
 from desktop_app.widgets.settings_tabs import SettingsTabs
 from desktop_app.widgets.tool_style import button, card, style_tool
 
@@ -27,10 +29,12 @@ class Document:
         self.path, self.source, self.small, self.keep = path, None, None, {}
         self.state = self.saved = ops.State()
         self.history = QUndoStack()
+        self.stamp = None
 
     def open(self) -> None:
         if self.source is None:
             self.source, self.keep = ops.load(self.path)
+            self.stamp = self.stamp or self.path.stat().st_mtime_ns
             self.small = self.source.copy()
             self.small.thumbnail((PREVIEW, PREVIEW))
 
@@ -56,6 +60,7 @@ class Canvas(QWidget):
     """Wheel zooms, dragging pans; in crop mode dragging selects."""
     cropped = Signal(tuple)
     zoomed = Signal()
+    gesture = Signal(str, tuple)  # mode, points as fractions
 
     def __init__(self) -> None:
         super().__init__()
@@ -63,6 +68,7 @@ class Canvas(QWidget):
         self.zoom, self.pan = None, QPointF()  # None means fit
         self.cropping, self._start, self._box = False, None, QRectF()
         self.ratio = None  # crop width / height
+        self.mode, self.points = None, []
         self.setMinimumSize(200, 200)
 
     def rect_on_screen(self) -> QRectF:
@@ -99,9 +105,19 @@ class Canvas(QWidget):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         self._start = event.position()
+        if self.mode:
+            self.points.append(self._fraction(event.position()))
+
+    def _fraction(self, at):
+        area = self.rect_on_screen()
+        return ((at.x() - area.left()) / area.width(), (at.y() - area.top()) / area.height())
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._start is None:
+            return
+        if self.mode:
+            if self.mode in ("brush", "erase"):
+                self.points.append(self._fraction(event.position()))
             return
         if self.cropping:
             area, start, end = self.rect_on_screen(), self._start, event.position()
@@ -118,6 +134,16 @@ class Canvas(QWidget):
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         self._start = None
+        if self.mode and self.points:
+            if self.mode == "move":
+                self.points.append(self._fraction(event.position()))
+            if self.mode != "corners" or len(self.points) == 4:
+                points, self.points = tuple(self.points), []
+                mode = self.mode
+                if mode == "corners":
+                    self.mode = None
+                self.gesture.emit(mode, points)
+            return
         box, area = self._box, self.rect_on_screen()
         self._box = QRectF()
         if self.cropping and box.width() > 4 and box.height() > 4:
@@ -215,6 +241,7 @@ class ImageEditorPage(QWidget):
         self.histogram = QLabel(scaledContents=True)
         self.histogram.setFixedHeight(70)
         adjust.addWidget(self.histogram)
+        self.names = ops.SLIDERS
         self.sliders, self.labels = [], []
         for index, name in enumerate(ops.SLIDERS):
             label, slider = QLabel(), QSlider(Qt.Orientation.Horizontal)
@@ -256,6 +283,9 @@ class ImageEditorPage(QWidget):
         button(transform, "Apply angle", lambda: angle.value() and self.apply(
             self.document.state.straightened(angle.value())))
         transform.addStretch(1)
+        self.advanced = Advanced(self, page("Advanced", "tab-color"))
+        self.layers = Layers(self, page("Layers", "tab-frame"))
+        self.canvas.gesture.connect(self._gesture)
         self.filters = QButtonGroup(self)
         for name in ops.FILTERS:
             choice = button(filters, name, lambda name=name: self.apply(
@@ -268,6 +298,14 @@ class ImageEditorPage(QWidget):
                          button(outer, "Save Project", self.save_project),
                          button(outer, "Reset", lambda: self.apply(ops.State()))]
         button(outer, "Open Project", self.open_project)
+        button(outer, "Export with Preset", self.export_preset)
+        button(outer, "Metadata", self.metadata)
+        self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.files.customContextMenuRequested.connect(self._file_menu)
+        self.recovery, self._offered = recent_file.with_name("image-recovery.json"), False
+        self.watch = QTimer(self, interval=5000)
+        self.watch.timeout.connect(self._tick)
+        QShortcut(QKeySequence("Escape"), self, lambda: self.set_mode(None))
         for keys, name in (("R", "right"), ("Shift+R", "left"), ("H", "flip_h"), ("V", "flip_v")):
             QShortcut(QKeySequence(keys), self, lambda name=name: self.document and self.apply(
                 self.document.state.turned(name)), context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -363,7 +401,27 @@ class ImageEditorPage(QWidget):
         if self.document:
             self.document.history.redo()
 
+    def set_mode(self, mode) -> None:
+        self.canvas.mode, self.canvas.points, self.canvas.cropping = mode, [], False
+        self.canvas.setCursor(Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
+        if mode:
+            self.status.setText({"corners": "Click top-left, top-right, bottom-right, bottom-left"}.get(
+                mode, f"{mode.title()} mode. Press Esc to stop."))
+
+    def _gesture(self, mode: str, points: tuple) -> None:
+        if not self.document:
+            return
+        if mode == "corners":
+            self.set_mode(None)
+            state = self.document.state
+            self.apply(replace(state, geometry=(*state.geometry, ("perspective", *points))))
+        elif mode == "move":
+            self.layers.move(points[-1][0] - points[0][0], points[-1][1] - points[0][1])
+        else:
+            self.layers.stroke(points, mode == "erase")
+
     def _crop(self) -> None:
+        self.set_mode(None)
         text = self.ratio.currentText()
         try:
             w, h = (float(n) for n in text.split(":")) if text != "Free" else (0, 1)
@@ -415,6 +473,8 @@ class ImageEditorPage(QWidget):
                 box.setValue(value)
                 box.blockSignals(False)
             self.resample.setCurrentText(state.resample)
+            self.advanced.sync()
+            self.layers.sync()
             self.canvas.full = size
             self._render()
 
@@ -424,14 +484,19 @@ class ImageEditorPage(QWidget):
             return
         state = replace(document.state, values=self._values())
         if self.comparing:  # same framing, no colour edits
-            state = replace(state, values=ops.State().values, filter="None")
+            state = replace(state, values=ops.State().values, filter="None",
+                            curves=ops.State().curves, hsl=ops.State().hsl, layers=(), mask=())
         scale = document.small.width / document.source.width
         dragging = any(s.isSliderDown() for s in self.sliders)
         # Full resolution only when zoomed past what the preview can show
         detail = (not dragging and self.canvas.zoom is not None
                   and self.canvas.zoom > scale * 1.01)
-        image = ops.render(document.source if detail else document.small, state,
-                           1.0 if detail else scale).convert("RGBA")
+        try:
+            image = ops.render(document.source if detail else document.small, state,
+                               1.0 if detail else scale).convert("RGBA")
+        except OSError as exc:  # e.g. an image layer's file has gone
+            self.status.setText(str(exc))
+            return
         data = image.tobytes()
         self.canvas.pixmap = QPixmap.fromImage(QImage(
             data, image.width, image.height, image.width * 4, QImage.Format.Format_RGBA8888))
@@ -470,6 +535,8 @@ class ImageEditorPage(QWidget):
         if name:
             try:
                 ops.save_project(Path(name), document.path, document.state)
+                document.saved = document.state
+                self._render()
                 self.status.setText(f"Saved project {name}")
             except OSError as exc:
                 QMessageBox.warning(self, "Save failed", str(exc))
@@ -507,12 +574,181 @@ class ImageEditorPage(QWidget):
                 image = ops.render(source, document.state)
                 if edge:
                     image.thumbnail((edge, edge), ops.Image.Resampling.LANCZOS)
-                ops.export(image, ops.free_name(Path(folder), document.path.stem, suffix), keep, quality)
+                ops.export(image, ops.free_name(Path(folder), document.path.stem, suffix),
+                           ops.with_meta(keep, document.state.meta), quality)
                 document.saved = document.state
                 self.files.item(row).setText(document.path.name)
             except Exception as exc:  # keep going; report at the end
                 failed.append(f"{document.path.name}: {exc}")
         QMessageBox.information(self, "Batch export", "\n".join(failed) or "All pictures exported.")
+
+    # --- workflow ---
+    def export_preset(self) -> None:
+        document = self.document
+        if document is None:
+            return
+        name, ok = QInputDialog.getItem(self, "Export preset", "Preset", list(ops.PRESETS), 0, False)
+        if not ok:
+            return
+        mark, ok = QInputDialog.getText(self, "Watermark", "Watermark text (blank for none)")
+        folder = QFileDialog.getExistingDirectory(self, "Export to") if ok else ""
+        if not folder:
+            return
+        suffix, edge, quality = ops.PRESETS[name]
+        try:
+            image = ops.render(document.source, document.state)
+            if edge:
+                image.thumbnail((edge, edge))
+            if mark.strip():
+                image = ops.watermark(image, mark.strip())
+            target = ops.free_name(Path(folder), document.path.stem, suffix)
+            ops.export(image, target, ops.with_meta(document.keep, document.state.meta), quality)
+        except Exception as exc:
+            QMessageBox.warning(self, "Export failed", str(exc))
+            return
+        document.saved = document.state
+        self._render()
+        self.status.setText(f"Exported {target}")
+
+    def metadata(self) -> None:
+        document = self.document
+        if document is None:
+            return
+        tags = {"Artist": 315, "Copyright": 33432, "Description": 270}
+        exif = ops.Image.Exif()
+        if document.keep.get("exif"):
+            exif.load(document.keep["exif"])
+        now = {**exif, **dict(document.state.meta)}
+        text = "\n".join(f"{name}={now.get(tag, '')}" for name, tag in tags.items())
+        info = f"{document.path}\n{document.path.stat().st_size // 1024} KB, {len(exif)} EXIF tags\n" \
+               "Edit the values. They are written to JPEG, PNG and WebP exports."
+        text, ok = QInputDialog.getMultiLineText(self, "Metadata", info, text)
+        if ok:
+            pairs = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+            meta = tuple((tag, pairs[name]) for name, tag in tags.items() if name in pairs)
+            self.apply(replace(document.state, meta=meta))
+
+    def _file_menu(self, at) -> None:
+        item = self.files.itemAt(at)
+        if item is None:
+            return
+        row = self.files.row(item)
+        menu = QMenu(self)
+        menu.addAction("Rename file…", lambda: self._rename(row))
+        menu.addAction("Close", lambda: self.close_document(row))
+        menu.exec(self.files.mapToGlobal(at))
+
+    def _rename(self, row: int) -> None:
+        document = self.documents[row]
+        name, ok = QInputDialog.getText(self, "Rename file", "New name", text=document.path.stem)
+        if not ok or not name.strip():
+            return
+        target = document.path.with_name(name.strip() + document.path.suffix)
+        try:
+            if target.exists() or target.parent != document.path.parent:
+                raise OSError("That name is invalid or already used.")
+            document.path.rename(target)
+        except OSError as exc:
+            QMessageBox.warning(self, "Rename failed", str(exc))
+            return
+        document.path = target
+        self.files.item(row).setText(target.name)
+        self._render()
+
+    def close_document(self, row: int) -> None:
+        document = self.documents[row]
+        if document.state != document.saved:
+            keys = QMessageBox.StandardButton
+            answer = QMessageBox.question(self, "Unsaved edits", f"Save {document.path.name} as a project?",
+                                          keys.Save | keys.Discard | keys.Cancel)
+            if answer == keys.Cancel:
+                return
+            if answer == keys.Save:
+                self.files.setCurrentRow(row)
+                self.save_project()
+                if document.state != document.saved:
+                    return
+        self.files.blockSignals(True)
+        self.documents.pop(row)
+        self.files.takeItem(row)
+        self.files.blockSignals(False)
+        if document is self.document:
+            self.document = None
+            self.canvas.pixmap = QPixmap()
+            self.histogram.clear()
+            self.status.clear()
+            self.canvas.update()
+            if self.documents:
+                self.files.setCurrentRow(0)
+                self.select(0)
+            self.sync()
+
+    def confirm_close(self) -> bool:
+        """Save (as projects), discard or cancel; False keeps the window open."""
+        keys = QMessageBox.StandardButton
+        if self.unsaved:
+            answer = QMessageBox.question(self, "Unsaved pictures", "Save edited pictures as projects?",
+                                          keys.Save | keys.Discard | keys.Cancel)
+            if answer == keys.Cancel:
+                return False
+            if answer == keys.Save:
+                for row, document in enumerate(self.documents):
+                    if document.state != document.saved:
+                        self.files.setCurrentRow(row)
+                        self.save_project()
+                        if document.state != document.saved:
+                            return False
+        if self._offered:  # never delete a recovery that has not been offered yet
+            self.watch.stop()
+            self.discard_recovery()
+        return True
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        if not self._offered:
+            self._offered = True
+            QTimer.singleShot(0, self._recover)
+
+    def _recover(self) -> None:
+        if self.recovery.exists() and QMessageBox.question(
+                self, "Recover edits", "Restore unsaved picture edits from last time?") \
+                == QMessageBox.StandardButton.Yes:
+            for part in sorted(self.recovery.parent.glob("image-recovery-*.peimg")):
+                try:
+                    source, state = ops.load_project(part)
+                    self.open_files([source])
+                    if self.document and self.document.path == source.resolve():
+                        self.apply(state)
+                except (OSError, ValueError, KeyError, TypeError):
+                    logging.warning("Could not recover %s", part, exc_info=True)
+        self.discard_recovery()
+        self.watch.start()
+
+    def discard_recovery(self) -> None:
+        for path in (self.recovery, *self.recovery.parent.glob("image-recovery-*.peimg")):
+            path.unlink(missing_ok=True)
+
+    def _tick(self) -> None:
+        try:
+            self.discard_recovery()
+            dirty = [d for d in self.documents if d.state != d.saved]
+            for i, document in enumerate(dirty):
+                ops.save_project(self.recovery.with_name(f"image-recovery-{i}.peimg"),
+                                 document.path, document.state)
+            if dirty:
+                self.recovery.write_text("", encoding="utf-8")
+        except OSError:
+            logging.warning("Auto-recovery failed", exc_info=True)
+        document = self.document
+        if not (document and self.isVisible() and document.path.is_file()):
+            return
+        stamp = document.path.stat().st_mtime_ns
+        if document.stamp and stamp != document.stamp:
+            document.stamp = stamp
+            if QMessageBox.question(self, "File changed", f"{document.path.name} changed on disk. Reload it? "
+                                    "Your edits are kept.") == QMessageBox.StandardButton.Yes:
+                document.release()
+                self.select(self.documents.index(document))
 
     # --- export ---
     @property
@@ -549,12 +785,13 @@ class ImageEditorPage(QWidget):
             image = ops.render(document.source, document.state)
             if limit:
                 quality = ops.quality_for(image, target.suffix, document.keep, limit)
-            ops.export(image, target, document.keep, quality)
+            ops.export(image, target, ops.with_meta(document.keep, document.state.meta), quality)
         except Exception as exc:
             QMessageBox.warning(self, "Export failed", str(exc))
             return
         if target.resolve() == document.path:  # the file now holds the edits
             document.release()
+            document.stamp = None
             document.open()
             document.history.clear()
             document.state = ops.State()

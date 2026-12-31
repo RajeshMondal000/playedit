@@ -9,10 +9,12 @@ import tempfile
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+
+from desktop_app.services.image_layers import Layer, compose, font, perspective, tone
 
 SLIDERS = ("brightness", "contrast", "saturation", "exposure", "temperature", "shadows", "highlights",
-           "tint", "hue", "vibrance", "gamma", "black_point", "white_point",
+           "tint", "red", "green", "blue", "hue", "vibrance", "gamma", "black_point", "white_point",
            "clarity", "denoise", "sharpness", "vignette")
 ONE_SIDED = SLIDERS[SLIDERS.index("black_point"):]  # these run 0..100
 RESAMPLING = ("Lanczos", "Bicubic", "Bilinear", "Nearest")
@@ -30,6 +32,11 @@ class State:
     values: tuple = (0,) * len(SLIDERS)
     filter: str = "None"
     resample: str = "Lanczos"
+    curves: tuple = ((), (), (), ())  # RGB, red, green, blue
+    hsl: tuple = (0,) * 18
+    layers: tuple = ()
+    mask: tuple = ()
+    meta: tuple = ()  # (exif tag, text)
 
     def turned(self, name: str) -> "State":
         size = self.size[::-1] if self.size and name in ("left", "right") else self.size
@@ -70,6 +77,8 @@ def _geometry(image: Image.Image, state: State, scale: float) -> Image.Image:
         if name == "crop":
             x0, y0 = min(round(args[0] * w), w - 1), min(round(args[1] * h), h - 1)
             image = image.crop((x0, y0, max(x0 + 1, round(args[2] * w)), max(y0 + 1, round(args[3] * h))))
+        elif name == "perspective":
+            image = perspective(image, args)
         elif name == "straighten":
             iw, ih = _inner(w, h, args[0])
             turned = image.rotate(-args[0], Image.Resampling.BICUBIC, expand=True)
@@ -132,6 +141,10 @@ def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image
                             + _table(values, -values["tint"] / 1000)
                             + _table(values, -warm + values["tint"] / 2000))
         image = ImageEnhance.Color(image).enhance(1 + values["saturation"] / 100)
+    if values["red"] or values["green"] or values["blue"]:
+        image = image.point([min(255, round(i * (1 + values[c] / 100)))
+                             for c in ("red", "green", "blue") for i in range(256)])
+    image = tone(image, state.curves, state.hsl)
     if values["hue"]:
         h, s, v = image.convert("HSV").split()
         shift = round(values["hue"] * 1.28)
@@ -162,7 +175,7 @@ def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image
         image = Image.composite(Image.new("RGB", image.size), image, mask)
     if alpha is not None:
         image.putalpha(alpha)
-    return image
+    return compose(image, state.layers, state.mask)
 
 
 def _prepared(image: Image.Image, kind: str, keep: dict) -> tuple:
@@ -210,6 +223,31 @@ def export(image: Image.Image, target: Path, keep: dict, quality: int = 92) -> N
         Path(temp).unlink(missing_ok=True)
 
 
+PRESETS = {"Web JPEG (2048 px)": (".jpg", 2048, 82), "Social (1080 px)": (".jpg", 1080, 88),
+           "Full-size PNG": (".png", 0, 92), "Small WebP (1280 px)": (".webp", 1280, 75)}
+
+
+def watermark(image: Image.Image, text: str) -> Image.Image:
+    sheet = Image.new("RGBA", image.size)
+    edge = max(12, image.width // 35)
+    ImageDraw.Draw(sheet).text((image.width - edge // 2, image.height - edge // 2), text,
+                               (255, 255, 255, 170), font(edge), anchor="rd",
+                               stroke_width=1, stroke_fill=(0, 0, 0, 170))
+    result = Image.alpha_composite(image.convert("RGBA"), sheet)
+    return result if image.mode == "RGBA" else result.convert("RGB")
+
+
+def with_meta(keep: dict, meta: tuple) -> dict:
+    if not meta:
+        return keep
+    exif = Image.Exif()
+    if keep.get("exif"):
+        exif.load(keep["exif"])
+    for tag, text in meta:
+        exif[tag] = text
+    return {**keep, "exif": exif.tobytes()}
+
+
 def free_name(folder: Path, stem: str, suffix: str) -> Path:
     target, n = folder / f"{stem}{suffix}", 2
     while target.exists():
@@ -218,7 +256,7 @@ def free_name(folder: Path, stem: str, suffix: str) -> Path:
 
 
 def save_project(path: Path, source: Path, state: State) -> None:
-    data = {"version": 1, "source": str(source), "state": asdict(state)}
+    data = {"version": 2, "sliders": SLIDERS, "source": str(source), "state": asdict(state)}
     temp = path.with_name(path.name + ".tmp")
     temp.write_text(json.dumps(data), encoding="utf-8")
     os.replace(temp, path)
@@ -226,8 +264,13 @@ def save_project(path: Path, source: Path, state: State) -> None:
 
 def load_project(path: Path) -> tuple[Path, State]:
     data = json.loads(path.read_text(encoding="utf-8"))
-    s = data["state"]
-    values = tuple(s["values"])
-    return Path(data["source"]), State(
-        tuple(tuple(g) for g in s["geometry"]), tuple(s["size"]) if s["size"] else None,
-        values + (0,) * (len(SLIDERS) - len(values)), s["filter"], s["resample"])
+    s = {k: _tuples(v) for k, v in data["state"].items() if k != "layers"}
+    old = data.get("sliders") or [n for n in SLIDERS if n not in ("red", "green", "blue")]
+    named = dict(zip(old, s["values"]))
+    s["values"] = tuple(named.get(n, 0) for n in SLIDERS)
+    layers = tuple(Layer(**{k: _tuples(v) for k, v in d.items()}) for d in data["state"].get("layers", ()))
+    return Path(data["source"]), State(**s, layers=layers)
+
+
+def _tuples(value):
+    return tuple(_tuples(v) for v in value) if isinstance(value, list) else value

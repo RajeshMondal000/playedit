@@ -265,9 +265,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
-        if self.image_page.unsaved and QMessageBox.question(
-                self, "Unsaved pictures", "Some edits are not exported. Close anyway?") \
-                != QMessageBox.StandardButton.Yes:
+        if not self.image_page.confirm_close():
             event.ignore()
             return
         self.set_mini(False)
