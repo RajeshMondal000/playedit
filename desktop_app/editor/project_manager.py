@@ -81,6 +81,7 @@ class ProjectsMixin:
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
             "split": self.split.isChecked(), "edits": self.edits,
+            "layers": [dict(x) for x in self.layers],
             "clips": [entry for _, entry in entries]}
 
     def thumbnail(self) -> str:
@@ -172,7 +173,7 @@ class ProjectsMixin:
     def relink(self, project: dict) -> None:
         """Ask where moved or renamed videos are now; one answer can find their neighbours."""
         folders: list[Path] = []
-        for clip in project["clips"]:
+        for clip in [*project["clips"], *project.get("layers", [])]:
             old = Path(clip["path"])
             if old.is_file():
                 continue
@@ -198,6 +199,7 @@ class ProjectsMixin:
         self.clip = None
         self.clips.clear()
         self.list.clear()
+        self.set_layers([])
         self.arrange()
         saved = {c["path"]: c for c in project["clips"]}
         missing = [p for p in saved if not Path(p).is_file()]
@@ -233,6 +235,7 @@ class ProjectsMixin:
                          (self.keep_subs, "subtitles"), (self.ten_bit, "ten_bit")):
             box.setChecked(bool(project.get(key)))
         self.set_edits(project.get("edits"))
+        self.set_layers(project.get("layers"))
         if self.clips and project.get("thumb"):
             self._thumbs[str(self.clips[0].info.path)] = project["thumb"]
         self._applying = False

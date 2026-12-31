@@ -11,6 +11,7 @@ from pathlib import Path
 
 from desktop_app.runtime import find_tool
 from desktop_app.services import effects
+from desktop_app.services import tracks as tracks_model
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -116,6 +117,7 @@ class Settings:
     subtitles: bool = False  # Copy mode into MKV only
     edits: dict = field(default_factory=dict)  # see services/effects.py
     ten_bit: bool = False    # 10-bit output (H.264, H.265, VP9, AV1)
+    layers: list = field(default_factory=list)  # extra tracks, see services/tracks.py
 
 
 PROFILES = {  # name -> (extension, settings), shared by the Editor and Batch convert
@@ -272,6 +274,9 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     e = effects.clean_edits(settings.edits)
     gif = container == "gif"
     if settings.mode == "copy" and not gif:  # no re-encode: cuts land on keyframes
+        if settings.layers:
+            raise ValueError("Extra tracks need re-encoding. Choose Quality, Size or CRF "
+                             "instead of Copy.")
         if effects.changed(e):
             raise ValueError("Edits need re-encoding. Choose Quality, Size or CRF instead of Copy.")
         if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
@@ -317,6 +322,9 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                          "in MKV, MP4 or MOV. Burn them in, or use Copy mode with MKV.")
     if e["subs"] == "burn" and e["sub_file"] and len({i.path for i, *_ in parts}) > 1:
         raise ValueError("A subtitle file can only be burned into a single video.")
+    layers = tracks_model.visible(settings.layers, total)
+    layered = not (gif or e["mute"]) and any(tracks_model.has_sound(x) for x in layers)
+    audio = audio or layered
     webm = container == "webm"
     video, sound = settings.video_codec, settings.audio_codec
     if webm:
@@ -404,6 +412,19 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                        f"setsar=1{key}[pip]")
         filters.append(f"[{last}][pip]overlay=x={x}:y={y}:eof_action=pass{deep}[pb]")
         last, number = "pb", number + 1
+    heard = []  # (item, input number) of extra tracks with sound
+    for item in layers:
+        picture = item["kind"] != "audio"
+        sounding = layered and tracks_model.has_sound(item)
+        if not (picture or sounding):
+            continue
+        command += tracks_model.input_args(item)
+        if picture:
+            filters += tracks_model.picture(item, number, last, width, fps, deep)
+            last = f"t{number}"
+        if sounding:
+            heard.append((item, number))
+        number += 1
     overlays = []
     if e["text"] and settings.edits.get("text_image"):
         overlays.append((settings.edits["text_image"], e["text_pos"], None, 100,
@@ -446,6 +467,18 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                                f"attack=20:release=400[dk{t}]")
                 bed, main = f"dk{t}", f"mm{t}"
             filters.append(f"[{main}][{bed}]amix=inputs=2:duration=first:normalize=0[a{t}]")
+    mixed = "a"  # label prefix of the finished audio tracks
+    if heard:
+        for item, index in heard:
+            split = "" if tracks == 1 else f";[s{index}]asplit={tracks}" + "".join(
+                f"[s{index}_{t}]" for t in range(tracks))
+            label = f"s{index}_0" if tracks == 1 else f"s{index}"
+            filters.append(tracks_model.sound(item, index, layout, label) + split)
+        for t in range(tracks):
+            beds = "".join(f"[s{index}_{t}]" for _, index in heard)
+            filters.append(f"[a{t}]{beds}amix=inputs={len(heard) + 1}:duration=first:"
+                           f"normalize=0[mix{t}]")
+        mixed = "mix"
     if gif:
         return command + ["-filter_complex", ";".join(filters), "-map", "[v]", str(output)], total
     hardware = e["encoder"] if e["encoder"] in effects.HARDWARE else ""
@@ -493,10 +526,12 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         command += ["-cpu-used", "4"]
     if audio:
         for t in range(tracks):
-            command += ["-map", f"[a{t}]"]
+            command += ["-map", f"[{mixed}{t}]"]
         command += ["-c:a", sound]
         if sound != "flac":
             command += ["-b:a", f"{settings.audio_kbps}k"]
+    if layers:  # an overlay must not make the video longer
+        command += ["-t", f"{total:.3f}"]
     return command + [*faststart(container), str(output)], total
 
 
@@ -506,7 +541,10 @@ AUDIO_OUTPUTS = {"mp3": "libmp3lame", "m4a": "aac", "wav": "pcm_s16le", "flac": 
 def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     """The first audio track of the kept sections, with the audio edits applied."""
     parts = timed_parts(clips)
-    if not any(info.has_audio for info, *_ in parts):
+    total = sum(n / speed for _, _, n, speed in parts) / settings.edits.get("speed", 1)
+    layers = [x for x in tracks_model.visible(settings.layers, total)
+              if tracks_model.has_sound(x)]
+    if not layers and not any(info.has_audio for info, *_ in parts):
         raise ValueError("There is no audio to extract.")
     e = effects.clean_edits(settings.edits)
     total = sum(n / speed for _, _, n, speed in parts) / e["speed"]
@@ -521,7 +559,13 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
         own = sound_filter(sounds[i], length / speed)
         filters.append(f"{head}{faster}apad,{own}atrim=duration={length / speed:.3f}[a{i}]")
     filters.append("".join(f"[a{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=0:a=1[ac]")
-    filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[a]")
+    filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[{'main' if layers else 'a'}]")
+    for k, item in enumerate(layers):
+        command += tracks_model.input_args(item)
+        filters.append(tracks_model.sound(item, len(parts) + k, "stereo", f"s{k}"))
+    if layers:
+        beds = "".join(f"[s{k}]" for k in range(len(layers)))
+        filters.append(f"[main]{beds}amix=inputs={len(layers) + 1}:duration=first:normalize=0[a]")
     codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]
     rate = ["-b:a", f"{settings.audio_kbps}k"] if codec in ("libmp3lame", "aac") else []
     return command + ["-filter_complex", ";".join(filters), "-map", "[a]", "-c:a", codec, *rate,

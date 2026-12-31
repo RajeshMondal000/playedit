@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from desktop_app.services import tracks
+
 SLOTS = 10
 EXTENSION = ".playedit"
 
@@ -44,6 +46,7 @@ def clean(project) -> dict | None:
     if not clips:
         return None
     result = {**project, "clips": clips}
+    result["layers"] = tracks.clean(result.get("layers"))
     if not isinstance(result.get("thumb", ""), str):
         del result["thumb"]
     for key, valid in (("current", lambda v: type(v) is int and v >= 0), ("value", number),
@@ -91,15 +94,18 @@ def pick_slot(slots: list[dict | None], keep: int | None = None) -> int:
 def write_project(path: Path, project: dict) -> None:
     """A portable project file: sources are also stored relative to it."""
     path = Path(path)
-    clips = []
-    for clip in project["clips"]:
+
+    def with_relative(entry: dict) -> dict:
         try:
-            relative = Path(os.path.relpath(clip["path"], path.parent)).as_posix()
+            relative = Path(os.path.relpath(entry["path"], path.parent)).as_posix()
         except ValueError:  # another Windows drive
             relative = None
-        clips.append({**clip, "relative": relative})
+        return {**entry, "relative": relative}
+
+    clips = [with_relative(c) for c in project["clips"]]
+    layers = [with_relative(x) for x in project.get("layers", [])]
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(json.dumps({**project, "version": 1, "clips": clips}, indent=1),
+    temporary.write_text(json.dumps({**project, "version": 1, "clips": clips, "layers": layers}, indent=1),
                          encoding="utf-8")
     os.replace(temporary, path)
 
@@ -107,10 +113,18 @@ def write_project(path: Path, project: dict) -> None:
 def read_project(path: Path) -> dict | None:
     path = Path(path)
     try:
-        project = clean(json.loads(path.read_text(encoding="utf-8")))
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        project = clean(raw)
     except (OSError, ValueError):
         return None
-    for clip in project["clips"] if project else ():
+    if not project:
+        return None
+    # clean() keeps only known fields of a track item, so pair it with its saved relative path.
+    saved = {x.get("path"): x.get("relative") for x in raw.get("layers", [])
+             if isinstance(x, dict) and isinstance(x.get("path"), str)}
+    for item in project["layers"]:
+        item["relative"] = saved.get(item["path"])
+    for clip in [*project["clips"], *project["layers"]]:
         relative = clip.pop("relative", None)
         if isinstance(relative, str) and not Path(clip["path"]).is_file() \
                 and (path.parent / relative).is_file():

@@ -10,6 +10,7 @@ from pathlib import Path
 from desktop_app.editor.theme import field_arrows
 from desktop_app.styles import accented
 from desktop_app.editor.layout import LayoutMixin
+from desktop_app.editor.track_manager import TracksMixin
 from desktop_app.editor.project_manager import ProjectsMixin
 from desktop_app.editor.clip_manager import ClipsMixin
 from desktop_app.editor.cut_tools import CutsMixin
@@ -20,7 +21,7 @@ from desktop_app.editor.theme import STYLE, LIGHT_STYLE
 
 from desktop_app.widgets.icons import icon
 
-class EditorPage(LayoutMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin, ExportMixin, QWidget):
+class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin, PreviewMixin, ExportMixin, QWidget):
     home_requested = Signal()
     player_requested = Signal()
     theme_requested = Signal()

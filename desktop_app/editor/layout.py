@@ -111,6 +111,8 @@ class LayoutMixin:
         self.project_file = data_dir() / "projects.json"
         self._saved_state = None  # what the open project's slot already holds
         self._profile_edits: dict = {}  # framing set by the last export profile
+        self.layers: list[dict] = []  # items on the extra tracks
+        self._layer_history: list = []
         self._thumbs: dict[str, str] = {}  # project thumbnails by first video
         self._autosave = QTimer(self)
         self._autosave.timeout.connect(self.autosave)
@@ -196,6 +198,7 @@ class LayoutMixin:
         self.timeline.edit_started.connect(self.snapshot)
         self.timeline.edited.connect(self.refresh)
         box.addWidget(self.timeline)
+        self.build_tracks(box)
         self.scrollbar = QScrollBar(Qt.Orientation.Horizontal)
         self.scrollbar.valueChanged.connect(lambda v: self.timeline.set_view(v / 1000))
         self.timeline.view_changed.connect(self.sync_scrollbar)

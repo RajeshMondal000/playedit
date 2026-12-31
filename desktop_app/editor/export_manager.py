@@ -16,6 +16,7 @@ from desktop_app.services.export import (
     AUDIO_OUTPUTS, PROFILES, Settings, build_command, extract_audio_command,
     probe_audio)
 from desktop_app.editor.models import Clip
+from desktop_app.editor.track_manager import PREVIEW_PREFIX
 from desktop_app.widgets.edit_dialog import render_text
 from desktop_app.widgets.queue_dialog import QueueDialog
 
@@ -215,6 +216,7 @@ class ExportMixin:
                     return
         sources = {Path(c.info.path).resolve()
                    for c in [*self.clips, *(c for clips, _ in jobs for c in clips)]}
+        sources |= {Path(x["path"]).resolve() for x in self.layers}
         if any(target.resolve() in sources for _, target in jobs):
             QMessageBox.warning(self, "Choose another name", "Source videos are never overwritten.")
             return
@@ -227,6 +229,10 @@ class ExportMixin:
             self._jobs, self._done, self.queue_status = [], [], {}
         for clips, target in jobs:
             settings = copy(fixed) if fixed else self.settings(clips[0])
+            # Extra tracks are timed against the whole video, so not for batch or split files.
+            whole = len(jobs) == 1 and [c.info.path for c in clips] == \
+                [c.info.path for c in self.clips]
+            settings.layers = [dict(x) for x in self.layers] if whole else []
             text = effects.clean_edits(settings.edits)
             if text["text"] and target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
                 first = clips[0].info
@@ -298,7 +304,8 @@ class ExportMixin:
             return
         Path(f"{self._part}.txt").unlink(missing_ok=True)
         self._done.append(self._target)
-        add_recent_export(self._target)
+        if not self._target.name.startswith(PREVIEW_PREFIX):
+            add_recent_export(self._target)
         self.queue_status[self._target] = "Done"
         if self.clip:
             self.refresh(f"{self._target.stat().st_size / 1048576:.1f} MB")
