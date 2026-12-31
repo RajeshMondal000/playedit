@@ -9,6 +9,7 @@ from desktop_app.runtime import bundle_root
 
 STYLE = """
 QWidget { background:transparent; color:#e7edf5; font-family:"Segoe UI"; font-size:10pt; }
+QToolTip { background:rgba(25,38,58,235); color:#e7edf5; border:1px solid #39485e; padding:4px 6px; }
 QLabel { background:transparent; }
 QFrame#card { background:rgba(18,29,46,220); border:0; border-radius:14px; }
 QFrame#card QLabel { background:transparent; border:0; }
@@ -54,6 +55,7 @@ QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background:#34445b;
 
 LIGHT_STYLE = """
 QWidget { background:transparent; color:#1d2938; font-family:"Segoe UI"; font-size:10pt; }
+QToolTip { background:rgba(255,255,255,238); color:#1d2938; border:1px solid #c5d0dd; padding:4px 6px; }
 QLabel { background:transparent; }
 QFrame#card { background:rgba(255,255,255,175); border:0; border-radius:14px; }
 QFrame#card QLabel, QFrame#section QLabel { background:transparent; border:0; }

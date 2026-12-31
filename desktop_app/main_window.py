@@ -45,10 +45,11 @@ class _RoundedMenus(QObject):
             obj.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
             obj.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         elif isinstance(obj, QMenu) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
-            tint = self.parent().popup_tint() if event.type() == QEvent.Type.Show else None
-            theme = self.parent().player_page.preferences.get("theme")
-            if tint or obj.styleSheet():
-                obj.setStyleSheet(menu_style(theme, tint) if tint else "")
+            # A menu inherits its parent's sheet, and the editor's makes every widget clear.
+            # Its own sheet wins over that, so each menu gets the popup look itself.
+            if event.type() == QEvent.Type.Show:
+                theme = self.parent().player_page.preferences.get("theme")
+                obj.setStyleSheet(menu_style(theme, self.parent().popup_tint()))
         elif (isinstance(obj, QDialog) and not isinstance(obj, ResumeDialog)
               and event.type() == QEvent.Type.Show):
             obj.setWindowOpacity(0.98)

@@ -1,7 +1,14 @@
-"""Hover and press feedback for every button, whatever its stylesheet."""
+"""Hover and press feedback for buttons.
+
+Normal buttons get a green outline. Coloured buttons only lighten; tick boxes, radio buttons
+and the app logo are left to their own styles.
+"""
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QWidget
+from PySide6.QtWidgets import QPushButton, QToolButton, QWidget
+
+# Object names of the buttons that have their own fill colour.
+COLOURED = {"accent", "blue", "green", "primaryButton", "play", "edit"}
 
 
 class _Tint(QWidget):
@@ -17,7 +24,11 @@ class _Tint(QWidget):
         radius = min(8.0, box.height() / 2)
         # Pressed darkens; hover lifts. The mid-tone ring shows on light and dark themes.
         p.setBrush(QColor(0, 0, 0, 80) if self.down else QColor(255, 255, 255, 38))
-        p.setPen(QPen(QColor(31, 200, 150, 255 if self.down else 190), 2 if self.down else 1.4))
+        button = self.parentWidget()
+        if button.objectName() in COLOURED or button.isChecked():
+            p.setPen(Qt.PenStyle.NoPen)
+        else:
+            p.setPen(QPen(QColor(31, 200, 150, 255 if self.down else 190), 2 if self.down else 1.4))
         p.drawRoundedRect(box, radius, radius)
 
 
@@ -29,10 +40,9 @@ class ButtonFeedback(QObject):
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         kind = event.type()
-        if kind not in self.KINDS or not (isinstance(watched, QAbstractButton)
-                                          or type(watched).__name__ == "DropZone"):
+        if kind not in self.KINDS or not isinstance(watched, (QPushButton, QToolButton)):
             return False
-        if watched.property("noFeedback"):
+        if watched.property("noFeedback") or watched.objectName() == "brand":
             return False
         tint = next((c for c in watched.children() if type(c) is _Tint), None)
         if kind in (QEvent.Type.Leave, QEvent.Type.Hide) or not watched.isEnabled():
