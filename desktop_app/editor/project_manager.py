@@ -110,6 +110,7 @@ class ProjectsMixin:
             "current": current, "fps": self.fps.currentData(),
             "all_audio": self.all_audio.isChecked(), "surround": self.surround.isChecked(),
             "subtitles": self.keep_subs.isChecked(), "ten_bit": self.ten_bit.isChecked(),
+            "keep_hdr": self.keep_hdr.isChecked(),
             "job_mode": self.job_mode.currentData(), "preset_mode": self.preset.currentData(),
             "settings": [w.currentData() for w in self.widgets()], "value": self.value.value(),
             "split": self.split.isChecked(), "edits": self.edits,
@@ -274,7 +275,8 @@ class ProjectsMixin:
         self.split.setChecked(bool(project.get("split")))
         self.fps.setCurrentIndex(max(0, self.fps.findData(project.get("fps", 0))))
         for box, key in ((self.all_audio, "all_audio"), (self.surround, "surround"),
-                         (self.keep_subs, "subtitles"), (self.ten_bit, "ten_bit")):
+                         (self.keep_subs, "subtitles"), (self.ten_bit, "ten_bit"),
+                         (self.keep_hdr, "keep_hdr")):
             box.setChecked(bool(project.get(key)))
         self.set_edits(project.get("edits"))
         self.set_layers(project.get("layers"))

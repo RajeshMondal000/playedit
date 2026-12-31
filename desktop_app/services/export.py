@@ -29,6 +29,7 @@ class MediaInfo:
     codecs: tuple = ()       # (video, audio): Copy mode cannot mix these
     channels: tuple = ()     # channel count of each audio stream
     color: tuple = ()        # (transfer, primaries, matrix) as tagged in the video
+    tracks: tuple = ()       # (language, title) of each audio stream
 
 
 class Cancelled(RuntimeError):
@@ -118,6 +119,7 @@ class Settings:
     edits: dict = field(default_factory=dict)  # see services/effects.py
     ten_bit: bool = False    # 10-bit output (H.264, H.265, VP9, AV1)
     layers: list = field(default_factory=list)  # extra tracks, see services/tracks.py
+    keep_hdr: bool = False   # keep PQ / HLG instead of converting to SDR
 
 
 PROFILES = {  # name -> (extension, settings), shared by the Editor and Batch convert
@@ -171,7 +173,52 @@ def probe(path, cancel: threading.Event | None = None) -> MediaInfo:
                                  if s.get("codec_type") == kind), None) for kind in ("video", "audio")),
                      tuple(int(s.get("channels") or 2) for s in streams if s.get("codec_type") == "audio"),
                      tuple("" if video.get(k) in (None, "unknown") else video[k]
-                           for k in ("color_transfer", "color_primaries", "color_space")))
+                           for k in ("color_transfer", "color_primaries", "color_space")),
+                     tuple(stream_tags(s) for s in streams if s.get("codec_type") == "audio"))
+
+
+def stream_tags(stream: dict) -> tuple[str, str]:
+    tags = stream.get("tags", {})
+    language = str(tags.get("language", "")).lower()
+    return "" if language == "und" else language, str(tags.get("title", "")).strip()
+
+
+def match_audio(infos) -> list[dict]:
+    """Group the audio streams of the parts into output tracks: by language and title,
+    then language, then title, then position when one side is untagged."""
+    slots: list[dict] = []
+    rules = (
+        lambda a, b, same: all(a) and (a[0], a[1].lower()) == (b[0], b[1].lower()),
+        lambda a, b, same: a[0] and a[0] == b[0],
+        lambda a, b, same: a[1] and a[1].lower() == b[1].lower(),
+        lambda a, b, same: same and (not any(a) or not any(b)),
+    )
+    for p, info in enumerate(infos):
+        count = max(len(info.channels), int(info.has_audio))
+        tags = [info.tracks[t] if t < len(info.tracks) else ("", "") for t in range(count)]
+        free = list(range(count))
+        for rule in rules:
+            for t in list(free):
+                for n, slot in enumerate(slots):
+                    if slot["streams"][p] is None and rule(tags[t], slot["tags"], n == t):
+                        slot["streams"][p] = t
+                        free.remove(t)
+                        break
+        for t in free:
+            streams = [None] * len(infos)
+            streams[p] = t
+            slots.append({"tags": tags[t], "streams": streams})
+    return slots
+
+
+def cut_transitions(edits: dict, parts: int) -> list[str]:
+    """The transition at each cut between parts ("" = hard cut)."""
+    chosen = edits.get("transitions") or []
+    found = []
+    for n in range(max(0, parts - 1)):
+        name = (chosen[n] if n < len(chosen) else "") or edits.get("transition", "")
+        found.append("" if name == "none" else name)
+    return found
 
 
 def kept_segments(duration: float, ranges, mode: str = "cut") -> list[tuple[float, float]]:
@@ -255,12 +302,13 @@ def faststart(container: str) -> list[str]:
 def probe_audio(path) -> MediaInfo:
     """An audio file as a source for extract_audio_command (used to merge files)."""
     output = run_tool([_tool("ffprobe"), "-v", "error", "-select_streams", "a:0", "-show_entries",
-                       "stream=codec_type:format=duration", "-of", "json", str(path)], 60)
+                       "stream=codec_type,channels:format=duration", "-of", "json", str(path)], 60)
     data = json.loads(output.decode("utf-8", "replace") or "{}")
     duration = float(data.get("format", {}).get("duration") or 0)
     if not data.get("streams") or duration <= 0:
         raise ValueError(f"{Path(path).name} has no readable audio.")
-    return MediaInfo(str(path), duration, 0, 0, 30, True)
+    return MediaInfo(str(path), duration, 0, 0, 30, True,
+                     channels=(int(data["streams"][0].get("channels") or 2),))
 
 
 def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
@@ -279,7 +327,8 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
                              "instead of Copy.")
         if effects.changed(e):
             raise ValueError("Edits need re-encoding. Choose Quality, Size or CRF instead of Copy.")
-        if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs) for i, _ in clips}) > 1:
+        if len({(i.width, i.height, round(i.fps, 2), i.has_audio, i.codecs, i.channels,
+                 tuple(language for language, _ in i.tracks)) for i, _ in clips}) > 1:
             raise ValueError("These videos differ in size, frame rate, codec or audio, so they cannot "
                              "be merged in Copy mode. Choose Quality, Size or CRF instead.")
         if any(speed != 1 for *_, speed in parts):
@@ -302,15 +351,22 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     source_seconds = sum(length for _, _, length, _ in parts)
     lengths = [length / speed for _, _, length, speed in parts]  # after section speeds
     hdr = [bool(i.color) and i.color[0] in effects.HDR_TRANSFERS for i, *_ in parts]
-    if any(hdr) and not effects.can_tonemap():
+    keep = settings.keep_hdr and any(hdr) and not gif
+    if keep and (not all(hdr) or len({i.color[0] for i, *_ in parts}) > 1):
+        raise ValueError("Keeping HDR needs every section to be the same kind of HDR (PQ or HLG). "
+                         "Turn off Keep HDR to convert to SDR.")
+    if any(hdr) and not keep and not effects.can_tonemap():
         raise ValueError("This video is HDR and your FFmpeg cannot convert it (no zscale filter). "
                          "Install a full FFmpeg build, or use Copy mode.")
-    overlap = e["transition_s"] if e["transition"] and len(parts) > 1 else 0
-    if overlap and min(lengths) <= 2 * overlap:
+    cuts = cut_transitions(e, len(parts))
+    overlaps = [e["transition_s"] if name else 0 for name in cuts]
+    edges = [0, *overlaps, 0]
+    if any(max(edges[i:i + 2]) and lengths[i] <= 2 * max(edges[i:i + 2])
+           for i in range(len(parts))):
         raise ValueError("Every section must be more than twice as long as the transition.")
     if e["reverse"] and source_seconds > 120:  # reversing holds all frames in memory
         raise ValueError("Reverse is limited to 2 minutes of video. Keep a shorter section.")
-    total = (sum(lengths) - overlap * (len(parts) - 1)) / e["speed"]
+    total = (sum(lengths) - sum(overlaps)) / e["speed"]
     music = "" if e["mute"] or gif else e["music"]
     replaced = bool(e["audio_file"]) and not e["mute"] and not gif
     audio = not (gif or e["mute"]) and (replaced or bool(music)
@@ -331,17 +387,38 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         video = video if video in ("libvpx", "libvpx-vp9", "libaom-av1") else "libvpx-vp9"
         sound = sound if sound in ("libopus", "libvorbis") else "libopus"
     counts = [max(len(i.channels), int(i.has_audio)) for i, *_ in parts]
-    tracks = (max(1, *counts) if settings.all_audio and not replaced else 1) if audio else 0
-    most = max((c for i, *_ in parts for c in i.channels), default=2)
-    layout = "stereo"
-    if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
-        layout = "7.1" if most >= 8 else "5.1"
+    slots = match_audio([i for i, *_ in parts])
+    tracks = (max(1, len(slots)) if settings.all_audio and not replaced else 1) if audio else 0
+    picked = []  # per output track: the stream used in each part (None = silence)
+    for t in range(tracks):
+        streams = list(slots[t]["streams"]) if t < len(slots) else [None] * len(parts)
+        if not settings.all_audio:  # a file without a match still uses its first track
+            streams = [0 if s is None and counts[i] else s for i, s in enumerate(streams)]
+        picked.append(streams)
+
+    def layout_for(channels) -> str:
+        most = max(channels, default=2)
+        if settings.surround and sound != "libmp3lame" and most >= 6:  # MP3 has no surround
+            return "7.1" if most >= 8 else "5.1"
+        return "stereo"
+
+    layouts = [layout_for([parts[i][0].channels[s] for i, s in enumerate(streams)
+                           if s is not None and s < len(parts[i][0].channels)])
+               for streams in picked]
+    if replaced:
+        layouts = [layout_for([c for i, *_ in parts for c in i.channels])] * tracks
     fps = settings.fps or first.fps
     pixel = "yuv420p"
-    if settings.ten_bit and not gif:
-        if e["encoder"] in effects.HARDWARE:
-            raise ValueError("10-bit output needs the Software encoder.")
-        if video in TEN_BIT:
+    if (settings.ten_bit or keep) and not gif:
+        chip = e["encoder"] if e["encoder"] in effects.HARDWARE else ""
+        if chip and chip not in effects.TEN_BIT_HARDWARE:
+            raise ValueError("This hardware encoder cannot write 10-bit. "
+                             "Choose a 10-bit HEVC encoder or Software.")
+        if keep and not chip and video not in ("libx265", "libvpx-vp9", "libaom-av1"):
+            raise ValueError("Keeping HDR needs H.265, VP9 or AV1.")
+        if chip:
+            pixel = "yuv420p10le"
+        elif video in TEN_BIT:
             pixel = "yuv420p10le"
             formats = effects.pixel_formats(video)
             if formats and pixel not in formats:
@@ -353,7 +430,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     for i, (info, start, length, speed) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
         chain = ["scale='if(gt(sar,0),trunc(iw*sar/2)*2,iw)':ih", "setsar=1"]
-        if hdr[i]:  # before anything is drawn on the picture
+        if hdr[i] and not keep:  # before anything is drawn on the picture
             chain += effects.tonemap(*info.color, pixel=pixel)
         if e["subs"] == "burn":  # shift to source time so the cues line up
             burn = (f"filename={effects.escape(e['sub_file'])}" if e["sub_file"] else
@@ -364,45 +441,40 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         chain += ["deshake"] * e["stabilize"] + ["reverse"] * e["reverse"]
         chain += [*effects.shape(e), effects.resize(e, width, height), "setsar=1",
                   *([f"setpts=(PTS-STARTPTS)/{speed}"] if speed != 1 else []),
-                  f"fps={fps:.3f}", f"format={pixel}", *(["settb=AVTB"] if overlap else [])]
+                  f"fps={fps:.3f}", f"format={pixel}", *(["settb=AVTB"] if any(overlaps) else [])]
         filters.append(f"[{i}:v:0]{','.join(chain)}[v{i}]")
         pads += f"[v{i}]"
         for t in range(0 if replaced else tracks):  # a missing track contributes silence
             backwards = "areverse," if e["reverse"] else ""
             faster = "".join(f"{step}," for step in effects.tempo(speed))
-            source = (f"[{i}:a:{t}]{backwards}aresample=48000,aformat=channel_layouts={layout},"
+            stream, layout = picked[t][i], layouts[t]
+            source = (f"[{i}:a:{stream}]{backwards}aresample=48000,aformat=channel_layouts={layout},"
                       f"{faster}apad,"
-                      if t < counts[i] else f"anullsrc=r=48000:cl={layout},")
+                      if stream is not None else f"anullsrc=r=48000:cl={layout},")
             own = sound_filter(sounds[i], lengths[i])
             filters.append(f"{source}{own}atrim=duration={lengths[i]:.3f}[a{i}_{t}]")
             pads += f"[a{i}_{t}]"
     joined = 0 if replaced else tracks
-    if overlap:
-        video_label, offset = "v0", 0.0
+    if any(overlaps):
+        video_label, end = "v0", lengths[0]
         for i in range(1, len(parts)):
-            offset += lengths[i - 1] - overlap
-            filters.append(f"[{video_label}][v{i}]xfade=transition={e['transition']}:"
-                           f"duration={overlap}:offset={offset:.3f}[x{i}]")
-            video_label = f"x{i}"
+            overlap = overlaps[i - 1]
+            join = (f"xfade=transition={cuts[i - 1]}:duration={overlap}:offset={end - overlap:.3f}"
+                    if overlap else f"concat=n=2:v=1:a=0,fps={fps:.3f},settb=AVTB")
+            filters.append(f"[{video_label}][v{i}]{join}[x{i}]")
+            video_label, end = f"x{i}", end + lengths[i] - overlap
         filters.append(f"[{video_label}]null[vc]")
-        for t in range(joined):
-            if music or layered:  # acrossfade followed by amix can hang FFmpeg
-                for i, length in enumerate(lengths):
-                    offset = sum(lengths[:i]) - i * overlap
-                    steps = [f"afade=t=in:d={overlap}"] if i else []
-                    if i < len(parts) - 1:
-                        steps.append(f"afade=t=out:st={length - overlap:.3f}:d={overlap}")
-                    if i:
-                        steps.append(f"adelay={round(offset * 1000)}:all=1")
-                    filters.append(f"[a{i}_{t}]{','.join(steps)}[f{i}_{t}]")
-                faded = "".join(f"[f{i}_{t}]" for i in range(len(parts)))
-                filters.append(f"{faded}amix=inputs={len(parts)}:duration=longest:normalize=0[ac{t}]")
-                continue
-            label = f"a0_{t}"
-            for i in range(1, len(parts)):
-                filters.append(f"[{label}][a{i}_{t}]acrossfade=d={overlap}[x{i}_{t}]")
-                label = f"x{i}_{t}"
-            filters.append(f"[{label}]anull[ac{t}]")
+        for t in range(joined):  # delayed and mixed: acrossfade followed by amix can hang FFmpeg
+            for i, length in enumerate(lengths):
+                offset = sum(lengths[:i]) - sum(overlaps[:i])
+                steps = [f"afade=t=in:d={edges[i]}"] if edges[i] else []
+                if edges[i + 1]:
+                    steps.append(f"afade=t=out:st={length - edges[i + 1]:.3f}:d={edges[i + 1]}")
+                if i:
+                    steps.append(f"adelay={round(offset * 1000)}:all=1")
+                filters.append(f"[a{i}_{t}]{','.join(steps) or 'anull'}[f{i}_{t}]")
+            faded = "".join(f"[f{i}_{t}]" for i in range(len(parts)))
+            filters.append(f"{faded}amix=inputs={len(parts)}:duration=longest:normalize=0[ac{t}]")
     else:
         filters.append(f"{pads}concat=n={len(parts)}:v=1:a={joined}[vc]"
                        + "".join(f"[ac{t}]" for t in range(joined)))
@@ -460,11 +532,12 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         filters.append(f"[{last}]fps=12,scale='min(480,iw)':-2:flags=lanczos,split[g1][g2];"
                        "[g1]palettegen[pal];[g2][pal]paletteuse[v]")
     else:
-        filters.append(f"[{last}]format={pixel}[v]")
+        deep_chip = e["encoder"] in effects.HARDWARE and pixel != "yuv420p"
+        filters.append(f"[{last}]format={'p010le' if deep_chip else pixel}[v]")
     if replaced:
         command += ["-i", e["audio_file"]]
         # Trimmed to the length before the speed change, which effects.sound() applies below.
-        filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},apad,"
+        filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layouts[0]},apad,"
                        f"atrim=duration={total * e['speed']:.3f}[ac0]")
         number += 1
     for t in range(tracks):
@@ -472,12 +545,13 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         filters.append(f"[ac{t}]{','.join(steps)}[{'main' if music else 'a'}{t}]")
     if music:  # looped to the video's length, optionally ducked under the main sound
         command += ["-stream_loop", "-1", "-i", music]
-        filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},"
+        filters.append(f"[{number}:a:0]aresample=48000,"
                        f"volume={e['music_volume'] / 100},atrim=duration={total:.3f},asplit={tracks}"
                        + "".join(f"[mu{t}]" for t in range(tracks)))
         number += 1
         for t in range(tracks):
-            bed, main = f"mu{t}", f"main{t}"
+            filters.append(f"[mu{t}]aformat=channel_layouts={layouts[t]}[mf{t}]")
+            bed, main = f"mf{t}", f"main{t}"
             if e["duck"]:
                 filters.append(f"[{main}]asplit[mm{t}][sc{t}]")
                 filters.append(f"[{bed}][sc{t}]sidechaincompress=threshold=0.03:ratio=8:"
@@ -490,9 +564,12 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             split = "" if tracks == 1 else f";[s{index}]asplit={tracks}" + "".join(
                 f"[s{index}_{t}]" for t in range(tracks))
             label = f"s{index}_0" if tracks == 1 else f"s{index}"
-            filters.append(tracks_model.sound(item, index, layout, label) + split)
+            widest = max(layouts, key=["stereo", "5.1", "7.1"].index)
+            filters.append(tracks_model.sound(item, index, widest, label) + split)
         for t in range(tracks):
-            beds = "".join(f"[s{index}_{t}]" for _, index in heard)
+            for _, index in heard:
+                filters.append(f"[s{index}_{t}]aformat=channel_layouts={layouts[t]}[f_s{index}_{t}]")
+            beds = "".join(f"[f_s{index}_{t}]" for _, index in heard)
             filters.append(f"[a{t}]{beds}amix=inputs={len(heard) + 1}:duration=first:"
                            f"normalize=0[mix{t}]")
         mixed = "mix"
@@ -512,7 +589,13 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         names = ", ".join(sorted(n.removeprefix("lib").removesuffix("_ks") for n in bad))
         raise ValueError(f"{container.upper()} cannot hold {names}. Choose MKV or another codec.")
     command += ["-filter_complex", ";".join(filters), "-map", "[v]", "-c:v", video]
-    if any(hdr):  # the output is SDR now; say so instead of keeping the HDR tags
+    if settings.ten_bit or keep:
+        if hardware:
+            command += ["-profile:v", "main10"]
+    if keep:
+        command += ["-color_primaries", "bt2020", "-color_trc", first.color[0],
+                    "-colorspace", "bt2020nc"]
+    elif any(hdr):  # the output is SDR now; say so instead of keeping the HDR tags
         command += ["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709"]
     if cover:
         command += ["-map", f"{number}:v:0", "-c:v:1", "png", "-frames:v:1", "1",
@@ -544,6 +627,10 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
     if audio:
         for t in range(tracks):
             command += ["-map", f"[{mixed}{t}]"]
+            if not replaced and t < len(slots):
+                for name, value in zip(("language", "title"), slots[t]["tags"]):
+                    if value:
+                        command += [f"-metadata:s:a:{t}", f"{name}={value}"]
         command += ["-c:a", sound]
         if sound != "flac":
             command += ["-b:a", f"{settings.audio_kbps}k"]
@@ -568,10 +655,14 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
     sounds = part_sounds(clips)
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters = []
+    codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]
+    most = max((i.channels[0] for i, *_ in parts if i.channels), default=2)
+    layout = ("stereo" if not settings.surround or codec == "libmp3lame" or most < 6
+              else "7.1" if most >= 8 else "5.1")
     for i, (info, start, length, speed) in enumerate(parts):
         command += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", info.path]
-        head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo,apad," if info.has_audio \
-            else "anullsrc=r=48000:cl=stereo,"
+        head = f"[{i}:a:0]aresample=48000,aformat=channel_layouts={layout},apad," if info.has_audio \
+            else f"anullsrc=r=48000:cl={layout},"
         faster = "".join(f"{step}," for step in effects.tempo(speed)) if info.has_audio else ""
         own = sound_filter(sounds[i], length / speed)
         filters.append(f"{head}{faster}apad,{own}atrim=duration={length / speed:.3f}[a{i}]")
@@ -579,11 +670,10 @@ def extract_audio_command(clips, settings: Settings, output) -> tuple[list[str],
     filters.append(f"[ac]{','.join(effects.sound(e, total) or ['anull'])}[{'main' if layers else 'a'}]")
     for k, item in enumerate(layers):
         command += tracks_model.input_args(item)
-        filters.append(tracks_model.sound(item, len(parts) + k, "stereo", f"s{k}"))
+        filters.append(tracks_model.sound(item, len(parts) + k, layout, f"s{k}"))
     if layers:
         beds = "".join(f"[s{k}]" for k in range(len(layers)))
         filters.append(f"[main]{beds}amix=inputs={len(layers) + 1}:duration=first:normalize=0[a]")
-    codec = AUDIO_OUTPUTS[Path(output).suffix.lower().lstrip(".")]
     rate = ["-b:a", f"{settings.audio_kbps}k"] if codec in ("libmp3lame", "aac") else []
     return command + ["-filter_complex", ";".join(filters), "-map", "[a]", "-c:a", codec, *rate,
                       str(output)], total

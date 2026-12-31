@@ -21,7 +21,7 @@ DEFAULTS = {
     "image": "", "image_pos": "top_right", "image_width": 15, "image_opacity": 100,
     "cover": False, "cover_at": 0.0,
     "temperature": 0, "tint": 0, "exposure": 0, "shadows": 0, "highlights": 0, "curve": "",
-    "reverse": False, "stabilize": False, "transition": "", "transition_s": 1.0,
+    "reverse": False, "stabilize": False, "transition": "", "transition_s": 1.0, "transitions": [], "lut_file": "",
     "pip_file": "", "pip_pos": "bottom_right", "pip_width": 30,
     "key_color": "", "key_strength": 30, "key_bg": "",
     "music": "", "music_volume": 40, "duck": True,
@@ -30,7 +30,8 @@ DEFAULTS = {
 # Picture filters that can be reordered or switched off, in their default order.
 FILTERS = {"color": "Brightness and contrast", "blur": "Blur",
            "sharpen": "Sharpen", "balance": "Temperature / tint", "exposure": "Exposure",
-           "tone": "Shadows / highlights", "curve": "Curve", "grayscale": "Grayscale",
+           "tone": "Shadows / highlights", "curve": "Curve", "lut": "LUT file",
+           "grayscale": "Grayscale",
            "vignette": "Vignette"}
 
 
@@ -51,6 +52,7 @@ POSITIONS = {
     "bottom_right": ("W-w-W*0.03", "H-h-H*0.03"),
 }
 HARDWARE = ("h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf")
+TEN_BIT_HARDWARE = ("hevc_nvenc", "hevc_qsv", "hevc_amf")
 
 
 def clean_edits(data) -> dict:
@@ -70,6 +72,11 @@ def clean_edits(data) -> dict:
         result["audio_delay"] = 0.0
     if not re.fullmatch(r"&H[0-9A-F]{8}", result["sub_color"]):
         result["sub_color"] = ""
+    cuts = [c if isinstance(c, str) and re.fullmatch(r"[a-z]*", c) else ""
+            for c in result["transitions"]]
+    while cuts and not cuts[-1]:
+        cuts.pop()
+    result["transitions"] = cuts
     order = filter_order(result["filters"])
     result["filters"] = [] if order == filter_order([]) else order
     return result
@@ -142,6 +149,8 @@ def picture(e: dict, fps: float) -> list[str]:
                          f" 0.75/{0.75 + e['highlights'] / 800:.3f} 1/1'")
     if e["curve"]:
         steps["curve"] = f"curves=preset={e['curve']}"
+    if e["lut_file"]:
+        steps["lut"] = f"lut3d=file={escape(e['lut_file'])}"
     if e["grayscale"]:
         steps["grayscale"] = "hue=s=0"
     if e["vignette"]:
@@ -259,8 +268,8 @@ def quality_args(encoder: str, value: int) -> list[str]:
     return ["-rc", "cqp", "-qp_i", str(value), "-qp_p", str(value)]
 
 
-@lru_cache(maxsize=1)
-def hardware_encoders() -> tuple[str, ...]:
+@lru_cache(maxsize=2)
+def hardware_encoders(ten_bit: bool = False) -> tuple[str, ...]:
     """Encoders that really work here: each one encodes a few blank frames."""
     ffmpeg = find_tool("ffmpeg")
 
@@ -268,10 +277,11 @@ def hardware_encoders() -> tuple[str, ...]:
         try:
             return subprocess.run(
                 [ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=s=256x256:d=0.2", "-c:v", name,
-                 "-pix_fmt", "yuv420p", "-f", "null", "-"], stdin=subprocess.DEVNULL,
+                 "-pix_fmt", "p010le" if ten_bit else "yuv420p",
+                 *(["-profile:v", "main10"] if ten_bit else []), "-f", "null", "-"], stdin=subprocess.DEVNULL,
                 capture_output=True, timeout=10,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode == 0
         except (OSError, subprocess.SubprocessError):
             return False
 
-    return tuple(n for n in HARDWARE if ffmpeg and works(n))
+    return tuple(n for n in (TEN_BIT_HARDWARE if ten_bit else HARDWARE) if ffmpeg and works(n))

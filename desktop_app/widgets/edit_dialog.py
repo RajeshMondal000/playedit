@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QPushButton, QSpinBox, QWidget)
 
 from desktop_app.services.effects import (
-    DEFAULTS, FILTERS, HARDWARE, POSITIONS, clean_edits, filter_order, hardware_encoders)
+    DEFAULTS, FILTERS, HARDWARE, TEN_BIT_HARDWARE, POSITIONS, clean_edits, filter_order, hardware_encoders)
 
 PLACES = [(name.replace("_", " ").title(), name) for name in POSITIONS]
 ASPECTS = [("Original", ""), *((a, a) for a in ("16:9", "9:16", "1:1", "4:5", "4:3"))]
@@ -47,7 +47,8 @@ SECTIONS = {
         ("saturation", "Saturation %", (0, 300)), ("gamma", "Gamma %", (10, 300)),
         ("exposure", "Exposure", (-100, 100)), ("temperature", "Temperature", (-100, 100)),
         ("tint", "Tint", (-100, 100)), ("shadows", "Shadows", (-100, 100)),
-        ("highlights", "Highlights", (-100, 100)), ("curve", "Curve", CURVES)]),
+        ("highlights", "Highlights", (-100, 100)), ("curve", "Curve", CURVES),
+        ("lut_file", "LUT", "LUT (*.cube *.3dl)")]),
     "Effects": ("Effects", [
         ("blur", "Blur", (0, 20)), ("sharpen", "Sharpen", (0, 100)),
         ("grayscale", "Grayscale", None), ("vignette", "Vignette", None),
@@ -96,8 +97,11 @@ class _EncoderCombo(QComboBox):
         if self._thread is not None:
             return
 
+        found, ten_bit = [], getattr(self, "ten_bit", False)
+        self._found = found
+
         def check():
-            self._found = hardware_encoders()
+            found.extend(hardware_encoders(ten_bit))
 
         self._thread = threading.Thread(target=check, daemon=True)
         self._thread.start()
@@ -116,6 +120,21 @@ class _EncoderCombo(QComboBox):
         for name in found:
             if self.findData(name) < 0:
                 self.addItem(name, name)
+
+    def set_depth(self, ten_bit: bool) -> None:
+        """Offer only the encoders that can write the chosen bit depth."""
+        if ten_bit == getattr(self, "ten_bit", False):
+            return
+        self.ten_bit = ten_bit
+        self._timer.stop()
+        self._thread = None
+        if ten_bit and self.currentData() and self.currentData() not in TEN_BIT_HARDWARE:
+            self.setCurrentIndex(0)
+        for index in range(self.count() - 1, 0, -1):
+            if index != self.currentIndex():
+                self.removeItem(index)
+        if self.currentData():
+            self.load()
 
     def choose(self, value: str) -> None:
         """Select a stored encoder at once; the check removes it if it does not work here."""
@@ -185,6 +204,8 @@ class EditFields(QObject):
             self._fields[key] = widget.value, widget.setValue
         elif isinstance(kind, list) or kind == "encoder":
             widget = _EncoderCombo() if kind == "encoder" else QComboBox()
+            if kind == "encoder":
+                self.encoder = widget
             for text, data in ([("Software", "")] if kind == "encoder" else kind):
                 widget.addItem(text, data)
 

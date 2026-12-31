@@ -40,7 +40,8 @@ class ExportMixin:
         return Settings(video, audio, crf, height, kbps or clip.info.audio_kbps, value,
                         "crf" if mode == "quality" else mode, self.fps.currentData(),
                         self.all_audio.isChecked(), self.surround.isChecked(),
-                        self.keep_subs.isChecked(), dict(self.edits), self.ten_bit.isChecked())
+                        self.keep_subs.isChecked(), dict(self.edits), self.ten_bit.isChecked(),
+                        keep_hdr=self.keep_hdr.isChecked())
 
     def apply_profile(self, name: str) -> None:
         """Fill the export controls from a preset; audio only asks where to save at once."""
@@ -70,7 +71,7 @@ class ExportMixin:
         self.edits_applied()
 
     def edits_changed(self) -> None:
-        self.edits = self.fields.values()
+        self.edits = {**self.fields.values(), "transitions": self.edits["transitions"]}
         self.sync_edit_count()
         self.edits_applied()
 
@@ -85,6 +86,17 @@ class ExportMixin:
         self.edit_count.setText(f"{count} edit(s) active, applied to every export" if count
                                 else "No edits active")
         self.reset_button.setEnabled(bool(count))
+
+    def sync_depth(self, *_) -> None:
+        """Only offer codecs and encoders that fit 10-bit or HDR output."""
+        hdr, deep = self.keep_hdr.isChecked(), self.ten_bit.isChecked()
+        blocked = {"libx264", "libvpx", "prores_ks", "dnxhd"} if hdr else (
+            {"libvpx", "dnxhd"} if deep else set())
+        for index in range(self.video_codec.count()):
+            self.video_codec.setItemEnabled(index, self.video_codec.itemData(index) not in blocked)
+        if self.video_codec.currentData() in blocked:
+            self.video_codec.setCurrentIndex(self.video_codec.findData("libx265"))
+        self.fields.encoder.set_depth(hdr or deep)
 
     def show_queue(self) -> None:
         dialog = QueueDialog(self)

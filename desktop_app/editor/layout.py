@@ -313,9 +313,12 @@ class LayoutMixin:
                                               for x in ("mp4", "mov", "webm", "mkv")], box, 4)
         self.fps = combo("Frame rate:", [("First clip", 0), ("24", 24), ("30", 30), ("60", 60)], box, 4)
         self.ten_bit = QCheckBox("10-bit colour (H.264, H.265, VP9, AV1)")
-        self.ten_bit.setToolTip("10-bit does not keep HDR: HDR videos are converted to SDR "
-                                "unless you use Copy mode.")
+        self.ten_bit.setToolTip("HDR videos are converted to SDR unless Keep HDR is on "
+                                "or you use Copy mode.")
         box.addWidget(self.ten_bit)
+        self.keep_hdr = QCheckBox("Keep HDR (H.265, VP9, AV1)")
+        self.keep_hdr.setToolTip("Overlays, text and LUTs are not converted to HDR.")
+        box.addWidget(self.keep_hdr)
         box = card("", audio_tab)
         self.audio_codec = combo("Audio codec:", [
             ("AAC", "aac"), ("MP3", "libmp3lame"), ("Opus", "libopus"),
@@ -372,12 +375,16 @@ class LayoutMixin:
                 note = QLabel(f"{only} are not shown in the live preview.")
                 note.setWordWrap(True)
                 box.addWidget(note)
+                if name == "Effects":
+                    button("Transition at each cut…", self.choose_transitions, box, "plain")
                 button("Render preview", self.render_preview, box, "plain")
             if name == "Video":
                 section = button("Speed of section at playhead", lambda: None, box, "plain")
                 choices = QMenu(section)
                 choices.aboutToShow.connect(lambda m=choices: self.fill_speed_menu(m))
                 section.setMenu(choices)
+        self.ten_bit.toggled.connect(self.sync_depth)
+        self.keep_hdr.toggled.connect(self.sync_depth)
         box = card("Other outputs", export_tab)
         button("Export queue…", self.show_queue, box, "plain")
         button("Export GIF…", self.export_gif, box, "plain")

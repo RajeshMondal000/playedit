@@ -50,6 +50,9 @@ class OptionGroup(QWidget):
         for place, button in enumerate(visible):
             self._grid.addWidget(button, place // self._columns, place % self._columns)
 
+    def setItemEnabled(self, index: int, enabled: bool) -> None:  # noqa: N802
+        self._group.button(index).setEnabled(enabled)
+
     def setItemText(self, index: int, text: str) -> None:  # noqa: N802
         self._group.button(index).setText(text)
 
