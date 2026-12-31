@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImageReader, QImage, QKeySequence, QPainter, QPen, QPixmap,
                            QShortcut, QUndoCommand, QUndoStack)
-from PySide6.QtWidgets import (QCheckBox, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QScrollArea, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QListWidget, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
@@ -62,6 +62,7 @@ class Canvas(QWidget):
         self.pixmap, self.full = QPixmap(), (1, 1)
         self.zoom, self.pan = None, QPointF()  # None means fit
         self.cropping, self._start, self._box = False, None, QRectF()
+        self.ratio = None  # crop width / height
         self.setMinimumSize(200, 200)
 
     def rect_on_screen(self) -> QRectF:
@@ -103,7 +104,13 @@ class Canvas(QWidget):
         if self._start is None:
             return
         if self.cropping:
-            self._box = QRectF(self._start, event.position()).normalized() & self.rect_on_screen()
+            area, start, end = self.rect_on_screen(), self._start, event.position()
+            if self.ratio:
+                dx, dy = (max(area.left(), min(end.x(), area.right())) - start.x(),
+                          max(area.top(), min(end.y(), area.bottom())) - start.y())
+                w = min(abs(dx), abs(dy) * self.ratio)
+                end = start + QPointF(w if dx > 0 else -w, (w if dy > 0 else -w) / self.ratio)
+            self._box = QRectF(start, end).normalized() & area
         else:
             self.pan += event.position() - self._start
             self._start = event.position()
@@ -156,6 +163,14 @@ class ImageEditorPage(QWidget):
         tool("Undo", "undo", self.undo)
         tool("Redo", "redo", self.redo)
         tool("Crop", "tab-frame", self._crop)
+        self.ratio = QComboBox(editable=True)
+        self.ratio.addItems(["Free", "1:1", "4:5", "3:2", "4:3", "16:9", "9:16"])
+        self.ratio.setToolTip("Crop ratio. You can type your own, such as 7:5")
+        row.addWidget(self.ratio)
+        self.comparing = False
+        compare = button(row, "Hold: Before", lambda: None)
+        compare.pressed.connect(lambda: self._compare(True))
+        compare.released.connect(lambda: self._compare(False))
         row.addStretch(1)
         tool("", "zoom-out", lambda: self._zoom(1 / 1.25))
         tool("", "zoom-in", lambda: self._zoom(1.25))
@@ -190,15 +205,20 @@ class ImageEditorPage(QWidget):
         def page(name, image):
             content = QWidget()
             layout = QVBoxLayout(content)
-            self.tabs.addTab(content, name, image)
+            scroll = QScrollArea(widgetResizable=True)
+            scroll.setWidget(content)
+            self.tabs.addTab(scroll, name, image)
             return layout
 
         adjust, transform, filters = (page("Adjust", "tab-color"), page("Transform", "tab-frame"),
                                       page("Filters", "tab-effects"))
+        self.histogram = QLabel(scaledContents=True)
+        self.histogram.setFixedHeight(70)
+        adjust.addWidget(self.histogram)
         self.sliders, self.labels = [], []
         for index, name in enumerate(ops.SLIDERS):
             label, slider = QLabel(), QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(-100, 100)
+            slider.setRange(0 if name in ops.ONE_SIDED else -100, 100)
             slider.valueChanged.connect(lambda v, i=index: self._slide(i, v))
             slider.sliderReleased.connect(self._commit)
             adjust.addWidget(label)
@@ -221,6 +241,20 @@ class ImageEditorPage(QWidget):
         transform.addWidget(self.lock)
         button(transform, "Resize", lambda: self.apply(replace(
             self.document.state, size=(self.width_box.value(), self.height_box.value()))))
+        self.resample = QComboBox()
+        self.resample.addItems(ops.RESAMPLING)
+        self.resample.textActivated.connect(
+            lambda t: self.apply(replace(self.document.state, resample=t)))
+        transform.addWidget(self.resample)
+        button(transform, "Resize canvas (keeps pixels)", lambda: self.apply(
+            self.document.state.canvased(self.width_box.value(), self.height_box.value())))
+        angle = QDoubleSpinBox()
+        angle.setRange(-180, 180)
+        angle.setSuffix("°")
+        transform.addWidget(QLabel("Straighten / rotate (clockwise)"))
+        transform.addWidget(angle)
+        button(transform, "Apply angle", lambda: angle.value() and self.apply(
+            self.document.state.straightened(angle.value())))
         transform.addStretch(1)
         self.filters = QButtonGroup(self)
         for name in ops.FILTERS:
@@ -230,7 +264,13 @@ class ImageEditorPage(QWidget):
             self.filters.addButton(choice)
         filters.addStretch(1)
         self.actions_ = [button(outer, "Export Image", self.export, "blue"),
+                         button(outer, "Batch Export All", self.export_all),
+                         button(outer, "Save Project", self.save_project),
                          button(outer, "Reset", lambda: self.apply(ops.State()))]
+        button(outer, "Open Project", self.open_project)
+        for keys, name in (("R", "right"), ("Shift+R", "left"), ("H", "flip_h"), ("V", "flip_v")):
+            QShortcut(QKeySequence(keys), self, lambda name=name: self.document and self.apply(
+                self.document.state.turned(name)), context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.timer = QTimer(self, singleShot=True, interval=40)  # coalesces slider moves
         self.timer.timeout.connect(self._render)
         for keys, action in ((QKeySequence.StandardKey.Undo, self.undo),
@@ -324,6 +364,13 @@ class ImageEditorPage(QWidget):
             self.document.history.redo()
 
     def _crop(self) -> None:
+        text = self.ratio.currentText()
+        try:
+            w, h = (float(n) for n in text.split(":")) if text != "Free" else (0, 1)
+            self.canvas.ratio = w / h if w > 0 and h > 0 else None
+        except (ValueError, ZeroDivisionError):
+            QMessageBox.warning(self, "Crop ratio", "Type a ratio such as 7:5.")
+            return
         self.canvas.cropping = True
         self.canvas.setCursor(Qt.CursorShape.CrossCursor)
 
@@ -367,6 +414,7 @@ class ImageEditorPage(QWidget):
                 box.blockSignals(True)
                 box.setValue(value)
                 box.blockSignals(False)
+            self.resample.setCurrentText(state.resample)
             self.canvas.full = size
             self._render()
 
@@ -375,6 +423,8 @@ class ImageEditorPage(QWidget):
         if document is None:
             return
         state = replace(document.state, values=self._values())
+        if self.comparing:  # same framing, no colour edits
+            state = replace(state, values=ops.State().values, filter="None")
         scale = document.small.width / document.source.width
         dragging = any(s.isSliderDown() for s in self.sliders)
         # Full resolution only when zoomed past what the preview can show
@@ -386,9 +436,83 @@ class ImageEditorPage(QWidget):
         self.canvas.pixmap = QPixmap.fromImage(QImage(
             data, image.width, image.height, image.width * 4, QImage.Format.Format_RGBA8888))
         self.canvas.update()
+        self._draw_histogram(image)
+        mark = "• " if document.state != document.saved else ""
+        self.files.item(self.documents.index(document)).setText(mark + document.path.name)
         w, h = self.canvas.full
         edited = " · edited, not exported" if document.state != document.saved else ""
         self.status.setText(f"{document.path.name} · {w} × {h}{edited}")
+
+    def _compare(self, on: bool) -> None:
+        self.comparing = on
+        self._render()
+
+    def _draw_histogram(self, image) -> None:
+        counts = image.convert("RGB").histogram()
+        top = max(sorted(counts)[-8], 1)  # ignore a few clipped spikes
+        pixmap = QPixmap(256, 70)
+        pixmap.fill(QColor("#111418"))
+        painter = QPainter(pixmap)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+        for channel, colour in enumerate(("#a00000", "#00a000", "#0000c0")):
+            painter.setPen(QColor(colour))
+            for x in range(256):
+                painter.drawLine(x, 70, x, 70 - min(70, counts[channel * 256 + x] * 70 // top))
+        painter.end()
+        self.histogram.setPixmap(pixmap)
+
+    def save_project(self) -> None:
+        document = self.document
+        if document is None:
+            return
+        name, _ = QFileDialog.getSaveFileName(self, "Save project", str(
+            document.path.with_suffix(".peimg")), "PlayEdit image project (*.peimg)")
+        if name:
+            try:
+                ops.save_project(Path(name), document.path, document.state)
+                self.status.setText(f"Saved project {name}")
+            except OSError as exc:
+                QMessageBox.warning(self, "Save failed", str(exc))
+
+    def open_project(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Open project", "", "PlayEdit image project (*.peimg)")
+        if not name:
+            return
+        try:
+            source, state = ops.load_project(Path(name))
+            if not source.is_file():
+                raise FileNotFoundError(f"Source picture is missing: {source}")
+            self.open_files([source])
+            if self.document and self.document.path == source.resolve():
+                self.apply(state)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            QMessageBox.warning(self, "Could not open project", str(exc))
+
+    def export_all(self) -> None:
+        suffix, ok = QInputDialog.getItem(self, "Batch export", "Format",
+                                          [".jpg", ".png", ".webp", ".tif", ".bmp"], 0, False)
+        if not ok:
+            return
+        edge, ok = QInputDialog.getInt(self, "Batch export", "Longest side in pixels (0 = keep)", 0, 0, 30000)
+        if not ok:
+            return
+        quality, ok = QInputDialog.getInt(self, "Batch export", "Quality (JPEG/WebP)", 85, 1, 100)
+        folder = QFileDialog.getExistingDirectory(self, "Export to") if ok else ""
+        if not folder:
+            return
+        failed = []
+        for row, document in enumerate(self.documents):
+            try:
+                source, keep = ops.load(document.path)
+                image = ops.render(source, document.state)
+                if edge:
+                    image.thumbnail((edge, edge), ops.Image.Resampling.LANCZOS)
+                ops.export(image, ops.free_name(Path(folder), document.path.stem, suffix), keep, quality)
+                document.saved = document.state
+                self.files.item(row).setText(document.path.name)
+            except Exception as exc:  # keep going; report at the end
+                failed.append(f"{document.path.name}: {exc}")
+        QMessageBox.information(self, "Batch export", "\n".join(failed) or "All pictures exported.")
 
     # --- export ---
     @property
@@ -403,7 +527,8 @@ class ImageEditorPage(QWidget):
         suffix = suffix if suffix in (".png", ".jpg", ".jpeg", ".webp") else ".png"
         name, _ = QFileDialog.getSaveFileName(
             self, "Export image", str(document.path.with_name(f"{document.path.stem}-edited{suffix}")),
-            "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp)")
+            "PNG (*.png);;JPEG (*.jpg *.jpeg);;WebP (*.webp);;TIFF (*.tif);;BMP (*.bmp);;"
+            "GIF (*.gif);;Icon (*.ico)")
         if not name:
             return
         target, quality = Path(name), 92
@@ -411,12 +536,20 @@ class ImageEditorPage(QWidget):
                 self, "Replace original?", "This overwrites the source picture. Continue?") \
                 != QMessageBox.StandardButton.Yes:
             return
-        if target.suffix.lower() != ".png":
+        limit = 0
+        if target.suffix.lower() in (".jpg", ".jpeg", ".webp"):
+            limit, ok = QInputDialog.getInt(self, "Compress", "Maximum size in KB (0 = choose quality)", 0, 0, 100000)
+            if not ok:
+                return
+        if target.suffix.lower() in (".jpg", ".jpeg", ".webp") and not limit:
             quality, ok = QInputDialog.getInt(self, "Quality", "1 (smallest) to 100 (best)", 92, 1, 100)
             if not ok:
                 return
         try:
-            ops.export(ops.render(document.source, document.state), target, document.keep, quality)
+            image = ops.render(document.source, document.state)
+            if limit:
+                quality = ops.quality_for(image, target.suffix, document.keep, limit)
+            ops.export(image, target, document.keep, quality)
         except Exception as exc:
             QMessageBox.warning(self, "Export failed", str(exc))
             return

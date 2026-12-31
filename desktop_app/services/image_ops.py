@@ -1,14 +1,23 @@
 """Non-destructive image edits: a small state applied to an untouched original."""
 from __future__ import annotations
 
+import io
+import json
+import math
 import os
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
 
-SLIDERS = ("brightness", "contrast", "saturation", "exposure", "temperature", "shadows", "highlights")
+SLIDERS = ("brightness", "contrast", "saturation", "exposure", "temperature", "shadows", "highlights",
+           "tint", "hue", "vibrance", "gamma", "black_point", "white_point",
+           "clarity", "denoise", "sharpness", "vignette")
+ONE_SIDED = SLIDERS[SLIDERS.index("black_point"):]  # these run 0..100
+RESAMPLING = ("Lanczos", "Bicubic", "Bilinear", "Nearest")
+FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP",
+           ".tif": "TIFF", ".tiff": "TIFF", ".bmp": "BMP", ".gif": "GIF", ".ico": "ICO"}
 FILTERS = ("None", "Grayscale", "Sepia", "Invert", "Blur", "Sharpen")
 TURNS = {"left": Image.Transpose.ROTATE_90, "right": Image.Transpose.ROTATE_270,
          "flip_h": Image.Transpose.FLIP_LEFT_RIGHT, "flip_v": Image.Transpose.FLIP_TOP_BOTTOM}
@@ -20,10 +29,18 @@ class State:
     size: tuple | None = None  # output resize
     values: tuple = (0,) * len(SLIDERS)
     filter: str = "None"
+    resample: str = "Lanczos"
 
     def turned(self, name: str) -> "State":
         size = self.size[::-1] if self.size and name in ("left", "right") else self.size
         return replace(self, geometry=(*self.geometry, (name,)), size=size)
+
+    def straightened(self, degrees: float) -> "State":
+        return replace(self, geometry=(*self.geometry, ("straighten", degrees)), size=None)
+
+    def canvased(self, width: int, height: int) -> "State":
+        done = (("resize", *self.size),) if self.size else ()
+        return replace(self, geometry=(*self.geometry, *done, ("canvas", width, height)), size=None)
 
     def cropped(self, box: tuple) -> "State":
         return replace(self, geometry=(*self.geometry, ("crop", *box)), size=None)
@@ -40,14 +57,34 @@ def load(path: Path) -> tuple[Image.Image, dict]:
         return image.convert("RGBA" if alpha else "RGB"), keep
 
 
-def _geometry(image: Image.Image, state: State) -> Image.Image:
-    for name, *box in state.geometry:
-        if name != "crop":
-            image = image.transpose(TURNS[name])
-            continue
+def _inner(w: int, h: int, degrees: float) -> tuple:
+    """Largest upright w:h rectangle inside the rotated picture, so no empty corners."""
+    s, c = abs(math.sin(math.radians(degrees))), abs(math.cos(math.radians(degrees)))
+    k = min(w / (w * c + h * s), h / (w * s + h * c))
+    return max(1, int(w * k)), max(1, int(h * k))
+
+
+def _geometry(image: Image.Image, state: State, scale: float) -> Image.Image:
+    for name, *args in state.geometry:
         w, h = image.size
-        x0, y0 = min(round(box[0] * w), w - 1), min(round(box[1] * h), h - 1)
-        image = image.crop((x0, y0, max(x0 + 1, round(box[2] * w)), max(y0 + 1, round(box[3] * h))))
+        if name == "crop":
+            x0, y0 = min(round(args[0] * w), w - 1), min(round(args[1] * h), h - 1)
+            image = image.crop((x0, y0, max(x0 + 1, round(args[2] * w)), max(y0 + 1, round(args[3] * h))))
+        elif name == "straighten":
+            iw, ih = _inner(w, h, args[0])
+            turned = image.rotate(-args[0], Image.Resampling.BICUBIC, expand=True)
+            x, y = (turned.width - iw) // 2, (turned.height - ih) // 2
+            image = turned.crop((x, y, x + iw, y + ih))
+        elif name in ("resize", "canvas"):
+            size = tuple(max(1, round(v * scale)) for v in args)
+            if name == "resize":
+                image = image.resize(size, Image.Resampling[state.resample.upper()])
+            else:
+                canvas = Image.new(image.mode, size, "white" if image.mode == "RGB" else (0, 0, 0, 0))
+                canvas.paste(image, ((size[0] - w) // 2, (size[1] - h) // 2))
+                image = canvas
+        else:
+            image = image.transpose(TURNS[name])
     return image
 
 
@@ -61,6 +98,10 @@ def output_size(size: tuple, state: State) -> tuple:
         elif name == "crop":
             w = max(1, round(box[2] * w) - round(box[0] * w))
             h = max(1, round(box[3] * h) - round(box[1] * h))
+        elif name == "straighten":
+            w, h = _inner(w, h, box[0])
+        elif name in ("resize", "canvas"):
+            w, h = box
     return w, h
 
 
@@ -69,7 +110,8 @@ def _table(values: dict, shift: float) -> list[int]:
     for i in range(256):
         v = i / 255 * 2 ** (values["exposure"] / 100) + values["brightness"] / 200
         v = (v - .5) * (1 + values["contrast"] / 100) + .5
-        v = min(1.0, max(0.0, v))
+        low, high = values["black_point"] / 250, 1 - values["white_point"] / 250
+        v = min(1.0, max(0.0, (v - low) / (high - low))) ** (2 ** (-values["gamma"] / 100))
         v += .006 * v * (1 - v) * (values["shadows"] * (1 - v) + values["highlights"] * v)
         table.append(round(255 * min(1.0, max(0.0, v + shift))))
     return table
@@ -77,17 +119,32 @@ def _table(values: dict, shift: float) -> list[int]:
 
 def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image:
     """``scale`` is preview size / original size, so previews match the export."""
-    image = _geometry(source, state)
+    image = _geometry(source, state, scale)
     if state.size:
         image = image.resize((max(1, round(state.size[0] * scale)),
-                              max(1, round(state.size[1] * scale))), Image.Resampling.LANCZOS)
+                              max(1, round(state.size[1] * scale))), Image.Resampling[state.resample.upper()])
     alpha = image.getchannel("A") if image.mode == "RGBA" else None
     image = image.convert("RGB")
     values = dict(zip(SLIDERS, state.values))
     if any(state.values):
         warm = values["temperature"] / 100 * .15
-        image = image.point(_table(values, warm) + _table(values, 0) + _table(values, -warm))
+        image = image.point(_table(values, warm + values["tint"] / 2000)
+                            + _table(values, -values["tint"] / 1000)
+                            + _table(values, -warm + values["tint"] / 2000))
         image = ImageEnhance.Color(image).enhance(1 + values["saturation"] / 100)
+    if values["hue"]:
+        h, s, v = image.convert("HSV").split()
+        shift = round(values["hue"] * 1.28)
+        image = Image.merge("HSV", (h.point(lambda p: (p + shift) % 256), s, v)).convert("RGB")
+    if values["vibrance"]:  # acts mostly on the muted colours
+        muted = ImageChops.invert(image.convert("HSV").getchannel("S"))
+        image = Image.composite(ImageEnhance.Color(image).enhance(1 + values["vibrance"] / 100), image, muted)
+    if values["denoise"]:
+        image = Image.blend(image, image.filter(ImageFilter.MedianFilter(3)), values["denoise"] / 100)
+    if values["clarity"]:
+        image = image.filter(ImageFilter.UnsharpMask(max(1, 30 * scale), round(values["clarity"] * .8), 0))
+    if values["sharpness"]:
+        image = image.filter(ImageFilter.UnsharpMask(max(.5, 2 * scale), values["sharpness"] * 2, 2))
     if state.filter == "Grayscale":
         image = image.convert("L").convert("RGB")
     elif state.filter == "Sepia":
@@ -98,24 +155,79 @@ def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image
         image = image.filter(ImageFilter.GaussianBlur(4 * scale))
     elif state.filter == "Sharpen":
         image = image.filter(ImageFilter.UnsharpMask(radius=max(.5, 2 * scale), percent=150))
+    if values["vignette"]:
+        strength = values["vignette"] / 100
+        mask = Image.radial_gradient("L").resize(image.size).point(
+            lambda p: round(strength * 230 * (p / 255) ** 2))
+        image = Image.composite(Image.new("RGB", image.size), image, mask)
     if alpha is not None:
         image.putalpha(alpha)
     return image
 
 
-def export(image: Image.Image, target: Path, keep: dict, quality: int = 92) -> None:
-    """Write PNG, JPEG or WebP; a failed write leaves any existing file untouched."""
-    kind = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}.get(target.suffix.lower())
-    if kind is None:
-        raise ValueError("Choose a .png, .jpg or .webp file name.")
-    if kind == "JPEG" and image.mode == "RGBA":  # no transparency in JPEG: use white
+def _prepared(image: Image.Image, kind: str, keep: dict) -> tuple:
+    if kind in ("JPEG", "BMP") and image.mode == "RGBA":  # no transparency: use white
         flat = Image.new("RGB", image.size, "white")
         flat.paste(image, mask=image.getchannel("A"))
         image = flat
+    if kind in ("TIFF", "BMP", "GIF", "ICO"):
+        keep = {k: v for k, v in keep.items() if k != "exif"}
+    return image, keep
+
+
+def quality_for(image: Image.Image, suffix: str, keep: dict, max_kb: int) -> int:
+    """Highest JPEG/WebP quality that fits in ``max_kb``."""
+    kind = FORMATS[suffix.lower()]
+    image, keep = _prepared(image, kind, keep)
+    low, high, best = 1, 100, 0
+    while low <= high:
+        middle, buffer = (low + high) // 2, io.BytesIO()
+        image.save(buffer, kind, quality=middle, **keep)
+        if buffer.tell() <= max_kb * 1024:
+            best, low = middle, middle + 1
+        else:
+            high = middle - 1
+    if not best:
+        raise ValueError(f"Cannot fit in {max_kb} KB. Resize the picture first.")
+    return best
+
+
+def export(image: Image.Image, target: Path, keep: dict, quality: int = 92) -> None:
+    """Write any of FORMATS; a failed write leaves any existing file untouched."""
+    kind = FORMATS.get(target.suffix.lower())
+    if kind is None:
+        raise ValueError("Unsupported format. Use " + ", ".join(FORMATS))
+    image, keep = _prepared(image, kind, keep)
+    if kind == "ICO":
+        image = image.copy()
+        image.thumbnail((256, 256))
     handle, temp = tempfile.mkstemp(dir=target.parent, suffix=target.suffix)
     os.close(handle)
     try:
-        image.save(temp, kind, quality=quality, **keep)
+        image.save(temp, kind, quality=quality, optimize=True, **keep)
         os.replace(temp, target)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+def free_name(folder: Path, stem: str, suffix: str) -> Path:
+    target, n = folder / f"{stem}{suffix}", 2
+    while target.exists():
+        target, n = folder / f"{stem}-{n}{suffix}", n + 1
+    return target
+
+
+def save_project(path: Path, source: Path, state: State) -> None:
+    data = {"version": 1, "source": str(source), "state": asdict(state)}
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def load_project(path: Path) -> tuple[Path, State]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    s = data["state"]
+    values = tuple(s["values"])
+    return Path(data["source"]), State(
+        tuple(tuple(g) for g in s["geometry"]), tuple(s["size"]) if s["size"] else None,
+        values + (0,) * (len(SLIDERS) - len(values)), s["filter"], s["resample"])
