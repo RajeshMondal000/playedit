@@ -99,6 +99,7 @@ class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin,
     def shutdown(self) -> None:
         self.autosave()
         self._autosave.stop()
+        self.track_view.stop()
         self.cancel()
         self.ingest.shutdown()
         if self.controller is not None:

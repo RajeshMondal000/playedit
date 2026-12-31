@@ -3,58 +3,102 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QEvent, QPointF, QProcess, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QMenu, QToolTip, QWidget)
 
+from desktop_app.runtime import find_tool
 from desktop_app.services import tracks
 
 ROWS = ("V3", "V2", "V1", "A1", "A2", "A3")
 LABEL, RULER, ROW, EDGE, SNAP = 34, 16, 22, 6, 8
+PROPERTIES = {"x": "Left to right %", "y": "Top to bottom %", "scale": "Width % of the video",
+              "opacity": "Opacity %", "volume": "Volume %"}
+WAVE_WIDTH = 2000
 FILL = {"video": "#2f7fbf", "image": "#8a5fc4", "audio": "#2f9e6f"}
 
 
-class ItemDialog(QDialog):
-    """Exact values for one item, each name above its box."""
+def properties(item: dict) -> list[str]:
+    """What can be set, and animated, on this item."""
+    names = [] if item["kind"] == "audio" else ["x", "y", "scale", "opacity"]
+    return names + (["volume"] if item["kind"] != "image" and item["audio"] else [])
 
-    def __init__(self, item: dict, parent: QWidget) -> None:
+
+class _Form(QDialog):
+    """Number boxes with each name above its box."""
+
+    def __init__(self, title: str, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setWindowTitle(Path(item["path"]).name)
+        self.setWindowTitle(title)
         self.setMinimumWidth(300)
-        form = QFormLayout(self)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
-        rows = [("start", "Starts at (s)"), ("length", "Length (s)")]
-        if item["kind"] != "image":
-            rows.insert(1, ("in", "Start inside the file (s)"))
-        if item["kind"] != "audio":
-            rows += [("x", "Left to right %"), ("y", "Top to bottom %"),
-                     ("scale", "Width % of the video"), ("opacity", "Opacity %")]
-        if item["kind"] != "image" and item["audio"]:
-            rows.append(("volume", "Volume %"))
-        rows.append(("fade", "Fade in and out (s)"))
-        self.boxes = {}
-        for key, label in rows:
-            box = self.boxes[key] = QDoubleSpinBox()
-            box.setRange(*tracks.NUMBERS[key][1:])
-            box.setValue(item[key])
-            form.addRow(label, box)
-        self.muted = QCheckBox("Mute this item")
-        self.muted.setChecked(item["muted"])
-        if item["kind"] != "image" and item["audio"]:
-            form.addRow(self.muted)
+        self.form = QFormLayout(self)
+        self.form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        self.boxes: dict[str, QDoubleSpinBox] = {}
+
+    def number(self, key: str, label: str, value: float, low: float, high: float) -> None:
+        box = self.boxes[key] = QDoubleSpinBox()
+        box.setRange(low, high)
+        box.setDecimals(3 if key == "speed" else 2)
+        box.setValue(value)
+        self.form.addRow(label, box)
+
+    def finish(self) -> None:
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok
                                    | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        self.form.addRow(buttons)
+
+
+class KeyDialog(_Form):
+    """The values of one keyframe."""
+
+    def __init__(self, item: dict, at: float, parent: QWidget) -> None:
+        super().__init__("Keyframe", parent)
+        self.number("t", "Time from the item's start (s)", at, 0.0, item["length"])
+        for name in properties(item):
+            self.number(name, PROPERTIES[name], tracks.value_at(item, name, at),
+                        *tracks.NUMBERS[name][1:])
+        self.finish()
+
+    def values(self) -> dict:
+        return {k: b.value() for k, b in self.boxes.items()}
+
+
+class ItemDialog(_Form):
+    """Exact values for one item."""
+
+    def __init__(self, item: dict, parent: QWidget) -> None:
+        super().__init__(Path(item["path"]).name, parent)
+        rows = [("start", "Starts at (s)"), ("length", "Length (s)")]
+        if item["kind"] != "image":
+            rows += [("in", "Start inside the file (s)"), ("speed", "Speed (×)")]
+        if not item["keys"]:  # keyframed values are edited on the keyframes
+            rows += [(name, PROPERTIES[name]) for name in properties(item)]
+        rows.append(("fade", "Fade in and out (s)"))
+        for key, label in rows:
+            self.number(key, label, item[key], *tracks.NUMBERS[key][1:])
+        self.ease = QCheckBox("Smooth motion between keyframes")
+        self.ease.setChecked(item["ease"])
+        if item["keys"]:
+            self.form.addRow(self.ease)
+        self.muted = QCheckBox("Mute this item")
+        self.muted.setChecked(item["muted"])
+        if "volume" in properties(item):
+            self.form.addRow(self.muted)
+        self.finish()
 
     def values(self, item: dict) -> dict:
-        new = {**item, **{k: b.value() for k, b in self.boxes.items()}}
-        new["muted"] = self.muted.isChecked()
-        if item["kind"] != "image" and item["duration"]:  # stay inside the source file
-            new["in"] = min(new["in"], max(0.0, item["duration"] - tracks.MIN_LENGTH))
-            new["length"] = min(new["length"], item["duration"] - new["in"])
+        new = {**item, **{k: b.value() for k, b in self.boxes.items() if k != "speed"}}
+        new.update(muted=self.muted.isChecked(), ease=self.ease.isChecked())
+        if item["kind"] != "image":
+            speed = self.boxes["speed"].value()
+            if abs(speed - item["speed"]) > 0.001:
+                new = tracks.retime(new, speed)
+            if item["duration"]:  # stay inside the source file
+                new["in"] = min(new["in"], max(0.0, item["duration"] - tracks.MIN_LENGTH))
+                new["length"] = min(new["length"], (item["duration"] - new["in"]) / new["speed"])
         return new
 
 
@@ -66,6 +110,9 @@ class TrackView(QWidget):
         self._drag = None  # (what, mouse time, item as it was)
         self._moved = False
         self._zoom, self._offset = 1.0, 0.0
+        self._waves: dict[str, QPixmap | None] = {}  # waveform picture per source file
+        self._wave_queue: list[str] = []
+        self._wave: QProcess | None = None
         self.setFixedHeight(RULER + ROW * len(ROWS) + 2)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -92,6 +139,62 @@ class TrackView(QWidget):
         row = ROWS.index(item["track"])
         return QRectF(self._x(item["start"]), RULER + row * ROW + 2,
                       item["length"] * self._scale(), ROW - 3)
+
+    def _diamonds(self, item: dict) -> list[tuple[int, QPointF]]:
+        rect = self._rect(item)
+        return [(n, QPointF(self._x(item["start"] + k["t"]), rect.bottom() - 5))
+                for n, k in enumerate(item["keys"]) if -0.001 <= k["t"] <= item["length"] + 0.001]
+
+    def _key_at(self, item: dict, point) -> int | None:
+        return next((n for n, centre in self._diamonds(item)
+                     if abs(point.x() - centre.x()) <= 5 and abs(point.y() - centre.y()) <= 6), None)
+
+    # --- waveforms ---
+    def _waveform(self, p, path: str, rect: QRectF, start: float, span: float,
+                  duration: float) -> None:
+        if path not in self._waves:
+            self._waves[path] = None
+            self._wave_queue.append(path)
+            self._next_wave()
+        picture = self._waves[path]
+        if picture is not None and duration > 0:
+            p.setOpacity(0.45)
+            p.drawPixmap(rect, picture, QRectF(start / duration * picture.width(), 0,
+                                               span / duration * picture.width(),
+                                               picture.height()))
+            p.setOpacity(1.0)
+
+    def _next_wave(self) -> None:
+        ffmpeg = find_tool("ffmpeg")
+        if not ffmpeg or self._wave is not None or not self._wave_queue:
+            return
+        path = self._wave_queue.pop(0)
+        process = self._wave = QProcess(self)
+
+        def done(*_):
+            picture = QPixmap()
+            if picture.loadFromData(process.readAllStandardOutput()):
+                self._waves[path] = picture
+            self._wave = None
+            process.deleteLater()
+            self.update()
+            self._next_wave()
+
+        process.finished.connect(done)
+        process.errorOccurred.connect(
+            lambda error: done() if error == QProcess.ProcessError.FailedToStart else None)
+        process.start(ffmpeg, [
+            "-v", "error", "-i", path, "-filter_complex",
+            f"[0:a:0]aformat=channel_layouts=mono,showwavespic=s={WAVE_WIDTH}x40:colors=white",
+            "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
+
+    def stop(self) -> None:
+        self._wave_queue.clear()
+        if self._wave is not None:
+            self._wave.finished.disconnect()
+            self._wave.kill()
+            self._wave.waitForFinished(1000)
+            self._wave = None
 
     def _hit(self, point) -> tuple[dict | None, str]:
         for item in reversed(self.page.layers):
@@ -128,16 +231,27 @@ class TrackView(QWidget):
             p.setPen(ink)
             p.drawText(int(self._x(t)) + 3, RULER - 4, f"{int(t // 60)}:{int(t % 60):02d}")
             t += step
-        for start, length, name, muted in self.page.main_blocks():
+        for start, length, name, muted, source in self.page.main_blocks():
             for row, text, fill in ((2, name, "#2f7fbf"), (3, "muted" if muted else "audio",
                                                            "#2f9e6f")):
                 rect = QRectF(self._x(start), RULER + row * ROW + 2,
                               length * self._scale(), ROW - 3)
                 self._block(p, rect, text, "#777777" if row == 3 and muted else fill, False)
+                if row == 3 and not muted and source:
+                    self._waveform(p, source[0], rect, *source[1:])
         for item in self.page.layers:
             name = Path(item["path"]).name + (" (muted)" if item["muted"] else "")
             fill = "#777777" if item["muted"] and item["kind"] == "audio" else FILL[item["kind"]]
-            self._block(p, self._rect(item), name, fill, item is self.selected)
+            rect = self._rect(item)
+            self._block(p, rect, name, fill, item is self.selected)
+            if item["kind"] == "audio":
+                self._waveform(p, item["path"], rect, item["in"],
+                               item["length"] * item["speed"], item["duration"])
+            p.setPen(QPen(QColor("#7a4a00"), 1))
+            p.setBrush(QColor("#ffd257"))
+            for _, c in self._diamonds(item):
+                p.drawPolygon(QPolygonF([c + QPointF(0, -4), c + QPointF(4, 0),
+                                         c + QPointF(0, 4), c + QPointF(-4, 0)]))
         x = int(self._x(self.page.output_position()))
         p.setPen(QPen(QColor("#f07816"), 2))
         p.drawLine(x, 0, x, self.height())
@@ -159,6 +273,9 @@ class TrackView(QWidget):
         self.selected = item
         if event.button() == Qt.MouseButton.LeftButton:
             if item:
+                key = self._key_at(item, point)
+                if key is not None:
+                    what = key  # an int: dragging this keyframe
                 self._drag, self._moved = (what, self._time(point.x()), dict(item)), False
             elif point.x() >= LABEL:
                 self.page.seek_output(self._time(point.x()))
@@ -186,12 +303,19 @@ class TrackView(QWidget):
         item, delta = self.selected, self._time(point.x()) - grabbed
         if not self._moved:
             if abs(delta) * self._scale() < 3 and what == "move" \
-                    and self._row(point.y()) == old["track"]:
+                    and (isinstance(what, int) or self._row(point.y()) == old["track"]):
                 return
             self._moved = True
             self.page.remember_layers()
         limit = old["duration"] if old["kind"] != "image" else 0
-        if what == "move":
+        speed = old["speed"]
+        if isinstance(what, int):
+            keys = old["keys"]
+            low = keys[what - 1]["t"] + 0.05 if what else 0.0
+            high = keys[what + 1]["t"] - 0.05 if what + 1 < len(keys) else old["length"]
+            at = max(low, min(high, keys[what]["t"] + delta))
+            item["keys"] = [{**k, "t": at} if n == what else k for n, k in enumerate(keys)]
+        elif what == "move":
             start = max(0.0, old["start"] + delta)
             snapped = self._snap(start, item)
             if snapped == start:  # else try the right edge
@@ -204,15 +328,17 @@ class TrackView(QWidget):
         elif what == "left":
             end = old["start"] + old["length"]
             start = self._snap(old["start"] + delta, item)
-            lowest = max(0.0, old["start"] - old["in"]) if limit else 0.0
+            lowest = max(0.0, old["start"] - old["in"] / speed) if limit else 0.0
             item["start"] = min(end - tracks.MIN_LENGTH, max(lowest, start))
             item["length"] = end - item["start"]
+            moved = item["start"] - old["start"]
+            item["keys"] = tracks.shift_keys(old["keys"], -moved)
             if limit:
-                item["in"] = old["in"] + item["start"] - old["start"]
+                item["in"] = old["in"] + moved * speed
         else:
             end = self._snap(old["start"] + old["length"] + delta, item)
             length = max(tracks.MIN_LENGTH, end - old["start"])
-            item["length"] = min(length, limit - old["in"]) if limit else length
+            item["length"] = min(length, (limit - old["in"]) / speed) if limit else length
         QToolTip.showText(event.globalPosition().toPoint(),
                           f"{item['start']:.2f}s, {item['length']:.2f}s long", self)
         self.update()
@@ -227,7 +353,11 @@ class TrackView(QWidget):
         item, _ = self._hit(event.position())
         if item:
             self._drag = None
-            self.page.edit_layer(item)
+            key = self._key_at(item, event.position())
+            if key is None:
+                self.page.edit_layer(item)
+            else:
+                self.page.edit_key(item, key)
 
     def contextMenuEvent(self, event) -> None:  # noqa: N802
         item, _ = self._hit(event.pos())
@@ -236,6 +366,21 @@ class TrackView(QWidget):
         self.selected, self._drag = item, None
         menu = QMenu(self)
         menu.addAction("Properties…").triggered.connect(lambda *_: self.page.edit_layer(item))
+        key = self._key_at(item, QPointF(event.pos()))
+        if key is not None:
+            menu.addAction("Edit keyframe…").triggered.connect(
+                lambda *_: self.page.edit_key(item, key))
+            menu.addAction("Delete keyframe").triggered.connect(
+                lambda *_: self.page.delete_key(item, key))
+        if properties(item):
+            menu.addAction("Add keyframe at the playhead…").triggered.connect(
+                lambda *_: self.page.add_keyframe(item))
+        if item["keys"]:
+            menu.addAction("Remove all keyframes").triggered.connect(
+                lambda *_: self.page.delete_key(item, None))
+        if item["kind"] == "video" and item["audio"] and not item["muted"]:
+            menu.addAction("Detach audio").triggered.connect(
+                lambda *_: self.page.detach_item(item))
         menu.addAction("Split at the playhead").triggered.connect(
             lambda *_: self.page.split_layer(item))
         menu.addAction("Duplicate").triggered.connect(lambda *_: self.page.duplicate_layer(item))

@@ -382,6 +382,18 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             video_label = f"x{i}"
         filters.append(f"[{video_label}]null[vc]")
         for t in range(joined):
+            if music or layered:  # acrossfade followed by amix can hang FFmpeg
+                for i, length in enumerate(lengths):
+                    offset = sum(lengths[:i]) - i * overlap
+                    steps = [f"afade=t=in:d={overlap}"] if i else []
+                    if i < len(parts) - 1:
+                        steps.append(f"afade=t=out:st={length - overlap:.3f}:d={overlap}")
+                    if i:
+                        steps.append(f"adelay={round(offset * 1000)}:all=1")
+                    filters.append(f"[a{i}_{t}]{','.join(steps)}[f{i}_{t}]")
+                faded = "".join(f"[f{i}_{t}]" for i in range(len(parts)))
+                filters.append(f"{faded}amix=inputs={len(parts)}:duration=longest:normalize=0[ac{t}]")
+                continue
             label = f"a0_{t}"
             for i in range(1, len(parts)):
                 filters.append(f"[{label}][a{i}_{t}]acrossfade=d={overlap}[x{i}_{t}]")

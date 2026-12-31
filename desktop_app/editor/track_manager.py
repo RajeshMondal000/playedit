@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from desktop_app.services import tracks
 from desktop_app.services.export import probe, probe_audio
-from desktop_app.widgets.track_view import ItemDialog, TrackView
+from desktop_app.widgets.track_view import ItemDialog, KeyDialog, TrackView, properties
 
 PREVIEW_PREFIX = "playedit_preview_"
 
@@ -30,6 +30,8 @@ class TracksMixin:
                 ("+ Video / image", self.add_video_layer, "Put a video or picture over the video"),
                 ("+ Audio", self.add_audio_layer, "Add music, voice or effects"),
                 ("Detach audio", self.detach_audio, "Move the video's own sound to an audio track"),
+                ("◆ Keyframe", self.add_keyframe,
+                 "Set the selected item's position, size, opacity or volume at the playhead"),
                 ("Undo", self.undo_layers, "Undo the last track change"),
                 ("Render preview", self.render_preview, "Make a quick low-quality copy to watch")):
             button = QPushButton(text)
@@ -49,18 +51,22 @@ class TracksMixin:
     # --- the main track (what the cut/keep editor produces) ---
     def _parts(self) -> list[tuple]:
         """(output start, output length, clip, source start, source speed, audio setting)."""
+        overall = self.edits["speed"]
+        overlap = self.edits["transition_s"] if self.edits["transition"] else 0
         result, cursor = [], 0.0
         for clip in self.clips:
             for a, b, speed, *own in clip.pieces():
-                length = (b - a) / speed / self.edits["speed"]
-                result.append((cursor, length, clip, a, speed, own[0] if own else False))
-                cursor += length
-        overlap = self.edits["transition_s"] if self.edits["transition"] else 0
-        return [(start - n * overlap, *rest) for n, (start, *rest) in enumerate(result)]
+                seconds = (b - a) / speed
+                result.append((cursor / overall, seconds / overall, clip, a, speed,
+                               own[0] if own else False))
+                cursor += seconds - overlap  # the next section starts inside this one
+        return result
 
     def main_blocks(self) -> list[tuple]:
-        return [(start, length, Path(clip.info.path).name, own is True)
-                for start, length, clip, _, _, own in self._parts()]
+        return [(start, length, Path(clip.info.path).name, own is True,
+                 (str(clip.info.path), a, length * speed * self.edits["speed"], clip.info.duration)
+                 if clip.info.has_audio else None)
+                for start, length, clip, a, speed, own in self._parts()]
 
     def output_length(self) -> float:
         parts = self._parts()
@@ -152,29 +158,83 @@ class TracksMixin:
                         "Audio (*.mp3 *.m4a *.aac *.wav *.flac *.ogg *.opus *.wma)", True)
 
     def detach_audio(self) -> None:
-        parts = self._parts()
-        if self.edits["speed"] != 1 or self.edits["transition"] or self.edits["reverse"] \
-                or any(speed != 1 for *_, speed, _ in parts):
-            QMessageBox.information(self, "Detach audio", "Set speed to 1× and turn off "
-                                    "transitions and reverse first, so the sound stays in step.")
+        """Turn the main video's sound into audio items that can be edited on their own."""
+        if self.edits["reverse"]:
+            QMessageBox.information(self, "Detach audio", "Turn off reverse first.")
             return
-        found = [p for p in parts if p[2].info.has_audio and p[5] is not True]
+        parts = self._parts()
+        found = [(n, p) for n, p in enumerate(parts) if p[2].info.has_audio and p[5] is not True]
         if not found:
             QMessageBox.information(self, "Detach audio", "There is no sound left to detach.")
             return
-        clips = {id(p[2]): p[2] for p in found}.values()
+        clips = {id(p[2]): p[2] for _, p in found}.values()
         self.remember_layers([(c, list(c.fitted_muted())) for c in clips])
-        for start, length, clip, a, _, own in found:
+        overall = self.edits["speed"]
+        overlap = self.edits["transition_s"] / overall if self.edits["transition"] else 0
+        for n, (start, length, clip, a, speed, own) in found:
             track = self._free_track(tracks.AUDIO_TRACKS, start + 0.001, length - 0.002)
             item = tracks.new_item(track, clip.info.path, "audio", start, clip.info.duration, True)
-            item.update({"in": a, "length": length})
+            level = own if not isinstance(own, (bool, str)) else 100
+            item.update({"in": a, "length": length, "speed": speed * overall,
+                         "volume": min(400.0, level * self.edits["volume"] / 100)})
             if own == "fade":
                 item["fade"] = min(1.0, length / 2)
-            elif own:
-                item["volume"] = float(own)
+            if overlap:  # crossfade with the neighbours, as the transition does
+                full = item["volume"]
+                ends = []
+                if n:
+                    ends += [(0.0, 0.0), (overlap, full)]
+                if n + 1 < len(parts):
+                    ends += [(length - overlap, full), (length, 0.0)]
+                for at, volume in ends:
+                    item["keys"] = tracks.set_key(item, at, {"volume": volume})
             self.layers.append(item)
         for clip in clips:
             clip.muted[:] = [True] * len(clip.fitted_muted())
+        self._layers_changed()
+
+    def detach_item(self, item: dict) -> None:
+        """The same for a video on V2 or V3."""
+        track = self._free_track(tracks.AUDIO_TRACKS, item["start"], item["length"])
+        self._replace_layer(item, [{**item, "muted": True},
+                                   {**item, "kind": "audio", "track": track, "muted": False}])
+
+    # --- keyframes ---
+    def add_keyframe(self, item: dict | None = None) -> None:
+        item = item or self.track_view.selected
+        if item is None or not properties(item):
+            QMessageBox.information(self, "Keyframe", "Click an item on V2, V3, A2 or A3 first.")
+            return
+        at = self.output_position() - item["start"]
+        if not -0.001 <= at <= item["length"] + 0.001:
+            QMessageBox.information(self, "Keyframe", "Put the playhead over the selected item. "
+                                    "Click the track timeline to move it.")
+            return
+        self._key_dialog(item, max(0.0, min(item["length"], at)), None)
+
+    def edit_key(self, item: dict, index: int) -> None:
+        self._key_dialog(item, item["keys"][index]["t"], index)
+
+    def _key_dialog(self, item: dict, at: float, replaced: int | None) -> None:
+        dialog = KeyDialog(item, at, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            values = dialog.values()
+            self.remember_layers()
+            if replaced is not None:
+                item["keys"] = [k for n, k in enumerate(item["keys"]) if n != replaced]
+            item["keys"] = tracks.set_key(item, values.pop("t"), values)
+            self.track_view.selected = item
+            self._layers_changed()
+        dialog.deleteLater()
+
+    def delete_key(self, item: dict, index: int | None) -> None:
+        """Remove one keyframe, or all of them when index is None."""
+        self.remember_layers()
+        kept = [] if index is None else [k for n, k in enumerate(item["keys"]) if n != index]
+        if not kept and item["keys"]:  # stay as the picture looked
+            item.update({n: item["keys"][0 if index is None else index][n]
+                         for n in tracks.ANIMATED})
+        item["keys"] = kept
         self._layers_changed()
 
     def edit_layer(self, item: dict) -> None:
