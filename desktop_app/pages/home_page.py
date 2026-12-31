@@ -8,7 +8,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtCore import QPointF
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QImageReader, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS, IMAGE_PATTERNS
@@ -42,7 +42,9 @@ STYLE = """
 #home QLabel#brandPlay {{ color: {green}; }}
 #home QLabel#brandEdit {{ color: {orange}; }}
 #home QLabel#tagline {{ font-size: 16pt; }}
-#home QLabel#title {{ font-size: 14pt; font-weight: 700; }}
+#home QCheckBox, #home QLabel#muted {{ font-size: 11.5pt; }}
+#home QPushButton#play, #home QPushButton#edit, #home QPushButton#music, #home QPushButton#image {{ font-size: 11.5pt; }}
+#home QLabel#title {{ font-size: 21pt; font-weight: 700; }}
 #home QCheckBox {{ font-weight: 700; spacing: 0; }}
 #home QCheckBox {{ spacing: 8px; }}
 #home QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {muted}; border-radius: 3px; }}
@@ -65,6 +67,7 @@ STYLE = """
 #home QPushButton#play {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0f8f6c, stop:1 #1fb58a); }}
 #home QPushButton#edit {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); }}
 #home QToolButton {{ background: {chip}; border: 1px solid {line}; border-radius: 8px; padding: 0; }}
+#home QToolButton#row {{ min-height: 50px; max-height: 50px; }}
 #home QToolButton:hover, #home QToolButton:focus, #home QPushButton:focus {{ border: 2px solid {text}; }}
 """
 
@@ -96,6 +99,7 @@ class DropZone(QLabel):
         self.setAccessibleName(f"Drag and drop {self.words} here or browse")
         self.setMinimumHeight(96)
         self._box = QRectF()
+        self.tagline = ""
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAcceptDrops(True)
 
@@ -109,41 +113,61 @@ class DropZone(QLabel):
         p.setBrush(edge)
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
         chips = 58 if self.objectName() == "edit_zone" else 26  # room kept at the bottom
-        mid, free = self.width() / 2, self.height() - chips
-        icon_room = 36 if free >= 100 else 0
-        top = max(4, (free - 56 - icon_room) / 2)
+        mid = self.width() / 2
+        chips = 80 if self.objectName() == "edit_zone" else 34  # room kept at the bottom
+        free = self.height() - chips
+        font = p.font()
+        font.setPointSizeF(11)
+        p.setFont(font)
+        wrap = Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap
+        said = p.fontMetrics().boundingRect(0, 0, max(50, self.width() - 24), 200, wrap.value
+                                            if hasattr(wrap, "value") else int(wrap), self.tagline).height()
+        tag_room = said + 10 if free >= said + 76 else 0
+        icon_room = 46 if free >= tag_room + 122 else 0
+        top = max(8, (free - tag_room - icon_room - 70) / 2)
+        if tag_room:
+            font.setBold(True)
+            p.setFont(font)
+            p.setPen(QColor(self.colors["text"]))
+            p.drawText(QRectF(12, top, self.width() - 24, said + 4), wrap, self.tagline)
+            font.setBold(False)
+            p.setFont(font)
+        y = top + tag_room
         if icon_room:  # cloud with an upload arrow
+            p.save()
+            p.translate(mid, y)
+            p.scale(1.3, 1.3)
             p.setPen(QPen(accent, 2.2))
             p.setBrush(Qt.BrushStyle.NoBrush)
             cloud = QPainterPath()
-            cloud.moveTo(mid - 9, top + 27)
-            cloud.cubicTo(mid - 24, top + 27, mid - 22, top + 9, mid - 10, top + 11)
-            cloud.cubicTo(mid - 8, top - 3, mid + 12, top - 2, mid + 12, top + 12)
-            cloud.cubicTo(mid + 24, top + 12, mid + 23, top + 27, mid + 10, top + 27)
+            cloud.moveTo(-9, 27)
+            cloud.cubicTo(-24, 27, -22, 9, -10, 11)
+            cloud.cubicTo(-8, -3, 12, -2, 12, 12)
+            cloud.cubicTo(24, 12, 23, 27, 10, 27)
             p.drawPath(cloud)
-            for x, y in ((0, 32), (-6, 22), (6, 22)):
-                p.drawLine(QPointF(mid + x, top + y), QPointF(mid, top + 16))
+            for x, end in ((0, 32), (-6, 22), (6, 22)):
+                p.drawLine(QPointF(x, end), QPointF(0, 16))
+            p.restore()
         p.setPen(muted)
-        p.drawText(QRectF(0, top + icon_room, self.width(), 20), Qt.AlignmentFlag.AlignCenter,
+        p.drawText(QRectF(0, y + icon_room, self.width(), 24), Qt.AlignmentFlag.AlignCenter,
                    f"Drop {self.words} here or")
-        self._box = QRectF(mid - 58, top + icon_room + 24, 116, 30)
+        self._box = QRectF(mid - 74, y + icon_room + 30, 148, 40)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(accent)
-        p.drawRoundedRect(self._box, 7, 7)
-        font = p.font()
+        p.drawRoundedRect(self._box, 9, 9)
         font.setBold(True)
         p.setFont(font)
         p.setPen(QColor("white"))
         p.drawText(self._box, Qt.AlignmentFlag.AlignCenter, "Browse Files")
-        if self.pills and free + 22 > self._box.bottom():
+        if self.pills and free + 30 > self._box.bottom():
             font.setBold(False)
-            font.setPointSize(8)
+            font.setPointSizeF(9.5)
             p.setFont(font)
             p.setPen(muted)
             text = "  •  ".join(self.pills)
             if p.fontMetrics().horizontalAdvance(text) > self.width() - 12:
                 text = " · ".join(self.pills)
-            p.drawText(QRectF(2, self.height() - 24, self.width() - 4, 18), Qt.AlignmentFlag.AlignCenter, text)
+            p.drawText(QRectF(2, self.height() - 30, self.width() - 4, 22), Qt.AlignmentFlag.AlignCenter, text)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if self._box.contains(event.position()):
@@ -166,40 +190,118 @@ class DropZone(QLabel):
             self.dropped.emit(paths)
 
 
-class Tile(QToolButton):
-    """A thumbnail button that grows with its card."""
+def badge_icon(kind: str, accent: str, size: int = 52) -> QPixmap:
+    """A card's symbol, drawn so it does not depend on the installed fonts."""
+    pixmap = QPixmap(size * 2, size * 2)
+    pixmap.setDevicePixelRatio(2)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    p = painter_for(pixmap)
+    p.scale(size / 48, size / 48)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(accent))
+    p.drawRoundedRect(QRectF(0, 0, 48, 48), 12, 12)
+    white = QPen(QColor("white"), 3.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                 Qt.PenJoinStyle.RoundJoin)
+    p.setPen(white)
+    path = QPainterPath()
+    if kind == "play":
+        p.setBrush(QColor("white"))
+        path.moveTo(18, 13)
+        path.lineTo(36, 24)
+        path.lineTo(18, 35)
+        path.closeSubpath()
+    elif kind == "music":
+        p.setBrush(QColor("white"))
+        p.drawEllipse(QPointF(16, 34), 4.5, 3.5)
+        p.drawEllipse(QPointF(33, 31), 4.5, 3.5)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        path.moveTo(20.5, 34)
+        path.lineTo(20.5, 15)
+        path.lineTo(37.5, 11)
+        path.lineTo(37.5, 31)
+    elif kind == "edit":  # scissors
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawEllipse(QPointF(15, 16), 5, 5)
+        p.drawEllipse(QPointF(15, 32), 5, 5)
+        path.moveTo(19, 19)
+        path.lineTo(37, 33)
+        path.moveTo(19, 29)
+        path.lineTo(37, 15)
+    else:  # picture
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(10, 12, 28, 24), 4, 4)
+        p.drawEllipse(QPointF(19, 20), 2, 2)
+        path.moveTo(13, 33)
+        path.lineTo(24, 24)
+        path.lineTo(29, 29)
+        path.lineTo(32, 26)
+        path.lineTo(36, 30)
+    p.drawPath(path)
+    p.end()
+    return pixmap
 
-    def __init__(self) -> None:
+
+class Row(QToolButton):
+    """One recent item: thumbnail, name and details."""
+
+    def __init__(self, kind: str, accent: str, title: str, info: str, colors: dict) -> None:
         super().__init__()
-        self.length = 0.0
-        self.setFixedSize(78, 50)
-        self.setIconSize(QSize(92, 52))
+        self.kind, self.accent, self.title, self.info, self.colors = kind, accent, title, info, colors
+        self.thumb = QIcon()
+        self.setObjectName("row")  # its height comes from STYLE
+        self.setMinimumWidth(150)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def setIcon(self, value: QIcon) -> None:  # noqa: N802
+        self.thumb = value
+        self.update()
+
     def paintEvent(self, event) -> None:  # noqa: N802
-        super().paintEvent(event)
-        if self.property("still"):
-            return
+        super().paintEvent(event)  # the background and hover border
         p = painter_for(self)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 140))
-        p.drawEllipse(QRectF(28, 14, 22, 22))
-        p.setBrush(QColor("white"))
-        arrow = QPainterPath()
-        arrow.moveTo(36, 19)
-        arrow.lineTo(45, 25)
-        arrow.lineTo(36, 31)
-        p.drawPath(arrow)
-        if self.length > 0:
-            minutes, seconds = divmod(int(self.length), 60)
-            box = QRectF(39, 35, 36, 13)
-            p.setBrush(QColor(0, 0, 0, 170))
-            p.drawRoundedRect(box, 3, 3)
-            p.setPen(QColor("white"))
-            font = p.font()
-            font.setPointSize(7)
-            p.setFont(font)
-            p.drawText(box, Qt.AlignmentFlag.AlignCenter, f"{minutes}:{seconds:02}")
+        box = QRectF(5, 5, 72, 42)
+        if self.kind == "music":
+            p.drawPixmap(QPointF(21, 6), badge_icon("music", self.accent, 40))
+        elif not self.thumb.isNull():
+            picture = self.thumb.pixmap(336, 208)
+            ratio = box.width() / box.height()
+            w = min(picture.width(), picture.height() * ratio)
+            source = QRectF((picture.width() - w) / 2, (picture.height() - w / ratio) / 2, w, w / ratio)
+            clip = QPainterPath()
+            clip.addRoundedRect(box, 6, 6)
+            p.save()
+            p.setClipPath(clip)
+            p.drawPixmap(box, picture, source)
+            p.restore()
+        else:
+            p.fillRect(box, QColor(128, 140, 145, 50))
+        width = self.width() - 96
+        font = p.font()
+        font.setPointSizeF(10.5)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor(self.colors["text"]))
+        name = p.fontMetrics().elidedText(self.title, Qt.TextElideMode.ElideMiddle, width)
+        p.drawText(QRectF(88, 4, width, 24), Qt.AlignmentFlag.AlignVCenter, name)
+        font.setPointSizeF(9)
+        font.setBold(False)
+        p.setFont(font)
+        p.setPen(QColor(self.colors["muted"]))
+        p.drawText(QRectF(88, 28, width, 18), Qt.AlignmentFlag.AlignVCenter,
+                   p.fontMetrics().elidedText(self.info, Qt.TextElideMode.ElideRight, width))
+
+
+def details(path: Path, seconds: float) -> str:
+    parts = []
+    if seconds > 0:
+        minutes, rest = divmod(int(seconds), 60)
+        hours, minutes = divmod(minutes, 60)
+        parts.append(f"{hours}:{minutes:02}:{rest:02}" if hours else f"{minutes}:{rest:02}")
+    parts.append(path.suffix[1:].upper())
+    size = path.stat().st_size
+    parts.append(f"{size / 1_048_576:.1f} MB" if size >= 1_048_576 else f"{max(1, size // 1024)} KB")
+    return "  •  ".join(parts)
 
 
 class Card(QFrame):
@@ -220,13 +322,12 @@ class Card(QFrame):
         layout.setContentsMargins(12, 6, 12, 12)
         layout.setSpacing(8)
         head = QHBoxLayout()
-        badge = QLabel(symbol)
-        badge.setFixedSize(30, 30)
-        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(f"background: {accent}; color: white; border-radius: 8px; font-size: 12pt;")
+        badge = QLabel()
+        badge.setPixmap(badge_icon(kind, accent))
+        badge.setFixedSize(52, 52)
         large = QLabel(title)
         large.setObjectName("title")
-        large.setToolTip(text)
+        head.setSpacing(14)
         head.addWidget(badge)
         head.addWidget(large, 1)
         layout.addLayout(head)
@@ -235,6 +336,10 @@ class Card(QFrame):
         layout.addLayout(columns, 1)
 
         self.zone = DropZone(f"{kind}_zone", accent)
+        self.zone.tagline = {"play": "Videos, playlists, subtitles and playback",
+                             "music": "Songs, albums, artists and playlists",
+                             "image": "Crop, adjust, layers and export",
+                             "edit": "Multi-track editing, effects and export"}[kind]
         self.zone.browse.connect(self.browse)
         self.zone.dropped.connect(self.files)
         columns.addWidget(self.zone, 1)
@@ -247,13 +352,14 @@ class Card(QFrame):
             for n, name in enumerate(("Trim", "Merge", "Compress", "Speed", "Effects", "Convert")):
                 chip = QPushButton(name)
                 chip.setObjectName("chip")
-                chip.setStyleSheet("QPushButton#chip { padding: 1px 2px; font-size: 8pt; min-height: 20px; }")
+                chip.setStyleSheet("QPushButton#chip { padding: 2px 4px; font-size: 9.5pt; min-height: 28px; }")
                 chip.clicked.connect(lambda *_, t=name: self.tool.emit(t))
                 chips.addWidget(chip, n // 3, n % 3)
-            self.zone.setMinimumHeight(130)
+            self.zone.setMinimumHeight(150)
 
         side = QVBoxLayout()
         columns.addLayout(side, 1)
+        side.setSpacing(8)
         noun = {"music": "Music", "image": "Pictures"}.get(kind, "Videos")
         self.toggle = QCheckBox(f"Recent {noun}")
         self.toggle.setToolTip(f"Show or hide recent {noun.lower()}")
@@ -262,7 +368,7 @@ class Card(QFrame):
         self.tiles = QGridLayout(self.strip)
         self.tiles.setContentsMargins(0, 0, 0, 0)
         self.tiles.setSpacing(5)
-        self.tiles.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.tiles.setAlignment(Qt.AlignmentFlag.AlignTop)
         side.addWidget(self.toggle)
         side.addWidget(self.strip)
         side.addStretch(1)
@@ -275,7 +381,7 @@ class Card(QFrame):
             self.recent_button = QPushButton("▾")
             self.recent_button.setObjectName("chip")
             self.recent_button.setToolTip("Recent projects and exports, batch convert, file information")
-            self.recent_button.setMinimumHeight(36)
+            self.recent_button.setMinimumHeight(44)
             actions.addWidget(self.recent_button)
         side.addLayout(actions)
 
@@ -319,7 +425,7 @@ class Card(QFrame):
         band.setAlpha(55)
         p.save()
         p.setClipPath(shape)
-        p.fillRect(QRectF(0, 0, self.width(), 42), band)
+        p.fillRect(QRectF(0, 0, self.width(), 68), band)
         p.restore()
         edge.setAlpha(210)
         p.setPen(QPen(edge, 1.4))
@@ -358,7 +464,7 @@ class HomePage(QWidget):
         self._render_timer.timeout.connect(self._render)
         self._preferences: Preferences | None = None
         self.image_recents: Path | None = None
-        self._rows = 2
+        self._rows = 3
         self._library: Library | None = None
         self._thumbs: dict[Path, QIcon] = {}
         self._queue: list[Path] = []
@@ -412,7 +518,7 @@ class HomePage(QWidget):
         body.addSpacing(0)  # sized in resizeEvent
         body.addWidget(brand)
         body.addWidget(tagline)
-        body.addSpacing(14)
+        body.addSpacing(8)
 
         videos = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXT))
         self.player_card = Card("play", "▶", GREEN, "Video Player",
@@ -440,7 +546,7 @@ class HomePage(QWidget):
             cards.setColumnStretch(n, 1)
             cards.setRowStretch(n, 1)
         body.addLayout(cards, 1)
-        body.addSpacing(14)
+        body.addSpacing(8)
         tip = QLabel("💡 Tip: Drag && drop videos, music, pictures or projects here   •   "
                      "Local processing · 100% secure on this computer".replace("&&", "&"))
         tip.setObjectName("tip")
@@ -466,7 +572,7 @@ class HomePage(QWidget):
             if spacer is not None:
                 spacer.changeSize(0, drop)
             body.invalidate()
-        self._body[1].setVisible(self.height() >= 880)
+        self._body[1].setVisible(self.height() >= 1150)  # the lists need the room
         self._logo.setVisible(self.height() >= 660)
         self._compact()
         if self.backdrop.isNull():
@@ -476,10 +582,10 @@ class HomePage(QWidget):
 
     def _compact(self) -> None:
         """Short windows show one row of recents, very short ones none."""
-        rows = 2 if self.height() >= 740 else 1
+        rows = 3 if self.height() >= 900 else 2 if self.height() >= 790 else 1
         for card in self.cards:
-            card.toggle.setVisible(self.height() >= 600)
-            card.strip.setVisible(card.toggle.isChecked() and self.height() >= 600)
+            card.toggle.setVisible(self.height() >= 660)
+            card.strip.setVisible(card.toggle.isChecked() and self.height() >= 660)
         if rows != self._rows:
             self._rows = rows
             self.refresh()
@@ -551,6 +657,7 @@ class HomePage(QWidget):
             card.colors = card.zone.colors = self.colors
             card.update()
         self._render()
+        self.refresh()
 
     def _show_recent(self, card: Card, key: str, shown: bool) -> None:
         if self._preferences is None:
@@ -590,40 +697,31 @@ class HomePage(QWidget):
                 kinds = {"music": sounds, "image": stills}.get(card.kind, VIDEO_EXT)
                 if p.suffix.lower() in kinds and p.is_file():
                     unique.setdefault((p.name.casefold(), p.stat().st_size), p)
-                    wanted = self._rows * {"music": 2, "image": 3}.get(card.kind, 2)
-                    if len(unique) == wanted:
+                    if len(unique) == self._rows:
                         break
             found = list(unique.values())
-            columns = {"music": 1, "image": 3}.get(card.kind, 2)
             for n, path in enumerate(found):
-                tile = Tile()
-                tile.length = lengths.get(path, 0)
-                tile.setToolTip(path.name)
-                tile.setAccessibleName(path.name)
-                tile.setProperty("path", str(path))
-                if card.kind == "music":  # a list row with the song's name
-                    tile.deleteLater()
-                    tile = QPushButton()
-                    tile.setObjectName("chip")
-                    tile.setFixedWidth(160)
-                    tile.setText(tile.fontMetrics().elidedText(f"♫  {path.stem}", Qt.TextElideMode.ElideRight, 130))
-                    tile.setStyleSheet("QPushButton#chip { text-align: left; }")
-                    tile.setToolTip(path.name)
-                elif card.kind == "image":
-                    tile.setProperty("still", True)
-                    tile.setFixedSize(52, 50)
-                    tile.setIconSize(QSize(48, 46))
-                    reader = QImageReader(str(path))
+                reader = QImageReader(str(path)) if card.kind == "image" else None
+                info = details(path, lengths.get(path, 0))
+                if reader is not None and reader.size().isValid():
+                    info = f"{reader.size().width()} × {reader.size().height()}  •  {info}"
+                row = Row(card.kind, card.accent, path.stem, info, card.colors)
+                row.setToolTip(path.name)
+                row.setAccessibleName(path.name)
+                row.setProperty("path", str(path))
+                if reader is not None:
                     reader.setAutoTransform(True)
                     if reader.size().isValid():
-                        reader.setScaledSize(reader.size().scaled(96, 92, Qt.AspectRatioMode.KeepAspectRatioByExpanding))
-                    tile.setIcon(QIcon(QPixmap.fromImage(reader.read())))
-                elif path in self._thumbs:
-                    tile.setIcon(self._thumbs[path])
-                else:
-                    self._queue.append(path)
-                tile.clicked.connect(lambda *_, p=str(path), s=signal: s.emit([p]))
-                card.tiles.addWidget(tile, n // columns, n % columns)
+                        reader.setScaledSize(reader.size().scaled(
+                            336, 208, Qt.AspectRatioMode.KeepAspectRatioByExpanding))
+                    row.setIcon(QIcon(QPixmap.fromImage(reader.read())))
+                elif card.kind != "music":
+                    if path in self._thumbs:
+                        row.setIcon(self._thumbs[path])
+                    else:
+                        self._queue.append(path)
+                row.clicked.connect(lambda *_, p=str(path), s=signal: s.emit([p]))
+                card.tiles.addWidget(row, n, 0)
             if not found:
                 empty = QLabel(f"No {card.toggle.text().lower()} yet")
                 empty.setObjectName("muted")
@@ -644,7 +742,7 @@ class HomePage(QWidget):
             process.deleteLater()
             if not image.isNull():
                 self._thumbs[path] = QIcon(image)
-                for tile in self.findChildren(QToolButton):
+                for tile in self.findChildren(Row):
                     if tile.property("path") == str(path):
                         tile.setIcon(self._thumbs[path])
             self._next_thumbnail()
