@@ -235,6 +235,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
                 widget.setStyleSheet(themed(original))
             widget.update()
         self.home_page.apply_theme(theme)
+        if self._mini_music is not None:
+            self._mini_music.apply_theme()
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
             overlay.set_theme(theme)
         self.player_page.refresh_ink()
