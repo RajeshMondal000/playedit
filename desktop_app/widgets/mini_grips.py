@@ -17,20 +17,20 @@ CURSORS = {"l": Qt.CursorShape.SizeHorCursor, "r": Qt.CursorShape.SizeHorCursor,
            "move": Qt.CursorShape.SizeAllCursor}
 
 
-def resized(start: QRect, edges: str, dx: int, dy: int, width: int, height: int) -> QRect:
-    """`start` dragged by (dx, dy) at `edges`, never smaller than width x height."""
+def resized(start: QRect, edges: str, dx: int, dy: int, least: int, shape: float) -> QRect:
+    """`start` dragged by (dx, dy) at `edges`, keeping height = width x `shape`."""
     if edges == "move":
         return start.translated(dx, dy)
-    box = QRect(start)
-    if "l" in edges:
-        box.setLeft(min(start.left() + dx, start.right() - width + 1))
-    if "r" in edges:
-        box.setRight(max(start.right() + dx, start.left() + width - 1))
-    if "t" in edges:
-        box.setTop(min(start.top() + dy, start.bottom() - height + 1))
-    if "b" in edges:
-        box.setBottom(max(start.bottom() + dy, start.top() + height - 1))
-    return box
+    changes = []
+    if "l" in edges or "r" in edges:
+        changes.append(dx if "r" in edges else -dx)
+    if "t" in edges or "b" in edges:
+        changes.append(round((dy if "b" in edges else -dy) / shape))
+    width = max(least, start.width() + max(changes, key=abs))
+    height = round(width * shape)
+    x = start.right() - width + 1 if "l" in edges else start.x()
+    y = start.bottom() - height + 1 if "t" in edges else start.y()
+    return QRect(x, y, width, height)
 
 
 def area(box: QRect, edges: str) -> QRect:
@@ -66,9 +66,10 @@ class _Grip(QWidget):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._start:
             moved = event.globalPosition().toPoint() - self._start[0]
-            least = self.target.minimumSize()
-            self.target.setGeometry(resized(self._start[1], self.edges, moved.x(), moved.y(),
-                                            least.width(), least.height()))
+            start = self._start[1]
+            self.target.setGeometry(resized(
+                start, self.edges, moved.x(), moved.y(), self.target.minimumWidth(),
+                start.height() / start.width()))
 
     def mouseReleaseEvent(self, _) -> None:  # noqa: N802
         self._start = None
@@ -76,7 +77,7 @@ class _Grip(QWidget):
 
 class MiniGrips:
     def __init__(self, window: QWidget) -> None:
-        self.window = window
+        self.window, self.shape = window, 9 / 16
         # The strip first, so that the edges and corners stay above it.
         self.grips = [_Grip(window, e) for e in
                       ("move", "l", "r", "t", "b", "lt", "rt", "lb", "rb")]
@@ -92,7 +93,26 @@ class MiniGrips:
         for grip in self.grips:
             grip.hide()
 
+    def fit_video(self) -> None:
+        """Give the window the exact shape of the video, also when the video changes."""
+        page = self.window.player_page
+        size = page._picture_size()
+        if size is not None and size.width() > 0 and size.height() > 0:
+            self.shape = size.height() / size.width()
+        least = max(384, page.overlay.sizeHint().width())
+        low = round(least * self.shape)
+        if self.window.minimumWidth() != least or self.window.minimumHeight() != low:
+            self.window.setMinimumSize(least, low)
+        box = self.window.geometry()
+        width = max(least, box.width())
+        height = round(width * self.shape)
+        if (width, height) != (box.width(), box.height()):  # the bottom right stays put
+            self.window.setGeometry(box.right() - width + 1, box.bottom() - height + 1,
+                                    width, height)
+
     def sync(self) -> None:
+        if not self.window.isMinimized():
+            self.fit_video()
         box = self.window.geometry()
         popup = QApplication.activePopupWidget() is not None
         for grip in self.grips:
@@ -102,6 +122,4 @@ class MiniGrips:
             grip.setGeometry(area(box, grip.edges))
             if not grip.isVisible():
                 grip.show()
-                grip.raise_()
-            elif self.window.isActiveWindow():
-                grip.raise_()
+            grip.raise_()  # stays above the control bar

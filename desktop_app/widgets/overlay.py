@@ -57,6 +57,7 @@ def add_shadow(widget: QWidget) -> None:
 class ControlsOverlay(QWidget):
     HIDE_AFTER = 2.5  # seconds without mouse movement while playing
     suppressed = False  # the mini player has no top bar
+    _floating = False  # over the always-on-top mini player
 
     def __init__(self, page: QWidget, surface: QWidget, is_playing,
                  top: bool = False, shade: bool = True) -> None:
@@ -104,9 +105,13 @@ class ControlsOverlay(QWidget):
 
     def sync(self) -> None:
         window = self._page.window()
+        floating = bool(window.property("mini"))
+        if floating != self._floating:  # or the topmost video window covers the controls
+            self._floating = floating
+            self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, floating)
         if (self.suppressed or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
                 or window.property("switching")
-                or QApplication.activeWindow() not in (window, self)):
+                or not floating and QApplication.activeWindow() not in (window, self)):
             self.hide()
             return
         video = QRect(self._surface.mapToGlobal(QPoint(0, 0)), self._surface.size())
@@ -137,6 +142,7 @@ class ControlsOverlay(QWidget):
             self.setGeometry(target)
         if not self.isVisible():
             self.show()
+            self.raise_()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)

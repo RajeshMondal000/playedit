@@ -106,7 +106,7 @@ class FrameMixin:
 
     def changeEvent(self, event) -> None:  # noqa: N802
         if event.type() == QEvent.Type.WindowStateChange:
-            edge = 0 if self.isMaximized() or self.isFullScreen() else 4
+            edge = 0 if self.isMaximized() or self.isFullScreen() or self.property("mini") else 4
             self.setContentsMargins(edge, edge, edge, edge)  # room to grab for resizing
         super().changeEvent(event)
 

@@ -286,7 +286,7 @@ class PlayerPage(QWidget):
         self.seek_slider.sliderMoved.connect(self._preview_seek)
         self.seek_slider.sliderReleased.connect(self._finish_seek)
         bar.addWidget(self.seek_slider)
-        controls = QHBoxLayout()
+        controls = self._control_row = QHBoxLayout()
         bar.addLayout(controls)
         # Equal stretch on both sides keeps the transport buttons centred.
         left, middle, right = QHBoxLayout(), QHBoxLayout(), QHBoxLayout()
@@ -353,10 +353,10 @@ class PlayerPage(QWidget):
         self.speed_button.setMenu(speed_menu)
         right.addWidget(self.speed_button)
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
-        self.fullscreen_button = button(right, "fullscreen", self.fullscreen_requested.emit,
-                                        "Fullscreen (F)")
         self.mini_button = button(right, "mini", self.mini_requested.emit,
                                   "Mini player (Ctrl+M)")
+        self.fullscreen_button = button(right, "fullscreen", self.fullscreen_requested.emit,
+                                        "Fullscreen (F)")
 
         for widget in (self.camera_button, self.previous_button, self.back_button,
                        self.play_button, self.forward_button, self.next_button,
@@ -1071,10 +1071,13 @@ class PlayerPage(QWidget):
         self.top_overlay.suppressed = on
         if on:  # only what fits a small window
             self._mini_hidden = [w for w in (
-                self.camera_button, self.speed_button, self.volume_slider, self.file_label,
-                self.status_label) if not w.isHidden()]
+                self.camera_button, self.audio_button, self.subtitle_button,
+                self.playlist_button) if not w.isHidden()]
         for widget in getattr(self, "_mini_hidden", []):
             widget.setVisible(not on)
+        for side in (0, 2):  # no centring space in a narrow window
+            self._control_row.setStretch(side, 0 if on else 1)
+        self.volume_slider.setFixedWidth(56 if on else 90)
         self.stage.fitter.fit()
         self.setFocus()
 
