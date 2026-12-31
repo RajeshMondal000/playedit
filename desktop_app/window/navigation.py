@@ -23,8 +23,8 @@ class NavigationMixin:
                 }.get(self.stack.currentWidget())
 
     def _has_header(self) -> bool:
-        """Only the video tools use the shared header with its menus."""
-        return self.mode in (AppMode.VIDEO_PLAYER, AppMode.VIDEO_EDITOR)
+        """Every tool uses the shared header; Home has its own."""
+        return self.mode is not None
 
     def show_music(self) -> None:
         current = self.player_page.current_file
@@ -89,6 +89,9 @@ class NavigationMixin:
         self.switch_button.setVisible(player)
         for widget in (*self.editor_tools, self.editor_page.usage_button):
             widget.setVisible(editor)
+        for page in (self.music_page, self.image_page):
+            for widget in page.header_buttons:
+                widget.setVisible(self.stack.currentWidget() is page)
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
         self.top.setVisible(self._has_header() and not self.isFullScreen() and not self._mini)

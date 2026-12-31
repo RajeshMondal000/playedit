@@ -225,7 +225,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
                 continue  # controls on top of the video stay dark
             if widget is self.home_page or self.home_page.isAncestorOf(widget):
                 continue  # Home has its own palette
-            if widget is self.editor_page or widget is getattr(self, "top", None):
+            if widget in (self.editor_page, self.music_page, self.image_page,
+                          getattr(self, "top", None)):
                 continue  # styled once, below; a second pass re-polishes the whole subtree
             original = widget.property("darkStyle") or widget.styleSheet()
             if original:
@@ -236,7 +237,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
             overlay.set_theme(theme)
         self.player_page.refresh_ink()
-        self.editor_page.apply_theme(theme)
+        for page in (self.editor_page, self.music_page, self.image_page):
+            page.apply_theme(theme)
         self._style_header(theme)
         self.switch_button.setIcon(icon("scissors"))
         self._style_ambient(theme)

@@ -221,6 +221,10 @@ class MenusMixin:
             widget.setObjectName(name)
             widget.setCursor(Qt.CursorShape.PointingHandCursor)
             line.addWidget(widget)
+        for page in (self.music_page, self.image_page):
+            for widget in page.header_buttons:
+                widget.setCursor(Qt.CursorShape.PointingHandCursor)
+                line.addWidget(widget)
         self.switch_button = make("Edit Video", self._switch_page, "", "accent")
         self.ambient_button = make("Ambient", self.toggle_ambient, "Ambient mode", "ambient")
         self.ambient_button.setCheckable(True)

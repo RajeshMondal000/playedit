@@ -6,25 +6,19 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
-                               QSlider, QStackedWidget, QTabBar, QTreeWidget, QTreeWidgetItem,
+                               QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS
 from desktop_app.services.music import Scanner, audio_files
 from desktop_app.widgets.playlist_panel import format_time
-from desktop_app.widgets.window_frame import WindowButtons
+from desktop_app.widgets.icons import icon
+from desktop_app.widgets.tool_style import button, card, style_tool
 
-TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists", "Queue")
+TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists")
 ROLE = Qt.ItemDataRole.UserRole
-
-
-def _button(row, text: str, action) -> QPushButton:
-    button = QPushButton(text)
-    button.clicked.connect(lambda *_: action())
-    row.addWidget(button)
-    return button
 
 
 class MusicPlayerPage(QWidget):
@@ -40,26 +34,29 @@ class MusicPlayerPage(QWidget):
         self._pending: list = []
         self._shown = None
         self.setAcceptDrops(True)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 4, 6, 12)
-
+        self.header_buttons = [button(None, "＋ Add Folder", self.add_folder, "accent"),
+                               button(None, "Add Files", self.browse, "")]
+        columns = QHBoxLayout(self)
+        columns.setContentsMargins(8, 4, 8, 8)
+        left = QVBoxLayout()
+        columns.addLayout(left, 1)
+        library_card = card()
+        root = QVBoxLayout(library_card)
+        left.addWidget(library_card, 1)
         top = QHBoxLayout()
-        _button(top, "← PlayEdit", self.home_requested.emit)
-        self.tabs = QTabBar()
-        for name in TABS:
-            self.tabs.addTab(name)
-        self.tabs.currentChanged.connect(lambda *_: self.open_group(None))
-        top.addWidget(self.tabs)
+        self.tabs = QButtonGroup(self)
+        for index, name in enumerate(TABS):
+            tab = button(top, name, name="option")
+            tab.setCheckable(True)
+            self.tabs.addButton(tab, index)
+        self.tabs.button(0).setChecked(True)
+        self.tabs.idClicked.connect(lambda *_: self.open_group(None))
         self.search = QLineEdit(placeholderText="Search title, artist, album, genre")
         self.search.textChanged.connect(lambda *_: self.refresh())
         top.addWidget(self.search, 1)
-        _button(top, "Add folder", self.add_folder)
-        _button(top, "Add files", self.browse)
-        top.addWidget(WindowButtons())
         root.addLayout(top)
 
-        self.heading = QPushButton()  # back link from an album, artist or playlist
-        self.heading.clicked.connect(lambda *_: self.open_group(None))
+        self.heading = button(None, "", lambda: self.open_group(None))
         root.addWidget(self.heading, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.views = QStackedWidget()
@@ -67,8 +64,12 @@ class MusicPlayerPage(QWidget):
         self.table.setHeaderLabels(["#", "Title", "Artist", "Album", "Genre", "Time"])
         self.table.setRootIsDecorated(False)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        for column, width in enumerate((50, 320, 220, 240, 120)):
+        header = self.table.header()
+        header.setStretchLastSection(False)
+        for column, width in ((0, 50), (4, 110), (5, 90)):
             self.table.setColumnWidth(column, width)
+        for column in (1, 2, 3):
+            header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         self.table.itemActivated.connect(self._play_row)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
@@ -84,44 +85,75 @@ class MusicPlayerPage(QWidget):
         self.queue.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.queue.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._reordered))
         self.queue.itemActivated.connect(lambda item: self._start(self.queue.row(item)))
-        for view in (self.table, self.grid, self.queue):
+        for view in (self.table, self.grid):
             self.views.addWidget(view)
         root.addWidget(self.views, 1)
         self.status = QLabel()
         root.addWidget(self.status)
 
-        bar = QHBoxLayout()  # Now Playing
+        side = card()  # the queue, placed like the Video Player's playlist
+        side.setFixedWidth(340)
+        panel = QVBoxLayout(side)
+        head = QHBoxLayout()
+        button(head, "＋ Add", self.browse)
+        self.queue_title = QLabel("Queue · 0", alignment=Qt.AlignmentFlag.AlignCenter)
+        self.queue_title.setStyleSheet("font-size:13pt; font-weight:700;")
+        head.addWidget(self.queue_title, 1)
+        button(head, "Clear", lambda: (player._clear_playlist(), self._fill_queue()))
+        panel.addLayout(head)
+        panel.addWidget(self.queue, 1)
+        columns.addWidget(side)
+
+        transport = card()  # Now Playing
+        stack = QVBoxLayout(transport)
+        seek_row = QHBoxLayout()
+        self.position = QLabel("00:00:00")
+        self.seek = QSlider(Qt.Orientation.Horizontal)
+        self.seek.setRange(0, 1000)
+        self.seek.sliderReleased.connect(self._seek)
+        self.length = QLabel("00:00:00")
+        seek_row.addWidget(self.position)
+        seek_row.addWidget(self.seek, 1)
+        seek_row.addWidget(self.length)
+        stack.addLayout(seek_row)
+        bar = QHBoxLayout()
         self.art = QLabel("♫", alignment=Qt.AlignmentFlag.AlignCenter)
-        self.art.setFixedSize(72, 72)
+        self.art.setFixedSize(56, 56)
         bar.addWidget(self.art)
         self.now = QLabel("Nothing playing")
         self.now.setTextFormat(Qt.TextFormat.PlainText)
         self.now.setFixedWidth(220)
         bar.addWidget(self.now)
-        _button(bar, "⏮", player.play_previous)
-        self.play = _button(bar, "▶", player.toggle_play)
-        _button(bar, "⏭", player.play_next)
-        self.position = QLabel("00:00:00")
-        bar.addWidget(self.position)
-        self.seek = QSlider(Qt.Orientation.Horizontal)
-        self.seek.setRange(0, 1000)
-        self.seek.sliderReleased.connect(self._seek)
-        bar.addWidget(self.seek, 1)
-        self.length = QLabel("00:00:00")
-        bar.addWidget(self.length)
-        self.shuffle = _button(bar, "Shuffle", self._shuffle)
-        self.repeat = _button(bar, "Repeat: off", player._cycle_repeat)
+        bar.addStretch(1)
+        self.previous = button(bar, "", player.play_previous)
+        self.play = button(bar, "", player.toggle_play, "blue")
+        self.next = button(bar, "", player.play_next)
+        bar.addStretch(1)
+        self.shuffle = button(bar, "Shuffle", self._shuffle, "option")
+        self.shuffle.setCheckable(True)
+        self.repeat = button(bar, "Repeat: off", player._cycle_repeat, "option")
+        self.volume_icon = QLabel()
+        bar.addWidget(self.volume_icon)
         self.volume = QSlider(Qt.Orientation.Horizontal)
         self.volume.setRange(0, 100)
-        self.volume.setFixedWidth(90)
+        self.volume.setFixedWidth(100)
         self.volume.setValue(player.volume_slider.value())
         self.volume.valueChanged.connect(player.volume_slider.setValue)
         player.volume_slider.valueChanged.connect(self.volume.setValue)
         bar.addWidget(self.volume)
-        root.addLayout(bar)
+        stack.addLayout(bar)
+        left.addWidget(transport)
+        self._ink = "#1c2430"
 
         self.timer = QTimer(self, interval=500)
         self.timer.timeout.connect(self._tick)
+
+    def apply_theme(self, theme: str) -> None:
+        self._ink = style_tool(self, theme)
+        self.previous.setIcon(icon("previous", self._ink))
+        self.next.setIcon(icon("next", self._ink))
+        self.play.setIcon(icon("play", "#ffffff"))
+        self.volume_icon.setPixmap(icon("volume", self._ink).pixmap(22, 22))
 
     # --- library ---
     def showEvent(self, event) -> None:  # noqa: N802
@@ -188,13 +220,12 @@ class MusicPlayerPage(QWidget):
         return sorted(found, key=lambda t: t["title"].lower())
 
     def refresh(self) -> None:
-        tab, found, group = TABS[self.tabs.currentIndex()], self._matching(), self.group
+        tab, found, group = TABS[self.tabs.checkedId()], self._matching(), self.group
         self.heading.setVisible(group is not None)
-        self.status.setText(f"{len(self.tracks)} songs" if self.tracks
+        self.status.setText(f"{len(self.tracks)} song{'' if len(self.tracks) == 1 else 's'}" if self.tracks
                             else "Add a folder to build your music library.")
-        if tab == "Queue":
-            self._fill_queue()
-        elif group is None and tab in ("Albums", "Artists", "Playlists"):
+        self._fill_queue()
+        if group is None and tab in ("Albums", "Artists", "Playlists"):
             self._fill_grid(tab, found)
         else:
             if group:
@@ -257,7 +288,7 @@ class MusicPlayerPage(QWidget):
             item.setData(ROLE, index)
             self.queue.addItem(item)
         self.queue.setCurrentRow(self.player.playlist.current_index)
-        self.views.setCurrentWidget(self.queue)
+        self.queue_title.setText(f"Queue · {self.queue.count()}")
 
     # --- playback ---
     def _play_row(self, row, _column=0) -> None:
@@ -287,7 +318,7 @@ class MusicPlayerPage(QWidget):
             return
         menu = QMenu(self)
         menu.addAction("Add to queue", lambda: (self.player.playlist.add(paths),
-                                                self.player._refresh_playlist()))
+                                                self.player._refresh_playlist(), self._fill_queue()))
         favorite = self.library.is_favorite(paths[0])
         menu.addAction("Remove from favorites" if favorite else "Add to favorites",
                        lambda: ([self.library.set_favorite(p, not favorite) for p in paths],
@@ -314,10 +345,10 @@ class MusicPlayerPage(QWidget):
 
     def _tick(self) -> None:
         player, controller = self.player, self.player.controller
-        self.shuffle.setText("Shuffle: on" if player.playlist.shuffle else "Shuffle: off")
+        self.shuffle.setChecked(player.playlist.shuffle)
         self.repeat.setText(f"Repeat: {player.playlist.repeat}")
         loaded = controller is not None and controller.is_loaded
-        self.play.setText("⏸" if loaded and not controller.is_paused else "▶")
+        self.play.setIcon(icon("pause" if loaded and not controller.is_paused else "play", "#ffffff"))
         if not loaded:
             return
         self.position.setText(format_time(controller.position))
@@ -336,8 +367,7 @@ class MusicPlayerPage(QWidget):
             else:
                 self.art.setPixmap(picture.scaled(72, 72, Qt.AspectRatioMode.KeepAspectRatio,
                                                   Qt.TransformationMode.SmoothTransformation))
-            if self.views.currentWidget() is self.queue:
-                self._fill_queue()
+            self._fill_queue()
 
     def dragEnterEvent(self, event) -> None:  # noqa: N802
         if event.mimeData().hasUrls():

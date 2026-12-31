@@ -7,24 +7,19 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import (QBrush, QColor, QImage, QKeySequence, QPainter, QPen, QPixmap,
+from PySide6.QtGui import (QBrush, QColor, QIcon, QImageReader, QImage, QKeySequence, QPainter, QPen, QPixmap,
                            QShortcut, QUndoCommand, QUndoStack)
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QListWidget, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services import image_ops as ops
-from desktop_app.widgets.window_frame import WindowButtons
+from desktop_app.widgets.icons import icon
+from desktop_app.widgets.settings_tabs import SettingsTabs
+from desktop_app.widgets.tool_style import button, card, style_tool
 
 PREVIEW = 1400
-
-
-def _button(layout, text: str, action) -> QPushButton:
-    button = QPushButton(text)
-    button.clicked.connect(lambda *_: action())
-    layout.addWidget(button)
-    return button
 
 
 class Document:
@@ -86,6 +81,7 @@ class Canvas(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
         if self.pixmap.isNull():
+            painter.setPen(QColor("#d0d8e2"))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Open or drop a picture")
             return
         box = self.rect_on_screen()
@@ -134,78 +130,107 @@ class ImageEditorPage(QWidget):
         super().__init__(parent)
         self.recent_file, self.documents, self.document = recent_file, [], None
         self.setAcceptDrops(True)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 4, 6, 10)
-        top = QHBoxLayout()
-        _button(top, "← PlayEdit", self.home_requested.emit)
-        _button(top, "Open", self.browse)
         self.recent = QMenu(self)
         self.recent.aboutToShow.connect(self._fill_recent)
-        _button(top, "Recent", lambda: None).setMenu(self.recent)
-        _button(top, "Undo", self.undo)
-        _button(top, "Redo", self.redo)
-        _button(top, "Reset", lambda: self.apply(ops.State()))
-        top.addStretch(1)
-        _button(top, "Fit", lambda: self.canvas.set_zoom(None))
-        _button(top, "100%", lambda: self.canvas.set_zoom(1.0))
-        _button(top, "Export…", self.export)
-        top.addWidget(WindowButtons())
-        root.addLayout(top)
-
-        body = QHBoxLayout()
-        self.files = QListWidget()
-        self.files.setFixedWidth(170)
-        self.files.currentRowChanged.connect(self.select)
-        body.addWidget(self.files)
+        recent = button(None, "Recent", name="")
+        recent.setMenu(self.recent)
+        self.header_buttons = [button(None, "＋ Add Image", self.browse, "accent"), recent]
+        columns = QHBoxLayout(self)
+        columns.setContentsMargins(8, 4, 8, 8)
+        left = QVBoxLayout()
+        columns.addLayout(left, 1)
+        stage = card("stage")
         self.canvas = Canvas()
         self.canvas.cropped.connect(lambda box: self.apply(self.document.state.cropped(box)))
         self.canvas.zoomed.connect(lambda: self.timer.start())
-        body.addWidget(self.canvas, 1)
+        QVBoxLayout(stage).addWidget(self.canvas)
+        left.addWidget(stage, 1)
 
-        self.panel = QWidget()
-        self.panel.setFixedWidth(250)
-        side = QVBoxLayout(self.panel)
-        for row_items in ((("Rotate left", "left"), ("Rotate right", "right")),
-                          (("Flip horizontal", "flip_h"), ("Flip vertical", "flip_v"))):
-            row = QHBoxLayout()
-            for text, name in row_items:
-                _button(row, text, lambda name=name: self.apply(self.document.state.turned(name)))
-            side.addLayout(row)
-        _button(side, "Crop (drag on picture)", self._crop)
+        tools = card()  # toolbar and picture strip, like the editor's timeline card
+        below = QVBoxLayout(tools)
         row = QHBoxLayout()
-        self.width_box, self.height_box = QSpinBox(), QSpinBox()
-        for box in (self.width_box, self.height_box):
-            box.setRange(1, 30000)
-            box.setKeyboardTracking(False)
-            row.addWidget(box)
-        self.width_box.valueChanged.connect(lambda v: self._ratio(v, 0))
-        self.height_box.valueChanged.connect(lambda v: self._ratio(v, 1))
-        side.addLayout(row)
-        self.lock = QCheckBox("Keep aspect ratio", checked=True)
-        side.addWidget(self.lock)
-        _button(side, "Resize", lambda: self.apply(replace(
-            self.document.state, size=(self.width_box.value(), self.height_box.value()))))
+        self._icons = []
+        def tool(text, name, action):
+            widget = button(row, text, action)
+            self._icons.append((widget, name))
+        tool("Undo", "undo", self.undo)
+        tool("Redo", "redo", self.redo)
+        tool("Crop", "tab-frame", self._crop)
+        row.addStretch(1)
+        tool("", "zoom-out", lambda: self._zoom(1 / 1.25))
+        tool("", "zoom-in", lambda: self._zoom(1.25))
+        tool("Fit", "fit", lambda: self.canvas.set_zoom(None))
+        button(row, "100%", lambda: self.canvas.set_zoom(1.0))
+        below.addLayout(row)
+        self.files = QListWidget()
+        self.files.setFlow(QListWidget.Flow.LeftToRight)
+        self.files.setIconSize(QSize(96, 54))
+        self.files.setFixedHeight(92)
+        self.files.currentRowChanged.connect(self.select)
+        below.addWidget(self.files)
+        self.status = QLabel()
+        below.addWidget(self.status)
+        left.addWidget(tools)
+
+        right = card()
+        right.setFixedWidth(360)
+        outer = QVBoxLayout(right)
+        self.tabs = SettingsTabs()
+        heading = QHBoxLayout()
+        title = QLabel("Settings")
+        title.setStyleSheet("font-size:13pt; font-weight:700;")
+        heading.addWidget(title)
+        heading.addStretch(1)
+        heading.addWidget(self.tabs.menu_button)
+        outer.addLayout(heading)
+        outer.addWidget(self.tabs, 1)
+        columns.addWidget(right)
+        self.panel = self.tabs
+
+        def page(name, image):
+            content = QWidget()
+            layout = QVBoxLayout(content)
+            self.tabs.addTab(content, name, image)
+            return layout
+
+        adjust, transform, filters = (page("Adjust", "tab-color"), page("Transform", "tab-frame"),
+                                      page("Filters", "tab-effects"))
         self.sliders, self.labels = [], []
         for index, name in enumerate(ops.SLIDERS):
             label, slider = QLabel(), QSlider(Qt.Orientation.Horizontal)
             slider.setRange(-100, 100)
             slider.valueChanged.connect(lambda v, i=index: self._slide(i, v))
             slider.sliderReleased.connect(self._commit)
-            side.addWidget(label)
-            side.addWidget(slider)
+            adjust.addWidget(label)
+            adjust.addWidget(slider)
             self.sliders.append(slider)
             self.labels.append(label)
-        side.addWidget(QLabel("Filter"))
-        self.filter = QComboBox()
-        self.filter.addItems(ops.FILTERS)
-        self.filter.textActivated.connect(
-            lambda name: self.apply(replace(self.document.state, filter=name)))
-        side.addWidget(self.filter)
-        side.addStretch(1)
-        body.addWidget(self.panel)
-        root.addLayout(body, 1)
-        self.status = QLabel()
-        root.addWidget(self.status)
+        adjust.addStretch(1)
+        for text, name in (("Rotate left", "left"), ("Rotate right", "right"),
+                           ("Flip horizontal", "flip_h"), ("Flip vertical", "flip_v")):
+            button(transform, text, lambda name=name: self.apply(self.document.state.turned(name)))
+        self.width_box, self.height_box = QSpinBox(), QSpinBox()
+        for text, box in (("Width", self.width_box), ("Height", self.height_box)):
+            box.setRange(1, 30000)
+            box.setKeyboardTracking(False)
+            transform.addWidget(QLabel(text))
+            transform.addWidget(box)
+        self.width_box.valueChanged.connect(lambda v: self._ratio(v, 0))
+        self.height_box.valueChanged.connect(lambda v: self._ratio(v, 1))
+        self.lock = QCheckBox("Keep aspect ratio", checked=True)
+        transform.addWidget(self.lock)
+        button(transform, "Resize", lambda: self.apply(replace(
+            self.document.state, size=(self.width_box.value(), self.height_box.value()))))
+        transform.addStretch(1)
+        self.filters = QButtonGroup(self)
+        for name in ops.FILTERS:
+            choice = button(filters, name, lambda name=name: self.apply(
+                replace(self.document.state, filter=name)), "option")
+            choice.setCheckable(True)
+            self.filters.addButton(choice)
+        filters.addStretch(1)
+        self.actions_ = [button(outer, "Export Image", self.export, "blue"),
+                         button(outer, "Reset", lambda: self.apply(ops.State()))]
         self.timer = QTimer(self, singleShot=True, interval=40)  # coalesces slider moves
         self.timer.timeout.connect(self._render)
         for keys, action in ((QKeySequence.StandardKey.Undo, self.undo),
@@ -215,6 +240,15 @@ class ImageEditorPage(QWidget):
             QShortcut(QKeySequence(keys), self, action,
                       context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.sync()
+
+    def apply_theme(self, theme: str) -> None:
+        ink = style_tool(self, theme)
+        for widget, name in self._icons:
+            widget.setIcon(icon(name, ink))
+        self.tabs.set_ink(ink)
+
+    def _zoom(self, factor: float) -> None:
+        self.canvas.set_zoom(self.canvas.rect_on_screen().width() / self.canvas.full[0] * factor)
 
     # --- files ---
     def browse(self) -> None:
@@ -230,7 +264,14 @@ class ImageEditorPage(QWidget):
                 if not path.is_file():
                     continue
                 self.documents.append(Document(path))
+                reader = QImageReader(str(path))
+                reader.setAutoTransform(True)
+                size = reader.size()
+                if size.isValid():
+                    reader.setScaledSize(size.scaled(192, 108, Qt.AspectRatioMode.KeepAspectRatio))
                 self.files.addItem(path.name)
+                self.files.item(self.files.count() - 1).setIcon(
+                    QIcon(QPixmap.fromImage(reader.read())))
                 row = len(self.documents) - 1
                 self._remember(path)
             first = row if first is None else first
@@ -311,14 +352,15 @@ class ImageEditorPage(QWidget):
 
     def sync(self) -> None:
         """Show the current document's state in the controls and on the canvas."""
-        self.panel.setEnabled(self.document is not None)
+        for widget in (self.panel, *self.actions_):
+            widget.setEnabled(self.document is not None)
         state = self.document.state if self.document else ops.State()
         for index, (slider, value) in enumerate(zip(self.sliders, state.values)):
             slider.blockSignals(True)
             slider.setValue(value)
             slider.blockSignals(False)
             self.labels[index].setText(f"{ops.SLIDERS[index].title()}: {value}")
-        self.filter.setCurrentText(state.filter)
+        self.filters.buttons()[ops.FILTERS.index(state.filter)].setChecked(True)
         if self.document:
             size = ops.output_size(self.document.source.size, state)
             for box, value in zip((self.width_box, self.height_box), size):
