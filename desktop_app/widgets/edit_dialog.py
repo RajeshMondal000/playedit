@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout, QLineEdit,
     QListWidget, QListWidgetItem, QPushButton, QSpinBox, QWidget)
 
+from desktop_app.widgets.color_wheel import ColorWheels
 from desktop_app.services.effects import (
     DEFAULTS, FILTERS, HARDWARE, TEN_BIT_HARDWARE, POSITIONS, clean_edits, filter_order, hardware_encoders)
 
@@ -48,7 +49,8 @@ SECTIONS = {
         ("exposure", "Exposure", (-100, 100)), ("temperature", "Temperature", (-100, 100)),
         ("tint", "Tint", (-100, 100)), ("shadows", "Shadows", (-100, 100)),
         ("highlights", "Highlights", (-100, 100)), ("curve", "Curve", CURVES),
-        ("lut_file", "LUT", "LUT (*.cube *.3dl)")]),
+        ("lut_file", "LUT", "LUT (*.cube *.3dl)"),
+        ("wheels", "Color wheels", "wheels")]),
     "Effects": ("Effects", [
         ("blur", "Blur", (0, 20)), ("sharpen", "Sharpen", (0, 100)),
         ("grayscale", "Grayscale", None), ("vignette", "Vignette", None),
@@ -189,7 +191,11 @@ class EditFields(QObject):
             self.changed.emit()
 
     def _field(self, key, kind) -> QWidget:
-        if kind == "filters":
+        if kind == "wheels":
+            widget = ColorWheels()
+            widget.changed.connect(self._emit)
+            self._fields[key] = widget.value, widget.set_value
+        elif kind == "filters":
             widget = self._filter_list()
         elif kind is None:
             widget = QCheckBox()

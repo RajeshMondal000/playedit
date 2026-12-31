@@ -101,6 +101,7 @@ class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin,
         self._autosave.stop()
         self.track_view.stop()
         self.cancel()
+        self.stop_proxy()
         self.ingest.shutdown()
         if self.controller is not None:
             self.controller.close()

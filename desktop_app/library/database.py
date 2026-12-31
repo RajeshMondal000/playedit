@@ -104,6 +104,22 @@ class Library:
         return self._db.execute("SELECT id FROM media WHERE file_path=?",
                                 (str(path),)).fetchone()[0]
 
+    @safe(None)
+    def add_files(self, paths) -> None:
+        with self._db:
+            for path in paths:
+                self._db.execute("UPDATE media SET file_size=? WHERE id=?",
+                                 (Path(path).stat().st_size, self._media_id(Path(path))))
+
+    @safe(None)
+    def forget(self, path: Path) -> None:
+        """Remove from the library only; the file itself is not touched."""
+        with self._db:
+            for table in ("playback_history", "bookmarks"):
+                self._db.execute(f"DELETE FROM {table} WHERE media_id IN "
+                                 "(SELECT id FROM media WHERE file_path=?)", (str(path),))
+            self._db.execute("DELETE FROM media WHERE file_path=?", (str(path),))
+
     # --- history ---
     @safe(None)
     def start_session(self, path: Path, duration: float, now: float) -> int:
@@ -132,9 +148,12 @@ class Library:
         return row[0] if row else 0.0
 
     @safe(list)
-    def media(self, search: str = "", sort: str = "recent", favorites: bool = False) -> list[Media]:
+    def media(self, search: str = "", sort: str = "recent", favorites: bool = False,
+              everything: bool = False) -> list[Media]:
         keep = "m.favorite=1" if favorites else \
             "EXISTS(SELECT 1 FROM playback_history WHERE media_id=m.id)"
+        if everything:
+            keep = "1"
         rows = self._db.execute(
             "SELECT m.id, m.file_path, m.duration, m.last_opened, m.favorite,"
             " (SELECT last_position FROM playback_history WHERE media_id=m.id"

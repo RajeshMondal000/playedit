@@ -191,14 +191,14 @@ class LibMPVController(QObject):
             raise PlaybackError(str(exc)) from exc
 
     # --- commands ---
-    def open(self, file_path: str | Path) -> None:
+    def open(self, file_path: str | Path, growing: bool = False) -> None:
         path = URL(str(file_path).strip()) if is_url(file_path) \
             else Path(file_path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f"Media file does not exist: {path}")
 
         def load(player):
-            player.loadfile(str(path), mode="replace")
+            player.loadfile(f"appending://{path}" if growing else str(path), mode="replace")
             player.pause = False
 
         self._starting = True  # until mpv starts it, end events belong to the old file

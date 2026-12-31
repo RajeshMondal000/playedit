@@ -9,9 +9,11 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QHBoxLayout, QIn
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QTabBar, QVBoxLayout)
 
+from desktop_app.services import media_tools
+from desktop_app.widgets.media_dialogs import busy, edit_tags, find_subtitles, show_duplicates
 from desktop_app.widgets.playlist_panel import format_time
 
-RECENT, FAVORITES, BOOKMARKS, PLAYLISTS = range(4)
+RECENT, FAVORITES, BOOKMARKS, PLAYLISTS, ALL = range(5)
 
 
 class LibraryDialog(QDialog):
@@ -22,7 +24,7 @@ class LibraryDialog(QDialog):
         self.resize(640, 480)
         layout = QVBoxLayout(self)
         self.tabs = QTabBar()
-        for name in ("Recent", "Favorites", "Bookmarks", "Playlists"):
+        for name in ("Recent", "Favorites", "Bookmarks", "Playlists", "All files"):
             self.tabs.addTab(name)
         layout.addWidget(self.tabs)
         top = QHBoxLayout()
@@ -47,6 +49,15 @@ class LibraryDialog(QDialog):
             button.clicked.connect(lambda _=False, run=slot: run())
             row.addWidget(button)
         layout.addLayout(row)
+        tools = QHBoxLayout()
+        for text, slot in (("Scan folder…", self._scan), ("Find duplicates", self._duplicates),
+                           ("Edit details…", lambda: self._with_file(edit_tags)),
+                           ("Find subtitles…", lambda: self._with_file(find_subtitles))):
+            button = QPushButton(text)
+            button.setAutoDefault(False)
+            button.clicked.connect(lambda _=False, run=slot: run())
+            tools.addWidget(button)
+        layout.addLayout(tools)
         self.tabs.currentChanged.connect(lambda _: self.refresh())
         self.search.textChanged.connect(lambda _: self.refresh())
         self.sort.currentIndexChanged.connect(lambda _: self.refresh())
@@ -64,8 +75,9 @@ class LibraryDialog(QDialog):
                 item.setToolTip(str(path))
             self.list.addItem(item)
 
-        if tab in (RECENT, FAVORITES):
-            for m in self.library.media(search, self.sort.currentData(), tab == FAVORITES):
+        if tab in (RECENT, FAVORITES, ALL):
+            for m in self.library.media(search, self.sort.currentData(), tab == FAVORITES,
+                                        everything=tab == ALL) or []:
                 played = time.strftime("%Y-%m-%d %H:%M", time.localtime(m.last_opened)) \
                     if m.last_opened else "never played"
                 add(f"{m.path.name}\n{played} · at {format_time(m.position)} of "
@@ -74,13 +86,13 @@ class LibraryDialog(QDialog):
             for mark in self.library.bookmarks(search):
                 add(f"{mark.title}\n{format_time(mark.position)} · {mark.path.name}"
                     + (f"\n{mark.note}" if mark.note else ""), mark, mark.path)
-        else:
+        elif tab == PLAYLISTS:
             for name, count in self.library.playlists():
                 if search.lower() in name.lower():
                     add(f"{name}\n{count} items", name)
         if not self.library.available:
             add("The library database is unavailable. Playback still works.", None)
-        media = tab in (RECENT, FAVORITES)
+        media = tab in (RECENT, FAVORITES, ALL)
         self.sort.setVisible(media)
         for text, shown in (("Rename", tab == BOOKMARKS), ("Locate…", media),
                             ("Clear history", tab == RECENT),
@@ -126,6 +138,8 @@ class LibraryDialog(QDialog):
             self.library.set_favorite(data.path, False)
         elif tab == BOOKMARKS:
             self.library.delete_bookmark(data.id)
+        elif tab == ALL:
+            self.library.forget(data.path)
         else:
             self.library.delete_playlist(data)
         self.refresh()
@@ -138,6 +152,28 @@ class LibraryDialog(QDialog):
         if path and not self.library.relink(data.path, Path(path)):
             QMessageBox.warning(self, "Locate", "That file is already in the library.")
         self.refresh()
+
+    def _scan(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Scan folder", str(Path.home()))
+        if not folder:
+            return
+        found = busy(self, "Scanning…", lambda _: media_tools.scan(folder))
+        if found is not None:
+            self.library.add_files(found)
+            self.tabs.setCurrentIndex(ALL)
+            self.refresh()
+
+    def _duplicates(self) -> None:
+        items = self.library.media(everything=True) or []
+        show_duplicates(self, self.library, [m.path for m in items])
+        self.refresh()
+
+    def _with_file(self, action) -> None:
+        path = getattr(self._selected(), "path", None)
+        if path is None or not path.is_file():
+            QMessageBox.information(self, "Library", "Select a file that exists first.")
+            return
+        action(self, path)
 
     def _clear(self) -> None:
         if QMessageBox.question(self, "Clear history", "Remove all playback history?") \

@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import logging
 import time
+from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QProcess, QSize, Qt
 from PySide6.QtWidgets import (
     QFileDialog, QHBoxLayout, QSlider,
     QLabel, QMessageBox, QPushButton, QVBoxLayout)
@@ -15,7 +16,11 @@ from desktop_app.pages.player_page import SeekSlider
 from desktop_app.widgets.overlay import ControlsOverlay, icon
 from desktop_app.editor.models import clock
 
-from desktop_app.services import effects
+from desktop_app.services import effects, proxy
+from desktop_app.services.export import build_command
+from desktop_app.widgets.edit_dialog import render_text
+from desktop_app.widgets.live_preview import LivePreview, preview_folder
+from desktop_app.widgets.scopes import ScopesDialog
 from desktop_app.services.video import grab_frame
 from desktop_app.widgets.overlay import Toast
 
@@ -36,7 +41,7 @@ class PreviewMixin:
                 if not target.is_file():
                     grab_frame(source, self.timeline.position, target)
                 if not hasattr(self, "toast"):
-                    self.toast = Toast(self, self.video_surface)
+                    self.toast = Toast(self, self.surface)
                 self.toast.announce(f"Frame saved: {target.name}")
             except Exception as exc:
                 QMessageBox.warning(self, "Could not save frame", str(exc))
@@ -57,10 +62,82 @@ class PreviewMixin:
                 self.controller.playback_error.connect(
                     lambda text: QMessageBox.warning(self, "Preview failed", text))
             self.timeline.load_strips(str(self.clip.info.path))
-            self.controller.open(self.clip.info.path)
+            self.controller.open(self.preview_source(self.clip.info))
         except Exception as exc:
             self._engine_failed = True
             QMessageBox.warning(self, "Preview unavailable", f"{exc}\n\nExport still works.")
+
+    def preview_source(self, info):
+        """The proxy when asked for and ready; otherwise the original, while one is made."""
+        if not self.proxies.isChecked():
+            return info.path
+        try:
+            target = proxy.proxy_path(info.path)
+            if target.is_file():
+                return target
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            logging.warning("No proxy can be made", exc_info=True)
+            return info.path
+        if getattr(self, "_proxy_job", None) is None:  # one at a time
+            part = target.with_name(f"{target.stem}.part.mkv")
+            command = proxy.proxy_command(info, part)
+            job = self._proxy_job = QProcess(self)
+            job.setStandardOutputFile(QProcess.nullDevice())
+            job.setStandardErrorFile(QProcess.nullDevice())
+            job.finished.connect(lambda code, _=None: self.proxy_done(code, part, target))
+            job.start(command[0], command[1:])
+            self.proxy_toast = Toast(self, self.surface)
+            self.proxy_toast.announce("Making a proxy copy…")
+        return info.path
+
+    def proxy_done(self, code: int, part: Path, target: Path) -> None:
+        self._proxy_job = None
+        if code != 0:
+            part.unlink(missing_ok=True)
+            QMessageBox.warning(self, "Proxy", "The proxy copy could not be made.")
+            self.proxies.setChecked(False)
+            return
+        part.replace(target)
+        self.open_preview()  # switches to it, or starts the next one
+
+    def stop_proxy(self) -> None:
+        job, self._proxy_job = getattr(self, "_proxy_job", None), None
+        if job is not None:
+            job.finished.disconnect()
+            job.kill()
+            job.waitForFinished(2000)
+
+    def show_scopes(self) -> None:
+        if self.clip:
+            ScopesDialog(self).show()
+
+    def live_preview(self) -> None:
+        if not self.clips:
+            return
+        base = self.settings(self.clips[0])
+        quick = replace(base, video_codec="libx264", audio_codec="aac", crf=30, height=360,
+                        mode="crf", ten_bit=False, keep_hdr=False, edits={
+                            **base.edits, "encoder": "", "out_w": 0, "out_h": 0, "size": "",
+                            "subs": "" if base.edits["subs"] == "copy" else base.edits["subs"]})
+        folder = preview_folder()
+        try:
+            e = effects.clean_edits(quick.edits)
+            if e["text"]:
+                first = self.clips[0].info
+                width, height = effects.geometry(e, first.width, first.height, quick.height)
+                quick.edits["text_image"] = render_text(e["text"], width, height, e["text_size"])
+            command, total = build_command(
+                [(c.info, list(c.pieces())) for c in self.clips], quick,
+                Path(folder.name) / "live.mkv")
+        except Exception as exc:
+            folder.cleanup()
+            QMessageBox.warning(self, "Live preview", str(exc))
+            return
+        command[-1:-1] = ["-preset", "ultrafast", "-tune", "zerolatency", "-flush_packets", "1"]
+        if self.controller is not None and self.controller.is_loaded:
+            self.controller.pause()
+        LivePreview(self, command, total, folder).exec()
 
     def apply_preview_effects(self) -> None:
         """Run the picture edits of the export on the preview, through mpv's filters."""

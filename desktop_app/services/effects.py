@@ -1,6 +1,7 @@
 """Export edits (effects, crop, audio, subtitles, overlays) as FFmpeg filters. No Qt."""
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 from functools import lru_cache
@@ -21,7 +22,7 @@ DEFAULTS = {
     "image": "", "image_pos": "top_right", "image_width": 15, "image_opacity": 100,
     "cover": False, "cover_at": 0.0,
     "temperature": 0, "tint": 0, "exposure": 0, "shadows": 0, "highlights": 0, "curve": "",
-    "reverse": False, "stabilize": False, "transition": "", "transition_s": 1.0, "transitions": [], "lut_file": "",
+    "reverse": False, "stabilize": False, "transition": "", "transition_s": 1.0, "transitions": [], "lut_file": "", "wheels": [],
     "pip_file": "", "pip_pos": "bottom_right", "pip_width": 30,
     "key_color": "", "key_strength": 30, "key_bg": "",
     "music": "", "music_volume": 40, "duck": True,
@@ -30,7 +31,7 @@ DEFAULTS = {
 # Picture filters that can be reordered or switched off, in their default order.
 FILTERS = {"color": "Brightness and contrast", "blur": "Blur",
            "sharpen": "Sharpen", "balance": "Temperature / tint", "exposure": "Exposure",
-           "tone": "Shadows / highlights", "curve": "Curve", "lut": "LUT file",
+           "tone": "Shadows / highlights", "wheels": "Color wheels", "curve": "Curve", "lut": "LUT file",
            "grayscale": "Grayscale",
            "vignette": "Vignette"}
 
@@ -77,6 +78,10 @@ def clean_edits(data) -> dict:
     while cuts and not cuts[-1]:
         cuts.pop()
     result["transitions"] = cuts
+    wheels = result["wheels"]
+    if not (len(wheels) == 6 and any(wheels) and all(
+            isinstance(v, (int, float)) and -1 <= v <= 1 for v in wheels)):
+        result["wheels"] = []
     order = filter_order(result["filters"])
     result["filters"] = [] if order == filter_order([]) else order
     return result
@@ -147,6 +152,14 @@ def picture(e: dict, fps: float) -> list[str]:
     if e["shadows"] or e["highlights"]:
         steps["tone"] = (f"curves=all='0/0 0.25/{0.25 + e['shadows'] / 800:.3f}"
                          f" 0.75/{0.75 + e['highlights'] / 800:.3f} 1/1'")
+    if e["wheels"]:
+        parts = []
+        for n, band in enumerate("smh"):
+            x, y = e["wheels"][2 * n:2 * n + 2]
+            amount, angle = min(1.0, math.hypot(x, y)) / 2, math.atan2(y, x)
+            parts += [f"{c}{band}={amount * math.cos(angle - i * math.tau / 3):.3f}"
+                      for i, c in enumerate("rgb")]
+        steps["wheels"] = "colorbalance=" + ":".join(parts)
     if e["curve"]:
         steps["curve"] = f"curves=preset={e['curve']}"
     if e["lut_file"]:

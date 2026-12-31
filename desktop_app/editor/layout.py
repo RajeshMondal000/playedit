@@ -372,17 +372,22 @@ class LayoutMixin:
                         "Audio": "Replacement audio, music, fades and normalize",
                         "Overlay": "Text, images and picture-in-picture",
                         "Subtitles": "Burned-in subtitles"}[name]
-                note = QLabel(f"{only} are not shown in the live preview.")
+                note = QLabel(f"{only} need Live preview to be seen.")
                 note.setWordWrap(True)
                 box.addWidget(note)
                 if name == "Effects":
                     button("Transition at each cut…", self.choose_transitions, box, "plain")
+                button("Live preview", self.live_preview, box, "plain")
                 button("Render preview", self.render_preview, box, "plain")
             if name == "Video":
                 section = button("Speed of section at playhead", lambda: None, box, "plain")
                 choices = QMenu(section)
                 choices.aboutToShow.connect(lambda m=choices: self.fill_speed_menu(m))
                 section.setMenu(choices)
+        self.proxies = QCheckBox("Edit with proxy copies (faster for large videos)")
+        self.proxies.toggled.connect(lambda *_: self.open_preview())
+        card("", video_tab).addWidget(self.proxies)
+        button("Scopes…", self.show_scopes, card("Scopes", color_tab), "plain")
         self.ten_bit.toggled.connect(self.sync_depth)
         self.keep_hdr.toggled.connect(self.sync_depth)
         box = card("Other outputs", export_tab)
