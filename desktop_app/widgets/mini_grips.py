@@ -110,6 +110,11 @@ class MiniGrips:
             self.window.setGeometry(box.right() - width + 1, box.bottom() - height + 1,
                                     width, height)
 
+    def place(self) -> None:
+        box = self.window.geometry()
+        for grip in self.grips:
+            grip.setGeometry(area(box, grip.edges))
+
     def sync(self) -> None:
         if not self.window.isMinimized():
             self.fit_video()

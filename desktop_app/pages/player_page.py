@@ -450,8 +450,8 @@ class PlayerPage(QWidget):
     def _picture_size(self) -> QSize | None:
         if self._audio_only:
             return QSize()
-        if self.window().isFullScreen():
-            return None
+        if self.window().isFullScreen() and not self.drawer._open:
+            return None  # fill the screen; beside the playlist, keep the video's shape
         if not self.has_video():
             return QSize()
         params = self.controller.get_property("video-out-params")
@@ -1371,10 +1371,12 @@ class PlayerPage(QWidget):
             self._show_context_menu()
 
     def _video_pressed(self) -> None:
-        if self.mini:  # no title bar: drag the picture to move the window
-            handle = self.window().windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
+        if self.mini:  # a click plays / pauses; only a drag moves the window
+            self._drag_from, self._dragged = QCursor.pos(), False
+            if self._drag_timer is None:
+                self._drag_timer = QTimer(self)
+                self._drag_timer.timeout.connect(self._check_drag)
+            self._drag_timer.start(15)
             return
         if (self._hold or self._hold_timer.isActive() or self.current_file is None
                 or self.controller is None or not self.controller.is_loaded):
@@ -1423,8 +1425,26 @@ class PlayerPage(QWidget):
         self.run("Playback", self.controller.pause if was_paused else self.controller.play)
         self.status_label.setText("")
 
+    _drag_timer = None
+    _drag_from = None
+    _dragged = False
+
+    def _check_drag(self) -> None:
+        moved = (QCursor.pos() - self._drag_from).manhattanLength()
+        if moved < QApplication.startDragDistance():
+            return
+        self._drag_timer.stop()
+        self._dragged = True
+        handle = self.window().windowHandle()
+        if handle is not None:
+            handle.startSystemMove()
+
     def _video_clicked(self) -> None:
         self._hold_timer.stop()
+        if self._drag_timer is not None:
+            self._drag_timer.stop()
+        if self.mini and self._dragged:
+            return  # that was a move, not a click
         if self._hold:
             self._end_hold()
             return

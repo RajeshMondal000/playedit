@@ -110,6 +110,22 @@ class FrameMixin:
             self.setContentsMargins(edge, edge, edge, edge)  # room to grab for resizing
         super().changeEvent(event)
 
+    def moveEvent(self, event) -> None:  # noqa: N802
+        super().moveEvent(event)
+        self._follow_mini()
+
+    def _follow_mini(self) -> None:
+        """Move the floating controls with the mini player at once, not on their timers."""
+        if not self.property("mini"):
+            return
+        page = self.player_page
+        page.stage.fitter.fit()
+        page.overlay.sync()
+        if self._grips is not None:
+            self._grips.place()
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self.property("mini"):  # once the layout has caught up
+            QTimer.singleShot(0, self._follow_mini)
         self._align_header()

@@ -121,7 +121,10 @@ class ControlsOverlay(QWidget):
             if video.contains(cursor):
                 self.poke()
         hovered = self.isVisible() and self.geometry().contains(cursor)
-        if not (self.always_visible or hovered or not self._is_playing() or QApplication.activePopupWidget()
+        drawer = getattr(self._page, "drawer", None)
+        listing = window.isFullScreen() and getattr(drawer, "_open", False)  # playlist is out
+        if not (listing or self.always_visible or hovered or not self._is_playing()
+                or QApplication.activePopupWidget()
                 or time.monotonic() - self._moved < self.HIDE_AFTER):
             self.hide()
             return
