@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from desktop_app.widgets.mini_music import MiniMusic
 from desktop_app.app_mode import AppMode, split_drop
 from desktop_app.playlist.service import AUDIO_EXT
 from desktop_app.widgets.mini_grips import MiniGrips
@@ -32,6 +33,7 @@ class NavigationMixin:
             self.set_fullscreen(False)  # a song keeps playing
         else:
             self._leave_player()
+        self.player_page.use_queue(True)
         self._go(self.music_page)
 
     def open_music(self, paths: list) -> None:
@@ -154,7 +156,16 @@ class NavigationMixin:
         self.home_page.refresh()
         self._go(self.home_page)
 
+    _mini_music = None
+
+    def open_mini_music(self) -> None:
+        if self._mini_music is None:
+            self._mini_music = MiniMusic(self)
+        self._mini_music.open()
+
     def show_player(self) -> None:
+        if self.stack.currentWidget() is not self.player_page:
+            self.player_page.show_videos()
         self._go(self.player_page)
         self.player_page.activate()
 

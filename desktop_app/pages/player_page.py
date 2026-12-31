@@ -210,7 +210,9 @@ class PlayerPage(QWidget):
         self.video_surface = VideoSurface(self.stage)
         self.audio_view = AudioView(self.stage)
         self.stage.cover_view = self.audio_view
-        # Clicks act at once; a double click then undoes the first one's pause.
+        # A click waits briefly so that a double click can cancel it.
+        self._click_timer = QTimer(self, singleShot=True)
+        self._click_timer.timeout.connect(self._click_play_pause)
         self._double_clicked_at = self._clicked_at = 0.0
         # Press and hold: right half plays fast, left half rewinds.
         self._hold = None  # (side, was_paused) while holding
@@ -587,6 +589,10 @@ class PlayerPage(QWidget):
         """Add files, folders or playlists; optionally play the first new entry."""
         added: list[Item] = []
         paths = list(paths)
+        if play and paths and not is_url(paths[0]) and Path(paths[0]).is_file():
+            suffix = Path(paths[0]).suffix.lower()
+            if suffix not in PLAYLIST_EXT:
+                self.use_queue(suffix in AUDIO_EXT)
         if any(not is_url(p) and (Path(p).is_dir() or Path(p).suffix.lower() in PLAYLIST_EXT)
                for p in paths):
             self.history.add(self.playlist)
@@ -603,6 +609,13 @@ class PlayerPage(QWidget):
                     added += self.playlist.add([path])
         except OSError as exc:
             self._show_error("Could not open", exc)
+        if added:
+            audio = self._audio_queue
+            if play:  # video wins when a folder or list holds both
+                audio = all(i.path.suffix.lower() in AUDIO_EXT for i in added)
+            wanted = {str(i.path) for i in added}
+            self._separate(audio)
+            added = [i for i in self.playlist.items if str(i.path) in wanted]
         self._refresh_playlist()
         self._queue_probes(added)
         if play and added:
@@ -717,6 +730,39 @@ class PlayerPage(QWidget):
         """The entry whose video is loaded; Clear and Remove leave it alone."""
         item = self.playlist.current
         return item if item is not None and item.path == self.current_file else None
+
+    _audio_queue = False  # which queue self.playlist currently is
+    _other_queue = None
+
+    def use_queue(self, audio: bool) -> None:
+        if audio != self._audio_queue:
+            if self._other_queue is None:
+                self._other_queue = PlaylistService()
+                self._other_queue.repeat = self.playlist.repeat
+            self.playlist, self._other_queue = self._other_queue, self.playlist
+            self._audio_queue = audio
+            self._probe_queue.clear()
+            self._refresh_playlist()
+
+    def _separate(self, audio: bool) -> None:
+        """Move songs and videos into their own queues, then show the chosen one."""
+        current = self._audio_queue
+        for kind in (current, not current):
+            self.use_queue(kind)
+            wrong = [i for i, item in enumerate(self.playlist.items)
+                     if (item.path.suffix.lower() in AUDIO_EXT) != kind]
+            if wrong:
+                paths = [self.playlist.items[i].path for i in wrong]
+                self.playlist.remove(wrong)
+                self.use_queue(not kind)
+                self.playlist.add(paths)
+        self.use_queue(audio)
+        self._refresh_playlist()
+
+    def show_videos(self) -> None:
+        if self._audio_queue:
+            self.stop()
+            self.use_queue(False)
 
     def _clear_playlist(self, *_, keep_current: bool = True) -> None:
         playing = self._playing_item() if keep_current else None
@@ -953,6 +999,7 @@ class PlayerPage(QWidget):
         paths = self.library.playlist_paths(name)
         self._clear_playlist(keep_current=False)
         self.playlist.add(paths)  # missing files stay visible as missing
+        self._separate(all(Path(str(p)).suffix.lower() in AUDIO_EXT for p in paths))
         self._queue_probes(self.playlist.items)
         self._refresh_playlist()
         self.playlist_button.setChecked(True)
@@ -1457,14 +1504,16 @@ class PlayerPage(QWidget):
         if (now - self._double_clicked_at) * 1000 <= QApplication.doubleClickInterval():
             return  # second release of a double click
         self._clicked_at = now
-        self._click_play_pause()
+        self._click_timer.start(min(QApplication.doubleClickInterval(), 350))
 
     def _video_double_clicked(self) -> None:
         now = time.monotonic()
         if now - self._double_clicked_at < 0.15:
             return
         self._double_clicked_at = now
-        if (now - self._clicked_at) * 1000 <= QApplication.doubleClickInterval():
+        if self._click_timer.isActive():
+            self._click_timer.stop()
+        elif (now - self._clicked_at) * 1000 <= QApplication.doubleClickInterval():
             self._click_play_pause()  # undo the pause made by the first click
         self.fullscreen_requested.emit()
 

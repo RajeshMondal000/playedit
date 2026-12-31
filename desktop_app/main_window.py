@@ -272,6 +272,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.set_mini(False)
         self.set_fullscreen(False)
         self.player_page.preferences.set("geometry", self.saveGeometry())
+        if self._mini_music is not None:
+            self._mini_music.close()
         self.music_page.shutdown()
         self.player_page.shutdown()
         self.editor_page.shutdown()

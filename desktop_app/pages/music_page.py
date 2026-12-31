@@ -175,6 +175,8 @@ class MusicPlayerPage(QWidget):
         self.shuffle = button(bar, "Shuffle", self._shuffle, "option")
         self.shuffle.setCheckable(True)
         self.repeat = button(bar, "Repeat: off", player._cycle_repeat, "option")
+        mini = button(bar, "Mini player", lambda: self.window().open_mini_music(), "option")
+        mini.setToolTip("Minimise the app and keep small music controls on screen")
         self.volume_icon = QLabel()
         bar.addWidget(self.volume_icon)
         self.volume = QSlider(Qt.Orientation.Horizontal)
@@ -428,6 +430,7 @@ class MusicPlayerPage(QWidget):
 
     def _play(self, paths: list, index: int) -> None:
         player = self.player
+        player.use_queue(True)
         player.history.add(player.playlist)  # the old queue stays recoverable
         player._clear_playlist(keep_current=False)
         added = player.playlist.add([Path(p) for p in paths])
