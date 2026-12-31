@@ -160,6 +160,12 @@ class LibMPVController(QObject):
         # 0 = EOF, 4 = error. Stop/replace/quit reasons are intentional.
         if reason not in (0, 4) or getattr(self, "_starting", False):
             return
+        if reason == 0 and self._queued is not None:
+            path, self._queued, self._path = self._queued, None, self._queued
+            self._loaded = self._eof = False
+            self._position = self._duration = 0.0
+            self.advanced.emit(path)
+            return
         self._active = self._loaded = False
         if reason == 4:
             name = self._path.name if self._path else "media"
@@ -191,6 +197,21 @@ class LibMPVController(QObject):
             raise PlaybackError(str(exc)) from exc
 
     # --- commands ---
+    advanced = Signal(object)  # mpv moved on to the queued file by itself
+    _queued = None
+
+    def queue_next(self, path) -> None:
+        """Preload ``path`` for a gapless change; None cancels."""
+        def change(player):
+            player.command("playlist-clear")  # keeps the file now playing
+            if path is not None:
+                player["gapless-audio"] = "yes"
+                player["prefetch-playlist"] = "yes"
+                player.loadfile(str(path), mode="append")
+
+        self._run(change)
+        self._queued = path
+
     def open(self, file_path: str | Path, growing: bool = False) -> None:
         path = URL(str(file_path).strip()) if is_url(file_path) \
             else Path(file_path).expanduser().resolve()
@@ -201,6 +222,7 @@ class LibMPVController(QObject):
             player.loadfile(f"appending://{path}" if growing else str(path), mode="replace")
             player.pause = False
 
+        self._queued = None  # "replace" also empties mpv's playlist
         self._starting = True  # until mpv starts it, end events belong to the old file
         self._run(load)
         self._path = path

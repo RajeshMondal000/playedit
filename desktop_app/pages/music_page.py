@@ -1,6 +1,7 @@
 """Music Player: a second view over the Player's engine, queue and library."""
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -13,9 +14,12 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFi
 
 from desktop_app.app_mode import AUDIO_PATTERNS
 from desktop_app.playlist.service import PlaylistService
+from desktop_app.services.extras import MediaKeys, Spectrum, levels, load_lyrics
+from desktop_app.services.transitions import Transitions
 from desktop_app.services.music import Scanner, audio_files, write_tags
 from desktop_app.widgets.playlist_panel import format_time
 from desktop_app.widgets.icons import icon
+from desktop_app.widgets.visualizer import Visualizer
 from desktop_app.widgets.tool_style import button, card, style_tool
 
 TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists")
@@ -98,12 +102,23 @@ class MusicPlayerPage(QWidget):
         self.queue.customContextMenuRequested.connect(self._queue_menu)
         QShortcut(QKeySequence.StandardKey.Delete, self.queue, self._remove_queued,
                   context=Qt.ShortcutContext.WidgetShortcut)
-        for key, action in ((Qt.Key.Key_MediaPlay, player.toggle_play),
-                            (Qt.Key.Key_MediaTogglePlayPause, player.toggle_play),
-                            (Qt.Key.Key_MediaNext, player.play_next),
-                            (Qt.Key.Key_MediaPrevious, player.play_previous)):
-            QShortcut(QKeySequence(key), self.window(), action,
-                      context=Qt.ShortcutContext.ApplicationShortcut)
+        self.keys = MediaKeys({0xB3: player.toggle_play, 0xB0: player.play_next,
+                               0xB1: player.play_previous, 0xB2: player.stop})
+        for key, code, action in ((Qt.Key.Key_MediaPlay, 0xB3, player.toggle_play),
+                                  (Qt.Key.Key_MediaTogglePlayPause, 0xB3, player.toggle_play),
+                                  (Qt.Key.Key_MediaNext, 0xB0, player.play_next),
+                                  (Qt.Key.Key_MediaPrevious, 0xB1, player.play_previous)):
+            if code not in self.keys.registered:  # in-app fallback
+                QShortcut(QKeySequence(key), self.window(), action,
+                          context=Qt.ShortcutContext.ApplicationShortcut)
+        self.settings_file = player._state_file.with_name("music_settings.json")
+        try:
+            self.settings = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.settings = {}
+        self.transitions = Transitions(player, self.settings.get("transition", 0))
+        self.animate = QTimer(self, interval=50)
+        self.animate.timeout.connect(self._animate)
         self.sleep = QTimer(self, singleShot=True)
         self.sleep.timeout.connect(self._sleep_now)
         for view in (self.table, self.grid):
@@ -120,9 +135,16 @@ class MusicPlayerPage(QWidget):
         self.queue_title = QLabel("Queue · 0", alignment=Qt.AlignmentFlag.AlignCenter)
         self.queue_title.setStyleSheet("font-size:13pt; font-weight:700;")
         head.addWidget(self.queue_title, 1)
+        self.lyrics_button = button(head, "Lyrics", self._toggle_lyrics, "option")
+        self.lyrics_button.setCheckable(True)
         button(head, "Clear", lambda: (player._clear_playlist(), self._fill_queue()))
         panel.addLayout(head)
         panel.addWidget(self.queue, 1)
+        self.lyrics = QListWidget()
+        self.lyrics.setWordWrap(True)
+        self.lyrics.hide()
+        self.lines: list = []
+        panel.addWidget(self.lyrics, 1)
         columns.addWidget(side)
 
         transport = card()  # Now Playing
@@ -163,7 +185,10 @@ class MusicPlayerPage(QWidget):
         player.volume_slider.valueChanged.connect(self.volume.setValue)
         bar.addWidget(self.volume)
         stack.addLayout(bar)
+        self.visualizer = Visualizer()
+        left.addWidget(self.visualizer)
         left.addWidget(transport)
+        self.spectrum, self._frames, self._worker = b"", None, None
         self._ink = "#1c2430"
 
         self.timer = QTimer(self, interval=500)
@@ -182,9 +207,11 @@ class MusicPlayerPage(QWidget):
         self.tracks = {str(t["path"]): t for t in self.library.tracks()}
         self.refresh()
         self.timer.start()
+        self.animate.start()
 
     def hideEvent(self, event) -> None:  # noqa: N802
         self.timer.stop()
+        self.animate.stop()
         super().hideEvent(event)
 
     def browse(self) -> None:
@@ -194,10 +221,12 @@ class MusicPlayerPage(QWidget):
 
     def add_folder(self) -> None:
         if folder := QFileDialog.getExistingDirectory(self, "Add music folder"):
+            self._remember([folder])
             self.import_paths([folder])
 
     def open_files(self, paths: list) -> None:
         """Opened or dropped files join the library; loose files also start playing."""
+        self._remember([p for p in paths if Path(p).is_dir()])
         self.import_paths(paths)
         if loose := audio_files([p for p in paths if Path(p).is_file()]):
             self._play(loose, 0)
@@ -224,7 +253,72 @@ class MusicPlayerPage(QWidget):
             self.import_paths(paths)
         self.refresh()
 
+    def _remember(self, folders: list) -> None:
+        known = self.settings.get("folders", [])
+        self._store("folders", list(dict.fromkeys([*known, *map(str, folders)])))
+
+    def _store(self, key: str, value) -> None:
+        self.settings[key] = value
+        try:
+            self.settings_file.write_text(json.dumps(self.settings), encoding="utf-8")
+        except OSError:
+            self.status.setText("Could not save music settings")
+
+    def _set_transition(self, mode: int) -> None:
+        self.transitions.stop_fade()
+        self.transitions.mode = mode
+        self._store("transition", mode)
+
+    def _toggle_lyrics(self) -> None:
+        shown = self.lyrics_button.isChecked()
+        self.lyrics.setVisible(shown)
+        self.queue.setVisible(not shown)
+        self._shown = None  # reload for the current song
+
+    def _load_extras(self, path) -> None:
+        self.lines = load_lyrics(Path(str(path))) if self.lyrics_button.isChecked() else []
+        self.lyrics.clear()
+        self.lyrics.addItems([words for _, words in self.lines]
+                             or ["No lyrics. Put a .lrc file with the song's name beside it."])
+        self.spectrum, self._frames = b"", str(path)
+        self._analyse()
+
+    def _analyse(self) -> None:
+        if self._worker is None and self._frames and Path(self._frames).is_file():
+            self._worker = Spectrum(self._frames, self)
+            self._worker.ready.connect(self._spectrum_ready)
+            self._worker.finished.connect(self._analysed)
+            self._worker.start()
+
+    def _spectrum_ready(self, path: str, data: bytes) -> None:
+        if path == self._frames:
+            self.spectrum = data
+
+    def _analysed(self) -> None:
+        done, self._worker = self._worker, None
+        done.deleteLater()
+        if done.path != self._frames:  # the song changed meanwhile
+            self._analyse()
+
+    def _animate(self) -> None:
+        controller = self.player.controller
+        if controller is None or not controller.is_loaded:
+            return
+        position = controller.position
+        self.visualizer.show_levels(levels(self.spectrum, position))
+        if self.lyrics_button.isChecked() and self.lines and self.lines[0][0] is not None:
+            row = sum(when <= position for when, _ in self.lines) - 1
+            if row >= 0 and row != self.lyrics.currentRow():
+                self.lyrics.setCurrentRow(row)
+                self.lyrics.scrollToItem(self.lyrics.item(row),
+                                         QAbstractItemView.ScrollHint.PositionAtCenter)
+
     def shutdown(self) -> None:
+        self.keys.close()
+        self.transitions.shutdown()
+        self.animate.stop()
+        if self._worker is not None:
+            self._worker.wait()
         if self.scanner is not None:
             self.scanner.requestInterruption()
             self.scanner.wait()
@@ -514,7 +608,13 @@ class MusicPlayerPage(QWidget):
 
     def _library_menu(self) -> None:
         menu = QMenu(self)
-        menu.addAction("Rescan library", self.rescan)
+        menu.addAction("Rescan library and folders", self.rescan)
+        change = menu.addMenu("Between songs")
+        for mode, text in ((0, "Gapless"), (3, "Crossfade 3 s"), (6, "Crossfade 6 s"),
+                           (10, "Crossfade 10 s"), (-1, "Normal")):
+            action = change.addAction(text, lambda m=mode: self._set_transition(m))
+            action.setCheckable(True)
+            action.setChecked(mode == self.transitions.mode)
         menu.addAction("Remove missing songs", lambda: self._remove(
             [t["path"] for t in self.tracks.values() if not t["path"].is_file()]))
         menu.addAction("Equalizer, output and ReplayGain…",
@@ -528,7 +628,8 @@ class MusicPlayerPage(QWidget):
     def rescan(self) -> None:
         for track in self.tracks.values():
             track["mtime"] = 0
-        self.import_paths([t["path"] for t in self.tracks.values() if t["path"].is_file()])
+        self.import_paths([p for p in self.settings.get("folders", []) if Path(p).is_dir()]
+                          + [t["path"] for t in self.tracks.values() if t["path"].is_file()])
 
     def _sleep_now(self) -> None:
         if self.player.controller is not None and self.player.controller.is_loaded:
@@ -564,6 +665,7 @@ class MusicPlayerPage(QWidget):
         current = player.current_file
         if current != self._shown:
             self._shown = current
+            self._load_extras(current)
             track = self.tracks.get(str(current))
             self.now.setText("\n".join((track["title"], track["artist"], track["album"])) if track
                              else Path(str(current)).name)
