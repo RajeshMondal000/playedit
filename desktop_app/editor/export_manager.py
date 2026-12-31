@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from desktop_app.services.recent import add_recent_export
 from desktop_app.services import effects
 from desktop_app.services.effects import DEFAULTS
+from desktop_app.widgets.media_dialogs import busy
 from desktop_app.services.export import (
     AUDIO_OUTPUTS, PROFILES, Settings, build_command, extract_audio_command,
     probe_audio)
@@ -139,10 +140,9 @@ class ExportMixin:
         target = Path(chosen)
         if target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
             target = target.with_name(f"{target.name}.mp3")
-        try:
-            clips = [Clip(probe_audio(path)) for path in files]
-        except Exception as exc:
-            QMessageBox.warning(self, "Merge audio", str(exc))
+        clips = busy(self, "Reading files…",
+                     lambda _: [Clip(probe_audio(path)) for path in files], abandon=True)
+        if clips is None:
             return
         self.start([(clips, target)])
 
@@ -267,12 +267,33 @@ class ExportMixin:
         self._part = self._target.with_name(f"{self._target.stem}.part{self._target.suffix}")
         build = extract_audio_command \
             if self._target.suffix.lower().lstrip(".") in AUDIO_OUTPUTS else build_command
+        number = 1
+        while self._part in self._stuck:  # an unkillable FFmpeg may still be writing it
+            number += 1
+            self._part = self._target.with_name(
+                f"{self._target.stem}.{number}.part{self._target.suffix}")
         self.queue_status[self._target] = "Exporting"
-        try:
-            command, self._total = build(clips, settings, self._part)
-        except Exception as exc:
-            self.fail(str(exc))
+
+        def prepare(_=None):
+            try:
+                return build(clips, settings, self._part)
+            except Exception as exc:
+                return exc
+
+        # Copy mode looks up keyframes with FFprobe, which can take a while.
+        made = (busy(self, "Reading keyframes…", prepare, abandon=True)
+                if settings.mode == "copy" else prepare())
+        if made is None:  # cancelled while preparing
+            for target in [self._target, *(job[2] for job in self._jobs)]:
+                self.queue_status[target] = "Cancelled"
+            self._jobs = []
+            self.set_busy(False)
+            self.progress.setValue(0)
             return
+        if isinstance(made, Exception):
+            self.fail(str(made))
+            return
+        command, self._total = made
         process = self._process = QProcess(self)
         self._log = ""
         process.readyReadStandardOutput.connect(self.read_progress)
@@ -389,13 +410,31 @@ class ExportMixin:
             stopped = process.waitForFinished(10000)
         if not stopped:
             logging.warning("FFmpeg did not exit after being killed")
-        self.remove_partial()
+            self._clean_up_later(process)
+        else:
+            self.remove_partial()
         for target in [self._target, *(job[2] for job in self._jobs)]:
             self.queue_status[target] = "Cancelled"
         self._jobs = []
         self.set_busy(False)
         self.progress.setValue(0)
         return stopped
+
+    _stuck: frozenset = frozenset()  # partial files of processes that would not exit
+
+    def _clean_up_later(self, process) -> None:
+        """Delete the partial files only once FFmpeg has really gone."""
+        part = self._part
+        self._stuck = self._stuck | {part}
+
+        def gone(*_):
+            self._stuck = self._stuck - {part}
+            self.discard([part, Path(f"{part}.txt")])
+
+        process.blockSignals(False)
+        process.finished.disconnect()
+        process.errorOccurred.disconnect()
+        process.finished.connect(gone)
 
     def set_busy(self, busy: bool) -> None:
         self.cancel_button.setEnabled(busy)

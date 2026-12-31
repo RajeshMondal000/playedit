@@ -603,8 +603,7 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         if hdr[0]:
             command += ["-filter:v:1", ",".join(effects.tonemap(*first.color))]
     if e["subs"] == "copy":
-        track = f":{e['sub_track'] - 1}" if e["sub_track"] else ""
-        command += ["-map", f"0:s{track}?", "-c:s", "copy" if container == "mkv" else "mov_text"]
+        command += ["-map", f"0:s:{max(0, e['sub_track'] - 1)}?", "-c:s", "copy" if container == "mkv" else "mov_text"]
     if video == "prores_ks":
         command += ["-profile:v", "3", "-pix_fmt", "yuv422p10le"]
     elif video == "dnxhd":

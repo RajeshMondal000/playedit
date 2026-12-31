@@ -5,9 +5,9 @@ small windows of their own floating on its edges.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRect, Qt, QTimer
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QApplication, QToolButton, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 EDGE, CORNER, STRIP = 7, 16, 30
 CURSORS = {"l": Qt.CursorShape.SizeHorCursor, "r": Qt.CursorShape.SizeHorCursor,
@@ -75,7 +75,7 @@ class _Grip(QWidget):
         self._start = None
 
 
-class _ModeButton(QToolButton):
+class _ModeButton(QAbstractButton):
     """Its own window, so it stays clickable while the player lets clicks through."""
 
     def __init__(self, window: QWidget) -> None:
@@ -87,13 +87,19 @@ class _ModeButton(QToolButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setCheckable(True)
-        self.setFixedSize(24, 28)
+        self.setFixedSize(32, 32)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)  # repaint on enter and leave
 
     def paintEvent(self, _) -> None:  # noqa: N802
         """Only the pointer is drawn: filled green while click-through is on."""
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(0, 0, 0, 1))  # unseen, but clickable
+        if self.underMouse():  # a square, with the pointer in its middle
+            painter.setPen(QPen(QColor("#14c49a"), 1.5))
+            painter.setBrush(QColor(0, 0, 0, 90))
+            painter.drawRoundedRect(QRectF(1, 1, 30, 30), 7, 7)
+        painter.translate(4, 2.5)
         shape = QPolygonF([QPointF(x, y) for x, y in (
             (5, 3), (5, 21), (9.5, 17), (13, 24), (16.5, 22.5), (13, 16), (19, 16))])
         painter.setBrush(QColor("#14c49a") if self.isChecked() else Qt.BrushStyle.NoBrush)

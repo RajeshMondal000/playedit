@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from desktop_app.editor.models import clock
+from desktop_app.widgets.media_dialogs import busy
 from desktop_app.services import tracks
 from desktop_app.services.export import cut_transitions, probe, probe_audio
 from desktop_app.widgets.track_view import ItemDialog, KeyDialog, TrackView, properties
@@ -165,20 +166,34 @@ class TracksMixin:
         files = QFileDialog.getOpenFileNames(self, title, "", kinds)[0]
         if not files:
             return
+        def read(cancel):  # FFprobe runs off the UI thread
+            found = []
+            for path in files:
+                if cancel.is_set():
+                    break
+                try:
+                    if audio:
+                        details = "audio", probe_audio(path).duration, True
+                    elif Path(path).suffix.lower() in tracks.IMAGES:
+                        details = "image", 0.0, False
+                    else:
+                        info = probe(path)
+                        details = "video", info.duration, info.has_audio
+                except Exception as exc:
+                    details = exc
+                found.append((path, details))
+            return found
+
+        found = busy(self, "Reading files…", read, abandon=True)
+        if found is None:
+            return
         self.remember_layers()
         start, errors = self.output_position(), []
-        for path in files:
-            try:
-                if audio:
-                    kind, duration, sound = "audio", probe_audio(path).duration, True
-                elif Path(path).suffix.lower() in tracks.IMAGES:
-                    kind, duration, sound = "image", 0.0, False
-                else:
-                    info = probe(path)
-                    kind, duration, sound = "video", info.duration, info.has_audio
-            except Exception as exc:
-                errors.append(f"{Path(path).name}: {exc}")
+        for path, details in found:
+            if isinstance(details, Exception):
+                errors.append(f"{Path(path).name}: {details}")
                 continue
+            kind, duration, sound = details
             family = tracks.AUDIO_TRACKS if audio else tracks.VIDEO_TRACKS
             track = self._free_track(family, start, duration or 5.0)
             self.layers.append(tracks.new_item(track, path, kind, start, duration, sound))

@@ -78,6 +78,10 @@ def clean_edits(data) -> dict:
     while cuts and not cuts[-1]:
         cuts.pop()
     result["transitions"] = cuts
+    for key, pattern in (("aspect", r"[1-9]\d{0,2}:[1-9]\d{0,2}"),
+                         ("size", r"[1-9]\d{1,3}x[1-9]\d{1,3}")):
+        if not re.fullmatch(pattern, result[key]):
+            result[key] = ""
     wheels = result["wheels"]
     if not (len(wheels) == 6 and any(wheels) and all(
             isinstance(v, (int, float)) and -1 <= v <= 1 for v in wheels)):

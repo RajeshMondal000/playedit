@@ -67,7 +67,7 @@ SECTIONS = {
         ("duck", "Duck music", None)]),
     "Subtitles": ("Subtitles", [
         ("subs", "Action", [("Remove", ""), ("Keep as track", "copy"), ("Burn in", "burn")]),
-        ("sub_track", "Track (0 = auto)", (0, 32)),
+        ("sub_track", "Track (0 = first)", (0, 32)),
         ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)"),
         ("sub_size", "Burn size (0 = default)", (0, 72)),
         ("sub_color", "Burn colour", SUB_COLORS),
