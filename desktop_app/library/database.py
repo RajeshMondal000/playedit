@@ -139,6 +139,19 @@ class Library:
                 for r in rows]
 
     @safe(None)
+    def remove_track(self, path: Path) -> None:
+        """Drop from the music library; the file, history and bookmarks stay."""
+        with self._db:
+            self._db.execute("DELETE FROM music_tracks WHERE media_id="
+                             "(SELECT id FROM media WHERE file_path=?)", (str(path),))
+
+    @safe(False)
+    def rename_playlist(self, old: str, new: str) -> bool:
+        with self._db:  # an existing name is left alone
+            return self._db.execute("UPDATE OR IGNORE playlists SET name=? WHERE name=?",
+                                    (new, old)).rowcount == 1
+
+    @safe(None)
     def forget(self, path: Path) -> None:
         """Remove from the library only; the file itself is not touched."""
         with self._db:

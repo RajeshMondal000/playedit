@@ -5,14 +5,15 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
                                QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS
-from desktop_app.services.music import Scanner, audio_files
+from desktop_app.playlist.service import PlaylistService
+from desktop_app.services.music import Scanner, audio_files, write_tags
 from desktop_app.widgets.playlist_panel import format_time
 from desktop_app.widgets.icons import icon
 from desktop_app.widgets.tool_style import button, card, style_tool
@@ -54,6 +55,8 @@ class MusicPlayerPage(QWidget):
         self.search = QLineEdit(placeholderText="Search title, artist, album, genre")
         self.search.textChanged.connect(lambda *_: self.refresh())
         top.addWidget(self.search, 1)
+        self.import_button = button(top, "Import playlist", self.import_playlist)
+        button(top, "⋯", self._library_menu)
         root.addLayout(top)
 
         self.heading = button(None, "", lambda: self.open_group(None))
@@ -61,19 +64,24 @@ class MusicPlayerPage(QWidget):
 
         self.views = QStackedWidget()
         self.table = QTreeWidget()
-        self.table.setHeaderLabels(["#", "Title", "Artist", "Album", "Genre", "Time"])
+        self.table.setHeaderLabels(["#", "Title", "Artist", "Album", "Genre", "Year", "Time"])
         self.table.setRootIsDecorated(False)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         header = self.table.header()
         header.setStretchLastSection(False)
-        for column, width in ((0, 50), (4, 110), (5, 90)):
+        for column, width in ((0, 50), (4, 110), (5, 70), (6, 90)):
             self.table.setColumnWidth(column, width)
         for column in (1, 2, 3):
             header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         self.table.itemActivated.connect(self._play_row)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)  # natural order until clicked
         self.grid = QListWidget()
+        self.grid.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.grid.customContextMenuRequested.connect(self._group_menu)
         self.grid.setViewMode(QListWidget.ViewMode.IconMode)
         self.grid.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.grid.setMovement(QListWidget.Movement.Static)
@@ -84,7 +92,20 @@ class MusicPlayerPage(QWidget):
         self.queue = QListWidget()
         self.queue.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.queue.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._reordered))
-        self.queue.itemActivated.connect(lambda item: self._start(self.queue.row(item)))
+        self.queue.itemActivated.connect(lambda item: self._start(item.data(ROLE)))
+        self.queue.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.queue.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.queue.customContextMenuRequested.connect(self._queue_menu)
+        QShortcut(QKeySequence.StandardKey.Delete, self.queue, self._remove_queued,
+                  context=Qt.ShortcutContext.WidgetShortcut)
+        for key, action in ((Qt.Key.Key_MediaPlay, player.toggle_play),
+                            (Qt.Key.Key_MediaTogglePlayPause, player.toggle_play),
+                            (Qt.Key.Key_MediaNext, player.play_next),
+                            (Qt.Key.Key_MediaPrevious, player.play_previous)):
+            QShortcut(QKeySequence(key), self.window(), action,
+                      context=Qt.ShortcutContext.ApplicationShortcut)
+        self.sleep = QTimer(self, singleShot=True)
+        self.sleep.timeout.connect(self._sleep_now)
         for view in (self.table, self.grid):
             self.views.addWidget(view)
         root.addWidget(self.views, 1)
@@ -211,6 +232,7 @@ class MusicPlayerPage(QWidget):
     # --- views ---
     def open_group(self, group) -> None:
         self.group = group
+        self.table.header().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self.refresh()
 
     def _matching(self) -> list[dict]:
@@ -231,17 +253,21 @@ class MusicPlayerPage(QWidget):
             if group:
                 kind, value = group
                 self.heading.setText(f"← {value[0] if kind == 'album' else value}")
-                if kind == "album":
-                    found = sorted((t for t in found if (t["album"], t["album_artist"]) == tuple(value)),
-                                   key=lambda t: (t["disc_number"], t["track_number"]))
-                elif kind == "artist":
-                    found = [t for t in found if t["artist"] == value]
-                else:
-                    found = self._ordered(found, self.library.playlist_paths(value))
+                found = self._members(group, found)
             elif tab in ("Favorites", "Recent"):
                 media = self.library.media(sort="recent", favorites=tab == "Favorites")
                 found = self._ordered(found, [m.path for m in media])
             self._fill_table(found)
+
+    def _members(self, group, found: list) -> list:
+        kind, value = group
+        if kind == "playlist":
+            return self._ordered(found, self.library.playlist_paths(value))
+        if kind == "artist":
+            found = [t for t in found if t["artist"] == value]
+        else:
+            found = [t for t in found if (t["album"], t["album_artist"]) == tuple(value)]
+        return sorted(found, key=lambda t: (t["album"], t["disc_number"], t["track_number"]))
 
     @staticmethod
     def _ordered(found: list, paths: list) -> list:
@@ -249,12 +275,19 @@ class MusicPlayerPage(QWidget):
         return [by_path[str(p)] for p in paths if str(p) in by_path]
 
     def _fill_table(self, found: list) -> None:
+        self.import_button.setVisible(TABS[self.tabs.checkedId()] == "Playlists")
+        self.table.setSortingEnabled(False)
         self.table.clear()
         for t in found:
-            row = QTreeWidgetItem([str(t["track_number"] or ""), t["title"], t["artist"],
-                                   t["album"], t["genre"], format_time(t["duration"])])
+            title = t["title"] if t["path"].is_file() else f"{t['title']}  (missing)"
+            row = QTreeWidgetItem(["", title, t["artist"], t["album"], t["genre"], "",
+                                   format_time(t["duration"])])
+            for column, key in ((0, "track_number"), (5, "year")):
+                if t[key]:
+                    row.setData(column, Qt.ItemDataRole.DisplayRole, t[key])
             row.setData(0, ROLE, str(t["path"]))
             self.table.addTopLevelItem(row)
+        self.table.setSortingEnabled(True)
         self.views.setCurrentWidget(self.table)
 
     def _fill_grid(self, tab: str, found: list) -> None:
@@ -269,6 +302,7 @@ class MusicPlayerPage(QWidget):
                 key, label = ("artist", t["artist"]), t["artist"]
             if key not in cards or not cards[key][1]:
                 cards[key] = (label, t["cover_path"])
+        self.import_button.setVisible(tab == "Playlists")
         self.grid.clear()
         for key, (label, cover) in sorted(cards.items(), key=lambda c: c[1][0].lower()):
             picture = QPixmap(cover)
@@ -282,12 +316,14 @@ class MusicPlayerPage(QWidget):
 
     def _fill_queue(self) -> None:
         self.queue.clear()
-        for index, entry in enumerate(self.player.playlist.items):
+        playlist = self.player.playlist
+        for entry in playlist.play_order:
             track = self.tracks.get(str(entry.path))
             item = QListWidgetItem(f"{track['title']} – {track['artist']}" if track else entry.name)
-            item.setData(ROLE, index)
+            item.setData(ROLE, playlist.items.index(entry))
             self.queue.addItem(item)
-        self.queue.setCurrentRow(self.player.playlist.current_index)
+            if entry is playlist.current:
+                self.queue.setCurrentItem(item)
         self.queue_title.setText(f"Queue · {self.queue.count()}")
 
     # --- playback ---
@@ -308,17 +344,41 @@ class MusicPlayerPage(QWidget):
         self.player._play_item(self.player.playlist.select(index), ask=False)
 
     def _reordered(self) -> None:
-        self.player.playlist.reorder([self.queue.item(i).data(ROLE) for i in range(self.queue.count())])
+        playlist = self.player.playlist
+        shown = [playlist.items[self.queue.item(i).data(ROLE)] for i in range(self.queue.count())]
+        order = playlist.play_order
+        playlist.reorder_queue([order.index(entry) for entry in shown])
         self.player._refresh_playlist()
         self._fill_queue()
+
+    def _enqueue(self, paths: list, next_up: bool = False) -> None:
+        playlist = self.player.playlist
+        (playlist.queue_next if next_up else playlist.add)(paths)
+        self.player._refresh_playlist()
+        self._fill_queue()
+
+    def _remove_queued(self) -> None:
+        self.player._remove_items([i.data(ROLE) for i in self.queue.selectedItems()])
+        self._fill_queue()
+
+    def _queue_menu(self, point) -> None:
+        rows = [i.data(ROLE) for i in self.queue.selectedItems()]
+        if not rows:
+            return
+        paths = [self.player.playlist.items[r].path for r in rows]
+        menu = QMenu(self)
+        menu.addAction("Play now", lambda: self._start(rows[0]))
+        menu.addAction("Play next", lambda: self._enqueue(paths, True))
+        menu.addAction("Remove from queue", self._remove_queued)
+        menu.exec(self.queue.viewport().mapToGlobal(point))
 
     def _menu(self, point) -> None:
         paths = [Path(row.data(0, ROLE)) for row in self.table.selectedItems()]
         if not paths:
             return
         menu = QMenu(self)
-        menu.addAction("Add to queue", lambda: (self.player.playlist.add(paths),
-                                                self.player._refresh_playlist(), self._fill_queue()))
+        menu.addAction("Play next", lambda: self._enqueue(paths, True))
+        menu.addAction("Add to queue", lambda: self._enqueue(paths))
         favorite = self.library.is_favorite(paths[0])
         menu.addAction("Remove from favorites" if favorite else "Add to favorites",
                        lambda: ([self.library.set_favorite(p, not favorite) for p in paths],
@@ -327,7 +387,152 @@ class MusicPlayerPage(QWidget):
         for name, _ in self.library.playlists():
             menu.addAction(f"Add to “{name}”", lambda name=name: self.library.save_playlist(
                 name, list(dict.fromkeys(self.library.playlist_paths(name) + paths)), time.time()))
+        if self.group and self.group[0] == "playlist":
+            name = self.group[1]
+            menu.addAction("Remove from this playlist", lambda: (self.library.save_playlist(
+                name, [p for p in self.library.playlist_paths(name) if p not in paths], time.time()),
+                self.refresh()))
+        menu.addSeparator()
+        if len(paths) == 1:
+            if paths[0].is_file():
+                menu.addAction("Edit details…", lambda: self._edit(paths[0]))
+            else:
+                menu.addAction("Locate missing file…", lambda: self._locate(paths[0]))
+        menu.addAction("Remove from library (keeps files)", lambda: self._remove(paths))
         menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def _group_menu(self, point) -> None:
+        item = self.grid.itemAt(point)
+        if item is None:
+            return
+        kind, value = item.data(ROLE)
+        paths = [t["path"] for t in self._members((kind, value), list(self.tracks.values()))]
+        menu = QMenu(self)
+        if paths:
+            menu.addAction("Play", lambda: self._play(paths, 0))
+            menu.addAction("Play next", lambda: self._enqueue(paths, True))
+            menu.addAction("Add to queue", lambda: self._enqueue(paths))
+        if kind == "playlist":
+            menu.addAction("Rename…", lambda: self._rename(value))
+            menu.addAction("Export…", lambda: self._export(value))
+            menu.addAction("Delete playlist", lambda: self._delete(value))
+        menu.exec(self.grid.viewport().mapToGlobal(point))
+
+    def _confirm(self, text: str) -> bool:
+        return QMessageBox.question(self, "Music Player", text) == QMessageBox.StandardButton.Yes
+
+    def _remove(self, paths: list) -> None:
+        if not self._confirm(f"Remove {len(paths)} from the library? Files are not deleted."):
+            return
+        for path in paths:
+            self.library.remove_track(path)
+            self.tracks.pop(str(path), None)
+        self.refresh()
+
+    def _locate(self, old: Path) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Locate file", "", f"Audio ({AUDIO_PATTERNS})")
+        if not name:
+            return
+        new = Path(name).resolve()
+        if not self.library.relink(old, new):
+            QMessageBox.warning(self, "Music Player", "That file is already in the library.")
+            return
+        self.tracks.pop(str(old), None)
+        self.import_paths([new])
+
+    def _edit(self, path: Path) -> None:
+        track = self.tracks[str(path)]
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Edit details")
+        dialog.setMinimumWidth(360)
+        layout = QVBoxLayout(dialog)
+        fields = {}
+        for tag, key in (("title", "title"), ("artist", "artist"), ("album", "album"),
+                         ("album_artist", "album_artist"), ("genre", "genre"),
+                         ("date", "year"), ("track", "track_number")):
+            layout.addWidget(QLabel(key.replace("_", " ").title()))
+            fields[tag] = QLineEdit(str(track[key] or ""))
+            layout.addWidget(fields[tag])
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
+                               | QDialogButtonBox.StandardButton.Cancel)
+        box.accepted.connect(dialog.accept)
+        box.rejected.connect(dialog.reject)
+        layout.addWidget(box)
+        if not dialog.exec():
+            return
+        try:
+            write_tags(path, {tag: field.text().strip() for tag, field in fields.items()})
+        except Exception as exc:  # locked file, unsupported format or no ffmpeg
+            QMessageBox.warning(self, "Could not save", f"Stop the song if it is playing.\n{exc}")
+            return
+        track["mtime"] = 0  # read it again
+        self.import_paths([path])
+
+    def _rename(self, old: str) -> None:
+        new, ok = QInputDialog.getText(self, "Rename playlist", "Name", text=old)
+        if ok and new.strip() and new.strip() != old:
+            if not self.library.rename_playlist(old, new.strip()):
+                QMessageBox.warning(self, "Music Player", "That name is already used.")
+            self.refresh()
+
+    def _delete(self, name: str) -> None:
+        if self._confirm(f"Delete the playlist “{name}”?"):
+            self.library.delete_playlist(name)
+            self.refresh()
+
+    def _export(self, name: str) -> None:
+        target, _ = QFileDialog.getSaveFileName(self, "Export playlist", f"{name}.m3u8",
+                                                "Playlists (*.m3u8 *.m3u)")
+        if target:
+            playlist = PlaylistService()
+            playlist.add(self.library.playlist_paths(name))
+            try:
+                playlist.save(target)
+            except OSError as exc:
+                QMessageBox.warning(self, "Export failed", str(exc))
+
+    def import_playlist(self) -> None:
+        name, _ = QFileDialog.getOpenFileName(self, "Import playlist", "",
+                                              "Playlists (*.m3u8 *.m3u)")
+        if not name:
+            return
+        try:
+            paths = audio_files([i.path for i in PlaylistService().load(name)
+                                 if isinstance(i.path, Path)])
+        except OSError as exc:
+            QMessageBox.warning(self, "Import failed", str(exc))
+            return
+        title = Path(name).stem
+        taken = {n for n, _ in self.library.playlists()}
+        while title in taken:
+            title += " (imported)"
+        if paths:
+            self.library.save_playlist(title, paths, time.time())
+            self.import_paths(paths)
+        self.status.setText(f"Imported {len(paths)} songs" if paths else "No audio files found")
+        self.refresh()
+
+    def _library_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Rescan library", self.rescan)
+        menu.addAction("Remove missing songs", lambda: self._remove(
+            [t["path"] for t in self.tracks.values() if not t["path"].is_file()]))
+        menu.addAction("Equalizer, output and ReplayGain…",
+                       lambda: self.player.show_settings("audio"))
+        sleep = menu.addMenu("Sleep timer")
+        sleep.addAction("Off", self.sleep.stop)
+        for minutes in (15, 30, 60):
+            sleep.addAction(f"{minutes} minutes", lambda m=minutes: self.sleep.start(m * 60000))
+        menu.exec(self.cursor().pos())
+
+    def rescan(self) -> None:
+        for track in self.tracks.values():
+            track["mtime"] = 0
+        self.import_paths([t["path"] for t in self.tracks.values() if t["path"].is_file()])
+
+    def _sleep_now(self) -> None:
+        if self.player.controller is not None and self.player.controller.is_loaded:
+            self.player.controller.pause()
 
     def _save_playlist(self, paths: list) -> None:
         name, ok = QInputDialog.getText(self, "Save playlist", "Name")
@@ -337,6 +542,7 @@ class MusicPlayerPage(QWidget):
 
     def _shuffle(self) -> None:
         self.player._toggle_shuffle()
+        self._fill_queue()
 
     def _seek(self) -> None:
         controller = self.player.controller

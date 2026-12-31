@@ -112,6 +112,28 @@ class PlaylistService:
         if sorted(old_indices) == list(range(len(self.items))):
             self.items = [self.items[i] for i in old_indices]
 
+    @property
+    def play_order(self) -> list[Item]:
+        return self._order if self._shuffle else self.items
+
+    def reorder_queue(self, indices: list[int]) -> None:
+        """Rearrange what plays next: the shuffled order when shuffle is on."""
+        order = self.play_order
+        if sorted(indices) == list(range(len(order))):
+            order[:] = [order[i] for i in indices]
+
+    def queue_next(self, paths) -> None:
+        """Place ``paths`` straight after the current entry."""
+        moving: list[Item] = []
+        for item in self.add(paths):
+            if item is not self.current and not any(item is m for m in moving):
+                moving.append(item)
+        order = self.play_order
+        rest = [x for x in order if not any(x is m for m in moving)]
+        at = next((i + 1 for i, x in enumerate(rest) if x is self.current), 0)
+        rest[at:at] = moving
+        order[:] = rest
+
     def next(self, auto: bool = False) -> Item | None:
         """Advance. ``auto`` means the current file finished by itself."""
         if auto:

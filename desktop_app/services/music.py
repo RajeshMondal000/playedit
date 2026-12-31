@@ -67,6 +67,13 @@ def read_track(path: Path, covers: Path) -> dict:
             cover = str(target)
         except (OSError, subprocess.SubprocessError):
             logging.warning("No cover: %s", path, exc_info=True)
+    if not cover:  # artwork kept beside the songs
+        try:
+            images = {f.name.lower(): f for f in path.parent.iterdir()}
+            cover = next((str(images[n + e]) for n in ("cover", "folder", "front")
+                          for e in (".jpg", ".jpeg", ".png") if n + e in images), "")
+        except OSError:
+            pass
     return {"path": path, "size": stat.st_size, "mtime": stat.st_mtime,
             "duration": float(info.get("format", {}).get("duration") or 0),
             "title": tags.get("title") or path.stem, "artist": artist, "album": album,
@@ -74,6 +81,21 @@ def read_track(path: Path, covers: Path) -> dict:
             "year": _number(tags.get("date") or tags.get("year")),
             "track_number": _number(tags.get("track")), "disc_number": _number(tags.get("disc")),
             "codec": audio.get("codec_name", ""), "cover_path": cover}
+
+
+def write_tags(path: Path, tags: dict) -> None:
+    """Rewrite tags without re-encoding; the original is replaced only on success."""
+    temp = path.with_name(f"{path.stem}.tagging{path.suffix}")
+    flag = "-metadata:s:a:0" if path.suffix.lower() in (".ogg", ".opus") else "-metadata"
+    args = [find_tool("ffmpeg") or "ffmpeg", "-v", "error", "-y", "-i", str(path),
+            "-map", "0", "-map_metadata", "0", "-c", "copy"]
+    for key, value in tags.items():
+        args += [flag, f"{key}={value}"]
+    try:
+        _run([*args, str(temp)])
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 class Scanner(QThread):
