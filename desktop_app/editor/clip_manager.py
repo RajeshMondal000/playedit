@@ -88,7 +88,7 @@ class ClipsMixin:
             self.arrange()
             self.select(self.list.currentRow())
             if not self.clips:  # the next video starts a new project
-                self._slot = self._saved_state = None
+                self._slot = self._saved_state = self._file = None
                 self.project_button.setText("Projects ▾")
 
     def arrange(self) -> None:

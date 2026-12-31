@@ -38,6 +38,7 @@ class Timeline(QWidget):
         self.setMinimumHeight(100)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._jobs: list = []  # FFmpeg processes still drawing strips
         self._hover = HoverPreview(self, self._preview_at)  # one for the widget's lifetime
         self.set_media(0, [], [False], "cut")
 
@@ -168,6 +169,8 @@ class Timeline(QWidget):
         if path == self._media or not ffmpeg or not self.duration:
             return
         self._media, self._film, self._wave = path, None, None
+        for old in self._jobs:
+            old.kill()
         film = ["-skip_frame", "nokey", "-i", path, "-an", "-vf",
                 f"fps=24/{self.duration},scale=80:44:force_original_aspect_ratio=increase,"
                 "crop=80:44,tile=24x1"]
@@ -175,7 +178,11 @@ class Timeline(QWidget):
         for name, arguments in (("_film", film), ("_wave", wave)):
             process = QProcess(self)
 
+            self._jobs.append(process)
+
             def done(*_, process=process, name=name):
+                if process in self._jobs:
+                    self._jobs.remove(process)
                 image = QPixmap()
                 image.loadFromData(bytes(process.readAllStandardOutput()))
                 if path == self._media and not image.isNull():

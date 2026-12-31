@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import tempfile
 import threading
+from functools import lru_cache
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
@@ -62,7 +64,7 @@ SECTIONS = {
         ("duck", "Duck music", None)]),
     "Subtitles": ("Subtitles", [
         ("subs", "Action", [("Remove", ""), ("Keep as track", "copy"), ("Burn in", "burn")]),
-        ("sub_track", "Track (0 = default)", (0, 32)),
+        ("sub_track", "Track (0 = auto)", (0, 32)),
         ("sub_file", "Burn from file", "Subtitles (*.srt *.ass *.ssa *.vtt)"),
         ("sub_size", "Burn size (0 = default)", (0, 72)),
         ("sub_color", "Burn colour", SUB_COLORS),
@@ -253,6 +255,12 @@ class EditFields(QObject):
         return clean_edits({key: read() for key, (read, _) in self._fields.items()})
 
 
+@lru_cache(maxsize=1)
+def _title_folder() -> tempfile.TemporaryDirectory:
+    """One folder per run; Python deletes it on exit."""
+    return tempfile.TemporaryDirectory(prefix="playedit_", ignore_cleanup_errors=True)
+
+
 def render_text(text: str, width: int, height: int, percent: int) -> str:
     """White outlined text on a transparent PNG, sized for the output video."""
     font = QFont()
@@ -272,6 +280,6 @@ def render_text(text: str, width: int, height: int, percent: int) -> str:
         painter.setPen(QColor(colour))
         painter.drawText(image.rect().translated(dx, dy), flags, text)
     painter.end()
-    target = Path(tempfile.mkdtemp(prefix="playedit_")) / "text.png"
+    target = Path(_title_folder().name) / f"{uuid4().hex}.png"
     image.save(str(target))
     return str(target)

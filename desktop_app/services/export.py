@@ -343,6 +343,10 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
             raise ValueError("10-bit output needs the Software encoder.")
         if video in TEN_BIT:
             pixel = "yuv420p10le"
+            formats = effects.pixel_formats(video)
+            if formats and pixel not in formats:
+                raise ValueError(f"Your FFmpeg build cannot write 10-bit video with {video}. "
+                                 "Turn off 10-bit or choose another codec.")
     deep = ":format=yuv420p10" if pixel != "yuv420p" else ""  # overlay defaults to 8-bit
     command = [_tool("ffmpeg"), "-y", "-v", "error", "-nostats", "-progress", "pipe:1"]
     filters, pads = [], ""
@@ -459,11 +463,12 @@ def build_command(clips, settings: Settings, output) -> tuple[list[str], float]:
         filters.append(f"[{last}]format={pixel}[v]")
     if replaced:
         command += ["-i", e["audio_file"]]
+        # Trimmed to the length before the speed change, which effects.sound() applies below.
         filters.append(f"[{number}:a:0]aresample=48000,aformat=channel_layouts={layout},apad,"
-                       f"atrim=duration={total:.3f}[ac0]")
+                       f"atrim=duration={total * e['speed']:.3f}[ac0]")
         number += 1
     for t in range(tracks):
-        steps = effects.sound(e, total, 1 if replaced else None) or ["anull"]
+        steps = effects.sound(e, total) or ["anull"]
         filters.append(f"[ac{t}]{','.join(steps)}[{'main' if music else 'a'}{t}]")
     if music:  # looped to the video's length, optionally ducked under the main sound
         command += ["-stream_loop", "-1", "-i", music]

@@ -26,6 +26,9 @@ def thumbnail_png(path: Path, cancel: threading.Event | None = None) -> bytes:
         return b""
 
 
+CACHE_SIZE = 100
+
+
 class MediaIngestion(QObject):
     loaded = Signal(object, object, bytes, int)  # path, MediaInfo, thumbnail, order
     failed = Signal(object, str)
@@ -56,9 +59,13 @@ class MediaIngestion(QObject):
     def _read(self, path: Path, stop: threading.Event):
         stat = path.stat()
         key = (str(path), stat.st_size, stat.st_mtime_ns)
-        if key not in self._cache:
-            self._cache[key] = probe(path, stop), thumbnail_png(path, stop)
-        return self._cache[key]
+        found = self._cache.get(key)
+        if found is None:
+            found = probe(path, stop), thumbnail_png(path, stop)
+            self._cache[key] = found
+            for old in list(self._cache)[:-CACHE_SIZE]:  # oldest first
+                self._cache.pop(old, None)
+        return found
 
     def add(self, paths) -> None:
         for path in paths:

@@ -108,6 +108,7 @@ class LayoutMixin:
         self.info_button = QPushButton("Info")
         left.addWidget(self.loading_row)
         self._slot: int | None = None
+        self._file = None  # the .playedit file being edited, if any
         self.project_file = data_dir() / "projects.json"
         self._saved_state = None  # what the open project's slot already holds
         self._profile_edits: dict = {}  # framing set by the last export profile
@@ -312,6 +313,8 @@ class LayoutMixin:
                                               for x in ("mp4", "mov", "webm", "mkv")], box, 4)
         self.fps = combo("Frame rate:", [("First clip", 0), ("24", 24), ("30", 30), ("60", 60)], box, 4)
         self.ten_bit = QCheckBox("10-bit colour (H.264, H.265, VP9, AV1)")
+        self.ten_bit.setToolTip("10-bit does not keep HDR: HDR videos are converted to SDR "
+                                "unless you use Copy mode.")
         box.addWidget(self.ten_bit)
         box = card("", audio_tab)
         self.audio_codec = combo("Audio codec:", [
@@ -361,6 +364,15 @@ class LayoutMixin:
             self.fields.build(name, box)
             if name == "Subtitles":
                 box.addWidget(self.keep_subs)
+            if name in ("Effects", "Audio", "Overlay", "Subtitles"):
+                only = {"Effects": "Reverse, stabilize, transitions and chroma key",
+                        "Audio": "Replacement audio, music, fades and normalize",
+                        "Overlay": "Text, images and picture-in-picture",
+                        "Subtitles": "Burned-in subtitles"}[name]
+                note = QLabel(f"{only} are not shown in the live preview.")
+                note.setWordWrap(True)
+                box.addWidget(note)
+                button("Render preview", self.render_preview, box, "plain")
             if name == "Video":
                 section = button("Speed of section at playhead", lambda: None, box, "plain")
                 choices = QMenu(section)

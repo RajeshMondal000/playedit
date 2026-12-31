@@ -4,9 +4,9 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, Qt, QUrl
+from PySide6.QtCore import QLockFile, QUrl
 from PySide6.QtGui import QCursor, QDesktopServices
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QInputDialog, QMenu, QMessageBox
 
 from desktop_app.editor.models import Clip
 from desktop_app.playlist.service import VIDEO_EXT
@@ -14,6 +14,7 @@ from desktop_app.runtime import data_dir
 from desktop_app.services.export import PROFILES, probe
 from desktop_app.services.projects import EXTENSION, load_slots
 from desktop_app.services.recent import recent_exports, recent_projects
+from desktop_app.widgets.background import run_in_background
 
 BATCH_PRESETS = {**PROFILES, "Current editor settings": ("", None)}
 
@@ -66,10 +67,12 @@ class HubMixin:
         chosen = QFileDialog.getOpenFileName(self, "File information")[0]
         if not chosen:
             return
-        try:
-            info = probe(chosen)
-        except Exception as exc:  # unreadable file or missing ffprobe
-            QMessageBox.warning(self, "File information", str(exc))
+        found = run_in_background(self, "Reading the file…", [chosen], probe)
+        if not found:
+            return
+        info = found[0][1]
+        if isinstance(info, Exception):  # unreadable file or missing ffprobe
+            QMessageBox.warning(self, "File information", str(info))
             return
         lines = [Path(chosen).name, f"Duration: {time.strftime('%H:%M:%S', time.gmtime(info.duration))}",
                  f"Size: {Path(chosen).stat().st_size / 1048576:.1f} MB"]
@@ -96,22 +99,17 @@ class HubMixin:
         extension, settings = BATCH_PRESETS[name]
         extension = extension or editor.container.currentData()
         jobs, failed, taken = [], [], set()
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            for path in files:
-                try:
-                    clip = Clip(probe(path))
-                except Exception:
-                    failed.append(path.name)
-                    continue
-                target, number = Path(output) / f"{path.stem}_converted.{extension}", 1
-                while target.exists() or target in taken:
-                    number += 1
-                    target = Path(output) / f"{path.stem}_converted_{number}.{extension}"
-                taken.add(target)
-                jobs.append(([clip], target))
-        finally:
-            QApplication.restoreOverrideCursor()
+        found = run_in_background(self, "Reading videos…", files, probe)
+        for path, info in found:
+            if isinstance(info, Exception):
+                failed.append(path.name)
+                continue
+            target, number = Path(output) / f"{path.stem}_converted.{extension}", 1
+            while target.exists() or target in taken:
+                number += 1
+                target = Path(output) / f"{path.stem}_converted_{number}.{extension}"
+            taken.add(target)
+            jobs.append(([Clip(info)], target))
         if failed:
             QMessageBox.warning(self, "Skipped", "\n".join(failed[:20]))
         if jobs:

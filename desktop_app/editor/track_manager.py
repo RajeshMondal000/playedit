@@ -277,5 +277,10 @@ class TracksMixin:
         quick = replace(base, video_codec="libx264", audio_codec="aac", crf=32, height=480,
                         mode="crf", ten_bit=False, edits={**base.edits, "encoder": "", "subs": (
                             "" if base.edits["subs"] == "copy" else base.edits["subs"])})
+        for old in Path(tempfile.gettempdir()).glob(f"{PREVIEW_PREFIX}*.mp4"):
+            try:
+                old.unlink()
+            except OSError:
+                pass  # still open in the Player
         target = Path(tempfile.gettempdir()) / f"{PREVIEW_PREFIX}{int(time.time())}.mp4"
         self.start([(list(self.clips), target)], quick)

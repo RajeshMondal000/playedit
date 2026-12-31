@@ -33,13 +33,17 @@ class ProjectsMixin:
 
     def autosave(self, keep: int | None = None) -> None:
         """Store unsaved changes; ``keep`` is a slot that must not be replaced."""
-        if not self.clips or self._applying or self._after_load:  # _after_load: restoring
+        if not (self.clips or self.ingest.pending_items()) or self._applying \
+                or self._after_load:  # _after_load: restoring
             return  # nothing to save, or a project is only partly loaded
         data = self.project_data()
         state = self.project_state(data)
         if state == self._saved_state:
             return
         slots = load_slots(self.project_file)
+        if self._file is not None:
+            self.autosave_file(data, state, slots, keep)
+            return
         slot = self._slot if self._slot is not None else pick_slot(slots, keep)
         saved = slots[slot]
         data["auto"] = self._slot is None or (saved is not None and bool(saved.get("auto")))
@@ -50,16 +54,44 @@ class ProjectsMixin:
         self._slot, self._saved_state = slot, state
         self.project_button.setText(f"Project {slot + 1} ▾")
 
+    def autosave_file(self, data: dict, state: str, slots: list, keep: int | None) -> None:
+        """Update the named project, plus one recovery copy of it in a spare slot."""
+        try:
+            write_project(self._file, data)
+        except OSError:
+            return  # try again on the next tick
+        self._saved_state = state
+        self.project_button.setText(f"{self._file.stem[:18]} ▾")
+        # One copy per file, so an older one can never be restored over newer work.
+        same = next((n for n, p in enumerate(slots)
+                     if p and p.get("file") == str(self._file)), None)
+        spare = next((n for n, p in enumerate(slots) if n != keep and p is None), None)
+        if spare is None:
+            spare = next((n for n, p in enumerate(slots) if n != keep and p.get("auto")), None)
+        slot = next((n for n in (same, self._slot, spare) if n is not None and n != keep), None)
+        if slot is None:
+            return  # every slot holds a project the user saved
+        try:
+            save_slot(self.project_file, slot, {**data, "auto": True, "file": str(self._file)})
+            self._slot = slot
+        except OSError:
+            pass
+
     def quick_save(self) -> None:
         """Ctrl+S: the open project, otherwise a free (or the oldest) slot."""
         if self.clips and not self._after_load:  # not while a project is being restored
+            if self._file is not None:
+                self._saved_state = None  # write even if nothing changed
+                self.autosave()
+                return
             self.save_project(self._slot if self._slot is not None
                               else pick_slot(load_slots(self.project_file)))
 
     def project_data(self) -> dict:
         self.store_preset()
-        first = Path(self.clips[0].info.path).stem
-        more = f" +{len(self.clips) - 1}" if len(self.clips) > 1 else ""
+        paths = [c.info.path for c in self.clips] or [p for _, p in self.ingest.pending_items()]
+        first = Path(paths[0]).stem
+        more = f" +{len(paths) - 1}" if len(paths) > 1 else ""
         entries = [(c.seq, {"path": str(c.info.path), "mode": c.mode, "markers": c.markers,
                             "selected": c.selected, "speeds": c.speeds,
                             "muted": c.muted,
@@ -120,6 +152,7 @@ class ProjectsMixin:
             QMessageBox.warning(self, "Could not save project", str(exc))
             return
         self._slot, self._saved_state = slot, self.project_state(data)
+        self._file = None  # the slot is the open project now
         self.project_button.setText(f"Project {slot + 1} ✓ ▾")
 
     def delete_project(self, slot: int) -> None:
@@ -152,10 +185,19 @@ class ProjectsMixin:
         if target.suffix.lower() != EXTENSION:
             target = target.with_name(target.name + EXTENSION)
         try:
-            write_project(target, self.project_data())
+            data = self.project_data()
+            write_project(target, data)
             add_recent_project(target)
         except OSError as exc:
             QMessageBox.warning(self, "Could not save project", str(exc))
+            return
+        # The new file is the open project from here on; a slot saved by hand stays as it was.
+        if self._slot is not None:
+            saved = load_slots(self.project_file)[self._slot]
+            if saved is not None and not saved.get("auto"):
+                self._slot = None
+        self._file, self._saved_state = target, self.project_state(data)
+        self.project_button.setText(f"{target.stem[:18]} ▾")
 
     def open_file(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
@@ -166,7 +208,7 @@ class ProjectsMixin:
     def open_project_path(self, path: Path) -> None:
         if project := read_project(path):
             add_recent_project(path)
-            self.open_project(project, None)
+            self.open_project({**project, "file": str(path)}, None)
         else:
             QMessageBox.warning(self, "Open project", "That project file could not be read.")
 
@@ -195,7 +237,7 @@ class ProjectsMixin:
         self.relink(project)
         self.autosave(keep=slot)  # the clips being replaced stay recoverable
         self.cancel_loading()
-        self._slot = None
+        self._slot = self._file = None
         self.clip = None
         self.clips.clear()
         self.list.clear()
@@ -246,11 +288,20 @@ class ProjectsMixin:
             self.list.setCurrentRow(min(project.get("current", 0), len(self.clips) - 1))
         self._slot = slot
         self.project_button.setText("Projects ▾" if slot is None else f"Project {slot + 1} ▾")
+        linked = project.get("file")
+        linked = Path(linked) if isinstance(linked, str) else None
+        if linked is not None and slot is not None:  # a recovery copy of a named project
+            current = read_project(linked)
+            if not current or current.get("stamp", 0) > project.get("stamp", 0):
+                linked = None  # the file is gone or newer: leave it alone
+        self._file = linked
         loaded = {str(c.info.path) for c in self.clips}
         missing = [p for p in saved if p not in loaded]  # also files that failed to open
         if missing:
-            self._slot = None  # do not silently overwrite the project with fewer clips
+            self._slot = self._file = None  # do not overwrite the project with fewer clips
             self.project_button.setText("Projects ▾")
+        if self._file is not None:
+            self.project_button.setText(f"{self._file.stem[:18]} ▾")
         if self.clips:
             self._saved_state = self.project_state(self.project_data())
         if missing:

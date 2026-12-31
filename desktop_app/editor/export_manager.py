@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from copy import copy
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, QTimer
@@ -45,7 +46,7 @@ class ExportMixin:
         """Fill the export controls from a preset; audio only asks where to save at once."""
         extension, profile = PROFILES[name]
         if extension in AUDIO_OUTPUTS:
-            self.extract_audio()
+            self.extract_audio(profile.audio_kbps)
             return
         mode = "quality" if profile.video_codec == "prores_ks" else "crf"
         for widget, value in ((self.container, extension), (self.video_codec, profile.video_codec),
@@ -94,7 +95,7 @@ class ExportMixin:
         if self.clip and (target := self.ask_output(self.clip, "clip", "gif")):
             self.start([([self.clip], target)])
 
-    def extract_audio(self) -> None:
+    def extract_audio(self, kbps: int = 0) -> None:
         if not self.clip:
             return
         source = Path(self.clip.info.path)
@@ -105,7 +106,8 @@ class ExportMixin:
             target = Path(chosen)
             if target.suffix.lower().lstrip(".") not in AUDIO_OUTPUTS:
                 target = target.with_name(f"{target.name}.mp3")
-            self.start([([self.clip], target)])
+            fixed = replace(self.settings(self.clip), audio_kbps=kbps) if kbps else None
+            self.start([([self.clip], target)], fixed)
 
     def merge_audio(self) -> None:
         """Join separate audio files, in name order, into one; the audio edits apply."""
@@ -289,8 +291,7 @@ class ExportMixin:
     def job_error(self, error) -> None:
         if error == QProcess.ProcessError.FailedToStart:
             self._process = None
-            self._jobs = []
-            self.fail("FFmpeg could not be started.")
+            self.fail("FFmpeg could not be started.")  # the other jobs still run
 
     def job_finished(self, code: int, status) -> None:
         self._process = None
@@ -349,8 +350,12 @@ class ExportMixin:
     def cancel_job(self, target: Path) -> None:
         if self._process is not None and target == self._target:
             waiting, self._jobs = self._jobs, []
-            self.cancel()
+            stopped = self.cancel()
             self.queue_status[target] = "Cancelled"
+            if not stopped:  # never start the next job beside a process that is still writing
+                for job in waiting:
+                    self.queue_status[job[2]] = "Cancelled"
+                return
             self._jobs = waiting
             if waiting:
                 self.set_busy(True)
@@ -359,13 +364,18 @@ class ExportMixin:
             self._jobs = [job for job in self._jobs if job[2] != target]
             self.queue_status[target] = "Cancelled"
 
-    def cancel(self) -> None:
+    def cancel(self) -> bool:
+        """Stop everything; False if FFmpeg has still not exited."""
         process, self._process = self._process, None
         if process is None:
-            return
+            return True
         process.blockSignals(True)
         process.kill()
-        if not process.waitForFinished(5000):
+        stopped = process.waitForFinished(5000)
+        if not stopped:
+            process.kill()
+            stopped = process.waitForFinished(10000)
+        if not stopped:
             logging.warning("FFmpeg did not exit after being killed")
         self.remove_partial()
         for target in [self._target, *(job[2] for job in self._jobs)]:
@@ -373,6 +383,7 @@ class ExportMixin:
         self._jobs = []
         self.set_busy(False)
         self.progress.setValue(0)
+        return stopped
 
     def set_busy(self, busy: bool) -> None:
         self.cancel_button.setEnabled(busy)

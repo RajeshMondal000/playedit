@@ -92,8 +92,8 @@ def geometry(e: dict, width: int, height: int, chosen_height: int) -> tuple[int,
     if e["aspect"]:
         across, down = map(int, e["aspect"].split(":"))
         w, h = (h * across / down, h) if w / h > across / down else (w, w * down / across)
-    if e["out_w"] and e["out_h"]:
-        w, h = e["out_w"], e["out_h"]
+    if e["out_w"] or e["out_h"]:  # a missing side keeps the picture's shape
+        w, h = e["out_w"] or e["out_h"] * w / h, e["out_h"] or e["out_w"] * h / w
     elif e["size"]:
         w, h = map(int, e["size"].split("x"))
     else:
@@ -169,9 +169,25 @@ def preview_filters(edits: dict, width: int, height: int, fps: float) -> str:
     """
     e = {**clean_edits(edits), "speed": 1.0}
     chain = shape(e)
-    if e["size"] or (e["out_w"] and e["out_h"]):
+    if e["size"] or e["out_w"] or e["out_h"]:
         chain.append(resize(e, *geometry(e, width, height, 0)))
     return ",".join(chain + picture(e, fps))
+
+
+@lru_cache(maxsize=16)
+def pixel_formats(encoder: str) -> tuple[str, ...]:
+    """What this FFmpeg build lets the encoder write; () when it cannot be told."""
+    ffmpeg = find_tool("ffmpeg")
+    if not ffmpeg:
+        return ()
+    try:
+        found = subprocess.run([ffmpeg, "-hide_banner", "-h", f"encoder={encoder}"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                               timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    line = re.search(r"Supported pixel formats:(.*)", found.stdout)
+    return tuple(line.group(1).split()) if line else ()
 
 
 HDR_TRANSFERS = ("smpte2084", "arib-std-b67")  # PQ and HLG
