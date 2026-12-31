@@ -5,12 +5,11 @@ small windows of their own floating on its edges.
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QCursor, QPainter
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer
+from PySide6.QtGui import QColor, QCursor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 EDGE, CORNER, STRIP = 7, 16, 30
-THROUGH_OPACITY = 0.75  # how solid the video stays in click-through mode
 CURSORS = {"l": Qt.CursorShape.SizeHorCursor, "r": Qt.CursorShape.SizeHorCursor,
            "t": Qt.CursorShape.SizeVerCursor, "b": Qt.CursorShape.SizeVerCursor,
            "lt": Qt.CursorShape.SizeFDiagCursor, "rb": Qt.CursorShape.SizeFDiagCursor,
@@ -86,14 +85,27 @@ class _ModeButton(QToolButton):
                             | Qt.WindowType.WindowStaysOnTopHint)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet("QToolButton { background: #16211e; color: white; border: 1px solid "
-                           "#14997a; border-radius: 6px; padding: 4px 9px; font-weight: 600; }")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCheckable(True)
+        self.setFixedSize(24, 28)
+
+    def paintEvent(self, _) -> None:  # noqa: N802
+        """Only the pointer is drawn: filled green while click-through is on."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))  # unseen, but clickable
+        shape = QPolygonF([QPointF(x, y) for x, y in (
+            (5, 3), (5, 21), (9.5, 17), (13, 24), (16.5, 22.5), (13, 16), (19, 16))])
+        painter.setBrush(QColor("#14c49a") if self.isChecked() else Qt.BrushStyle.NoBrush)
+        for color, width in ((QColor(0, 0, 0, 170), 3.2), (QColor("white"), 1.4)):
+            painter.setPen(QPen(color, width))  # dark halo, readable on bright video
+            painter.drawPolygon(shape)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
 
     def show_mode(self, through: bool) -> None:
-        self.setText("Make solid" if through else "Click-through")
+        self.setChecked(through)
         self.setToolTip("Return to the normal mini player" if through else
                         "See through the video and click what is behind it")
-        self.adjustSize()
 
 
 class MiniGrips:
@@ -118,7 +130,8 @@ class MiniGrips:
             return
         self.through = on
         self.window.setProperty("through", on)  # read by the control bar
-        self.window.setWindowOpacity(THROUGH_OPACITY if on else 1.0)
+        percent = self.window.player_page.preferences.get("mini_opacity")
+        self.window.setWindowOpacity(max(20, min(100, percent)) / 100 if on else 1.0)
         handle = self.window.windowHandle()
         if handle is not None:  # the handle, so libmpv's window is not recreated
             handle.setFlag(Qt.WindowType.WindowTransparentForInput, on)

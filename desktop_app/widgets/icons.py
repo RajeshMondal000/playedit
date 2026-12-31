@@ -76,6 +76,8 @@ def _draw(p: QPainter, name: str, ink: QColor) -> None:
         for corner in (((4, 9), (4, 4), (9, 4)), ((15, 4), (20, 4), (20, 9)),
                        ((20, 15), (20, 20), (15, 20)), ((9, 20), (4, 20), (4, 15))):
             line(*corner)
+    elif name == "cursor":  # a mouse pointer
+        line((6, 3), (6, 19), (10, 15), (13, 21), (16, 20), (13, 14), (18, 14), (6, 3))
     elif name == "mini":  # a screen with a small window in its corner
         for corner in (((11, 19), (3, 19), (3, 5), (21, 5), (21, 11)),
                        ((13, 13), (21, 13), (21, 19), (13, 19), (13, 13))):

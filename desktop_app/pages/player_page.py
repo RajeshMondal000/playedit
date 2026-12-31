@@ -1072,7 +1072,8 @@ class PlayerPage(QWidget):
         if on:  # only what fits a small window
             self._mini_hidden = [w for w in (
                 self.camera_button, self.audio_button, self.subtitle_button,
-                self.playlist_button) if not w.isHidden()]
+                self.playlist_button, self.fullscreen_button, self.mini_button)
+                if not w.isHidden()]
         for widget in getattr(self, "_mini_hidden", []):
             widget.setVisible(not on)
         for side in (0, 2):  # no centring space in a narrow window

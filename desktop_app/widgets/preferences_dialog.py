@@ -26,6 +26,11 @@ class PreferencesDialog(QDialog):
         self.volume.setRange(0, 100)
         self.volume.setValue(prefs.get("volume"))
         form.addRow("Default volume", self.volume)
+        self.mini_opacity = QSpinBox()
+        self.mini_opacity.setRange(20, 100)
+        self.mini_opacity.setSuffix(" %")
+        self.mini_opacity.setValue(prefs.get("mini_opacity"))
+        form.addRow("Click-through opacity", self.mini_opacity)
 
         def combo(label, options, current):
             box = QComboBox()
@@ -99,7 +104,8 @@ class PreferencesDialog(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "Shortcuts", str(exc))
             return
-        for key, value in (("volume", self.volume.value()), ("speed", self.speed.currentData()),
+        for key, value in (("volume", self.volume.value()), ("mini_opacity", self.mini_opacity.value()),
+                           ("speed", self.speed.currentData()),
                            ("hold_speed", self.hold_speed.currentData()),
                            ("resume", self.resume.currentData()),
                            ("theme", self.theme.currentData()),
