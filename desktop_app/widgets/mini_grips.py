@@ -115,7 +115,7 @@ class _ModeButton(QAbstractButton):
 
 
 class _CloseButton(_ModeButton):
-    """A bare cross that leaves the mini player; the app stays open."""
+    """A bare cross that closes the mini player; the app waits on the taskbar."""
 
     def __init__(self, window: QWidget) -> None:
         super().__init__(window)
@@ -147,7 +147,7 @@ class MiniGrips:
         self.mode.show_mode(False)
         self.mode.clicked.connect(lambda: self.set_through(not self.through))
         self.close = _CloseButton(window)
-        self.close.clicked.connect(lambda: window.set_mini(False))
+        self.close.clicked.connect(lambda: window.close_mini())
         self.timer = QTimer(window)
         self.timer.timeout.connect(self.sync)
 
@@ -217,9 +217,10 @@ class MiniGrips:
         if not self.window.isMinimized() and not popup and (
                 self.through or box.contains(QCursor.pos())):
             self.place()
-            for button in (self.mode, self.close):
-                button.show()
-                button.raise_()
+            self.mode.show()
+            self.mode.raise_()
+            self.close.setVisible(not self.through)  # click-through keeps only the way back
+            self.close.raise_()
         else:
             self.mode.hide()
             self.close.hide()

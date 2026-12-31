@@ -74,6 +74,115 @@ def painter_for(widget) -> QPainter:
     return painter
 
 
+# kind: (what to drop, format pills)
+ZONES = {"play": ("video files", ("4K", "MP4", "MKV", "AVI", "MOV")),
+         "music": ("music files", ("MP3", "FLAC", "WAV", "AAC", "OGG")),
+         "image": ("pictures", ("PNG", "JPG", "WEBP", "BMP")),
+         "edit": ("video files", ())}
+
+
+class DropZone(QLabel):
+    """Click to browse, or drop files on it; details are left out when it is small."""
+
+    browse = Signal()
+    dropped = Signal(list)
+
+    def __init__(self, name: str, accent: str) -> None:
+        super().__init__()
+        self.setObjectName(name)
+        self.accent, self.colors = accent, PALETTES["dark"]
+        self.words, self.pills = ZONES[name.removesuffix("_zone")]
+        self.setAccessibleName(f"Drag and drop {self.words} here or browse")
+        self.setMinimumHeight(40)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAcceptDrops(True)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        p = painter_for(self)
+        play = self.objectName() != "edit_zone"  # the editor has scissors
+        accent, muted = QColor(self.accent), QColor(self.colors["muted"])
+        p.setPen(QPen(QColor(128, 140, 145, 120), 1.2, Qt.PenStyle.DashLine))
+        p.setBrush(QColor(128, 140, 145, 20))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
+        mid = self.width() / 2
+        if self.height() < 80:  # one line: the words and the button side by side
+            button = QRectF(mid + 28, self.height() / 2 - 15, 116, 30)
+            p.setFont(self.font())
+            p.setPen(muted)
+            p.drawText(QRectF(0, 0, mid + 18, self.height()),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"Drop {self.words} here or")
+            self._button(p, button, accent)
+            return
+        full = self.height() >= 134
+        top = (self.height() - 134) / 2 if full else (self.height() - 68) / 2 - 42
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        pen = QPen(muted if play else accent, 2.4 if play else 3.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        p.setPen(pen)
+        if not full:
+            pass  # no room for the picture
+        elif play:  # cloud with an upload arrow
+            cloud = QPainterPath()
+            cloud.moveTo(mid - 9, top + 27)
+            cloud.cubicTo(mid - 24, top + 27, mid - 22, top + 9, mid - 10, top + 11)
+            cloud.cubicTo(mid - 8, top - 3, mid + 12, top - 2, mid + 12, top + 12)
+            cloud.cubicTo(mid + 24, top + 12, mid + 23, top + 27, mid + 10, top + 27)
+            p.drawPath(cloud)
+            for x1, y1, x2, y2 in ((0, 32, 0, 16), (-6, 22, 0, 16), (6, 22, 0, 16)):
+                p.drawLine(QPointF(mid + x1, top + y1), QPointF(mid + x2, top + y2))
+        else:  # scissors
+            y = top + 16
+            for side in (-1, 1):
+                p.drawEllipse(QPointF(mid - 10, y + side * 9), 5.5, 5.5)
+                p.drawLine(QPointF(mid - 6, y + side * 5), QPointF(mid + 15, y - side * 10))
+        p.setFont(self.font())
+        p.setPen(muted)
+        p.drawText(QRectF(0, top + 42, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
+                   f"Drop {self.words} here or")
+        button = QRectF(mid - 58, top + 70, 116, 32)
+        self._button(p, button, accent)
+        if not self.pills or not full or top + 133 > self.height():
+            return
+        font = p.font()
+        font.setBold(False)
+        font.setPointSize(8)
+        p.setFont(font)
+        x = mid - (len(self.pills) * 46 - 6) / 2
+        for text in self.pills:
+            pill = QRectF(x, top + 113, 40, 20)
+            p.setPen(QPen(QColor(128, 140, 145, 120), 1))
+            p.setBrush(QColor(128, 140, 145, 35))
+            p.drawRoundedRect(pill, 10, 10)
+            p.setPen(muted)
+            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
+            x += 46
+
+    def _button(self, p: QPainter, box: QRectF, accent: QColor) -> None:
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(accent.lighter(112) if self.underMouse() else accent)
+        p.drawRoundedRect(box, 7, 7)
+        font = p.font()
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor("white"))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, "Browse Files")
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.browse.emit()
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            event.acceptProposedAction()
+            self.dropped.emit(paths)
+
+
 class Tile(QToolButton):
     """A thumbnail button that grows with its card."""
 
@@ -160,7 +269,10 @@ class Card(QFrame):
                 row.addWidget(chip)
             row.addStretch(1)
             layout.addLayout(row)
-        layout.addStretch(1)
+        self.zone = DropZone(f"{kind}_zone", accent)
+        self.zone.browse.connect(self.browse)
+        self.zone.dropped.connect(self.files)
+        layout.addWidget(self.zone, 1)  # takes the spare height
         if kind in ("play", "edit"):
             layout.addWidget(self.toggle)
             layout.addWidget(self.strip)
@@ -175,11 +287,6 @@ class Card(QFrame):
         button.clicked.connect(lambda *_: self.opened.emit())
         actions = QHBoxLayout()
         actions.addWidget(button, 1)
-        browse = QPushButton("Browse…")
-        browse.setObjectName("chip")
-        browse.setMinimumHeight(38)
-        browse.clicked.connect(lambda *_: self.browse())
-        actions.addWidget(browse)
         if kind == "edit":
             self.recent_button = QPushButton("Recent ▾")
             self.recent_button.setObjectName("chip")
@@ -286,7 +393,7 @@ class HomePage(QWidget):
         logo = QLabel()
         logo_pixmap = QPixmap(str(ASSETS / "logo.png"))
         if not logo_pixmap.isNull():
-            logo.setPixmap(logo_pixmap.scaled(92, 92, Qt.AspectRatioMode.KeepAspectRatio,
+            logo.setPixmap(logo_pixmap.scaled(76, 76, Qt.AspectRatioMode.KeepAspectRatio,
                                               Qt.TransformationMode.SmoothTransformation))
         brand_layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
         title_layout = QHBoxLayout()
@@ -326,8 +433,9 @@ class HomePage(QWidget):
             card.files.connect(files)
         cards = QGridLayout()
         cards.setSpacing(14)
-        for n, card in enumerate(self.cards):
-            cards.addWidget(card, n // 2, n % 2)
+        for card, row, column in ((self.player_card, 0, 0), (self.music_card, 1, 0),
+                                  (self.editor_card, 0, 1), (self.image_card, 1, 1)):
+            cards.addWidget(card, row, column)
         for n in (0, 1):
             cards.setColumnStretch(n, 1)
             cards.setRowStretch(n, 1)
@@ -358,8 +466,8 @@ class HomePage(QWidget):
             if spacer is not None:
                 spacer.changeSize(0, drop)
             body.invalidate()
-        self._body[1].setVisible(self.height() >= 720)
-        self._logo.setVisible(self.height() >= 900)
+        self._body[1].setVisible(self.height() >= 880)
+        self._logo.setVisible(self.height() >= 660)
         self._compact()
         if self.backdrop.isNull():
             self._render()
@@ -369,8 +477,8 @@ class HomePage(QWidget):
     def _compact(self) -> None:
         """Small windows drop the thumbnail strips so that both rows fit."""
         for card in (self.player_card, self.editor_card):
-            card.toggle.setVisible(self.height() >= 800)
-            card.strip.setVisible(card.toggle.isChecked() and self.height() >= 800)
+            card.toggle.setVisible(self.height() >= 700)
+            card.strip.setVisible(card.toggle.isChecked() and self.height() >= 700)
 
     def _render(self) -> None:
         if self.size().isEmpty():
@@ -436,7 +544,7 @@ class HomePage(QWidget):
             self._art_cache[name] = QPixmap(str(ASSETS / f"home_{name}.png"))
         self.art = self._art_cache[name]
         for card in self.cards:
-            card.colors = self.colors
+            card.colors = card.zone.colors = self.colors
             card.update()
         self._render()
 

@@ -213,6 +213,16 @@ class NavigationMixin:
         else:
             self._grips.hide()
 
+    def close_mini(self) -> None:
+        """Close the mini player without bringing the app to the front."""
+        controller = self.player_page.controller
+        if controller is not None and controller.is_loaded:
+            controller.pause()
+        self.setWindowOpacity(0)  # no flash of the full window on the way down
+        self.set_mini(False)
+        self.showMinimized()
+        self.setWindowOpacity(1)
+
     def toggle_fullscreen(self) -> None:
         if self.stack.currentWidget() is self.player_page:
             self.set_fullscreen(not self.isFullScreen())
