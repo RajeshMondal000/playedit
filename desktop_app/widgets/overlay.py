@@ -56,6 +56,7 @@ def add_shadow(widget: QWidget) -> None:
 
 class ControlsOverlay(QWidget):
     HIDE_AFTER = 2.5  # seconds without mouse movement while playing
+    suppressed = False  # the mini player has no top bar
 
     def __init__(self, page: QWidget, surface: QWidget, is_playing,
                  top: bool = False, shade: bool = True) -> None:
@@ -103,7 +104,7 @@ class ControlsOverlay(QWidget):
 
     def sync(self) -> None:
         window = self._page.window()
-        if (not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
+        if (self.suppressed or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
                 or window.property("switching")
                 or QApplication.activeWindow() not in (window, self)):
             self.hide()

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from desktop_app.widgets.mini_grips import MiniGrips
 from PySide6.QtCore import QPoint, QTimer
 
 from desktop_app.widgets.window_frame import PageFade
@@ -136,6 +137,7 @@ class NavigationMixin:
             self.play_from_home(paths)
 
     _mini = False
+    _grips = None
 
     def toggle_mini(self) -> None:
         self.set_mini(not self._mini)
@@ -148,21 +150,36 @@ class NavigationMixin:
             self.set_fullscreen(False)
             self.show_player()
             self._before_mini = self.saveGeometry()
+            self._maximized_before_mini = self.isMaximized()
         self._mini = enabled
         self.top.setVisible(not enabled)
         self.player_page.set_mini(enabled)
         if enabled:
             self.showNormal()
-            self.setMinimumSize(320, 190)
-            self.resize(440, 260)
+            self.setContentsMargins(0, 0, 0, 0)
+            self.stack.setContentsMargins(0, 0, 0, 0)
+            self.setMinimumSize(384, 216)
+            picture = self.player_page._picture_size()
+            shape = picture.height() / picture.width() if picture and picture.width() > 0 else 9 / 16
+            width, height = 480, max(180, min(600, round(480 * shape)))
             area = self.screen().availableGeometry()
-            self.move(area.right() - 460, area.bottom() - 280)
+            self.setGeometry(area.right() - width - 20, area.bottom() - height - 20, width, height)
         else:
             self.setMinimumSize(960, 640)
             self.restoreGeometry(self._before_mini)
+            gap = 3
+            self.stack.setContentsMargins(gap, 0, gap, gap)
+            edge = 0 if self._maximized_before_mini else 4
+            self.setContentsMargins(edge, edge, edge, edge)
         handle = self.windowHandle()
         if handle is not None:  # QWindow flag: keeps the embedded video window alive
             handle.setFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        if self._grips is None:
+            self._grips = MiniGrips(self)
+        if enabled:
+            self._grips.show()
+        else:
+            self._grips.hide()
 
     def toggle_fullscreen(self) -> None:
         if self.stack.currentWidget() is self.player_page:

@@ -114,7 +114,7 @@ class VideoStage(VideoSurface):
     def paintEvent(self, event) -> None:  # noqa: N802
         """A slightly darker panel sets the video area apart from the playlist."""
         super().paintEvent(event)
-        if self.window().isFullScreen():
+        if self.window().isFullScreen() or self.window().property("mini"):
             return
         light = color("#111a17") != "#111a17" and QColor(color("#eaf3f0")).lightness() < 128
         painter = QPainter(self)
@@ -355,6 +355,8 @@ class PlayerPage(QWidget):
         speed_menu.aboutToShow.connect(lambda: self.fill_speed_menu(speed_menu))
         self.fullscreen_button = button(right, "fullscreen", self.fullscreen_requested.emit,
                                         "Fullscreen (F)")
+        self.mini_button = button(right, "mini", self.mini_requested.emit,
+                                  "Mini player (Ctrl+M)")
 
         for widget in (self.camera_button, self.previous_button, self.back_button,
                        self.play_button, self.forward_button, self.next_button,
@@ -365,7 +367,7 @@ class PlayerPage(QWidget):
         for widget in (self.camera_button, self.previous_button, self.back_button,
                        self.play_button, self.forward_button, self.next_button,
                        self.mute_button, self.volume_slider, self.speed_button,
-                       self.fullscreen_button, self.audio_button, self.subtitle_button,
+                       self.fullscreen_button, self.mini_button, self.audio_button, self.subtitle_button,
                        self.playlist_button, self.file_label, self.status_label, times):
             add_shadow(widget)
         self.video_menu = QMenu("Video track", self)
@@ -1062,6 +1064,18 @@ class PlayerPage(QWidget):
         self.mini = on
         self.drawer.set_open(not on and self.playlist_button.isChecked(), animate=False)
         self.stage.setMinimumSize(*((240, 135) if on else (400, 225)))
+        self.window().setProperty("mini", on)  # read by the stage: no padding or panel
+        self.video_surface.setProperty("fullscreen", on)  # the borderless style
+        self.video_surface.style().unpolish(self.video_surface)
+        self.video_surface.style().polish(self.video_surface)
+        self.top_overlay.suppressed = on
+        if on:  # only what fits a small window
+            self._mini_hidden = [w for w in (
+                self.camera_button, self.speed_button, self.volume_slider, self.file_label,
+                self.status_label) if not w.isHidden()]
+        for widget in getattr(self, "_mini_hidden", []):
+            widget.setVisible(not on)
+        self.stage.fitter.fit()
         self.setFocus()
 
     def remember_delay(self) -> None:

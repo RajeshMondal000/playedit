@@ -39,7 +39,8 @@ class StageFitter:
         self._timer.start(150)
 
     def target(self, stage_width: int, stage_height: int) -> QRect:
-        pad = 0 if self.stage.window().isFullScreen() else PAD
+        window = self.stage.window()
+        pad = 0 if window.isFullScreen() or window.property("mini") else PAD
         width = max(1, stage_width - 2 * pad)
         height = max(1, stage_height - 2 * pad)
         size = self._size_of()  # None fills the stage; empty means no picture
