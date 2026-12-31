@@ -1,12 +1,13 @@
 """Home screen: one card each for the player and the editor."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtCore import QPointF
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QImageReader, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -195,6 +196,8 @@ class Tile(QToolButton):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         super().paintEvent(event)
+        if self.property("still"):
+            return
         p = painter_for(self)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(0, 0, 0, 140))
@@ -251,8 +254,9 @@ class Card(QFrame):
         head.addLayout(names, 1)
         layout.addLayout(head)
 
-        self.toggle = QCheckBox("Recent Videos")
-        self.toggle.setToolTip("Show or hide recent videos")
+        noun = {"music": "Music", "image": "Pictures"}.get(kind, "Videos")
+        self.toggle = QCheckBox(f"Recent {noun}")
+        self.toggle.setToolTip(f"Show or hide recent {noun.lower()}")
         self.strip = QWidget()
         self.strip.setObjectName("plain")
         self.strip.setFixedHeight(58)
@@ -273,14 +277,8 @@ class Card(QFrame):
         self.zone.browse.connect(self.browse)
         self.zone.dropped.connect(self.files)
         layout.addWidget(self.zone, 1)  # takes the spare height
-        if kind in ("play", "edit"):
-            layout.addWidget(self.toggle)
-            layout.addWidget(self.strip)
-        else:  # no recent files yet
-            self.toggle.setParent(self)
-            self.toggle.hide()
-            self.strip.setParent(self)
-            self.strip.hide()
+        layout.addWidget(self.toggle)
+        layout.addWidget(self.strip)
 
         button = QPushButton(f"Open {title}  →")
         button.setObjectName(kind)
@@ -359,6 +357,7 @@ class HomePage(QWidget):
         self._render_timer.setSingleShot(True)
         self._render_timer.timeout.connect(self._render)
         self._preferences: Preferences | None = None
+        self.image_recents: Path | None = None
         self._library: Library | None = None
         self._thumbs: dict[Path, QIcon] = {}
         self._queue: list[Path] = []
@@ -476,7 +475,7 @@ class HomePage(QWidget):
 
     def _compact(self) -> None:
         """Small windows drop the thumbnail strips so that both rows fit."""
-        for card in (self.player_card, self.editor_card):
+        for card in self.cards:
             card.toggle.setVisible(self.height() >= 700)
             card.strip.setVisible(card.toggle.isChecked() and self.height() >= 700)
 
@@ -529,7 +528,7 @@ class HomePage(QWidget):
 
     def bind(self, preferences: Preferences, library: Library) -> None:
         self._preferences, self._library = preferences, library
-        for card, key in ((self.player_card, "recent_player"), (self.editor_card, "recent_editor")):
+        for card, key in zip(self.cards, ("recent_player", "recent_music", "recent_image", "recent_editor")):
             card.toggle.setChecked(preferences.get(key))
             card.strip.setVisible(preferences.get(key))
             card.toggle.toggled.connect(
@@ -561,7 +560,15 @@ class HomePage(QWidget):
             return
         self._queue = []
         lengths = {m.path: m.duration for m in self._library.media()}
+        sounds = {p.lstrip("*").lower() for p in AUDIO_PATTERNS.split()}
+        stills = {p.lstrip("*").lower() for p in IMAGE_PATTERNS.split()}
+        try:
+            pictures = [Path(p) for p in json.loads(self.image_recents.read_text("utf-8"))]
+        except (AttributeError, OSError, ValueError, TypeError):
+            pictures = []
         for card, paths, signal in ((self.player_card, list(lengths), self.play_files),
+                                    (self.music_card, list(lengths), self.music_files),
+                                    (self.image_card, pictures, self.image_files),
                                     (self.editor_card, editor_recents(), self.edit_files)):
             while card.tiles.count():
                 item = card.tiles.takeAt(0)
@@ -575,7 +582,8 @@ class HomePage(QWidget):
             # Newest first; the same video reached by another path or a copy counts once.
             unique = {}
             for p in paths:
-                if p.suffix.lower() in VIDEO_EXT and p.is_file():
+                kinds = {"music": sounds, "image": stills}.get(card.kind, VIDEO_EXT)
+                if p.suffix.lower() in kinds and p.is_file():
                     unique.setdefault((p.name.casefold(), p.stat().st_size), p)
                     if len(unique) == 4:
                         break
@@ -586,14 +594,23 @@ class HomePage(QWidget):
                 tile.setToolTip(path.name)
                 tile.setAccessibleName(path.name)
                 tile.setProperty("path", str(path))
-                if path in self._thumbs:
+                if card.kind == "music":
+                    tile.setText("♫")
+                elif card.kind == "image":
+                    tile.setProperty("still", True)
+                    reader = QImageReader(str(path))
+                    reader.setAutoTransform(True)
+                    if reader.size().isValid():
+                        reader.setScaledSize(reader.size().scaled(184, 104, Qt.AspectRatioMode.KeepAspectRatio))
+                    tile.setIcon(QIcon(QPixmap.fromImage(reader.read())))
+                elif path in self._thumbs:
                     tile.setIcon(self._thumbs[path])
                 else:
                     self._queue.append(path)
                 tile.clicked.connect(lambda *_, p=str(path), s=signal: s.emit([p]))
                 card.tiles.addWidget(tile)
             if not found:
-                empty = QLabel("No recent videos yet")
+                empty = QLabel(f"No {card.toggle.text().lower()} yet")
                 empty.setObjectName("muted")
                 card.tiles.addWidget(empty)
             card.tiles.addStretch(100 if not found else 1)

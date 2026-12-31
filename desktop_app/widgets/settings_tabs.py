@@ -1,9 +1,9 @@
 """Editor settings: pages with an icon column on the right that can also show the names."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+    QAbstractSlider, QAbstractSpinBox, QButtonGroup, QComboBox, QHBoxLayout, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from desktop_app.widgets.icons import icon
 
@@ -43,6 +43,23 @@ class SettingsTabs(QWidget):
         self.menu_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu_button.setToolTip("Show tab names")
         self.menu_button.toggled.connect(self.show_names)
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.guard(self)
+
+    def guard(self, root: QWidget) -> None:
+        """Scrolling over a control must scroll the panel, never change the value."""
+        for widget in root.findChildren(QWidget):
+            if (isinstance(widget, (QAbstractSpinBox, QComboBox))
+                    or (isinstance(widget, QAbstractSlider) and widget.metaObject().className() != "QScrollBar")):
+                widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Wheel:
+            event.ignore()  # lets the event carry on to the scroll area
+            return True
+        return super().eventFilter(watched, event)
 
     def show_names(self, shown: bool) -> None:
         self._holder.setFixedWidth(NAMED_WIDTH if shown else ICON_WIDTH)

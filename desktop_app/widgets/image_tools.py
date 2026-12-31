@@ -3,12 +3,29 @@ from dataclasses import replace
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QColorDialog, QComboBox, QFileDialog, QInputDialog, QLabel,
-                               QListWidget, QSlider, QSpinBox, QWidget)
+from PySide6.QtWidgets import (QColorDialog, QComboBox, QFileDialog, QFormLayout, QGridLayout, QInputDialog, QLabel,
+                               QListWidget, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services.image_layers import BANDS, Layer, curve_table
 from desktop_app.widgets.tool_style import button
+
+
+def heading(layout, title):
+    label = QLabel(title)
+    label.setStyleSheet("font-weight:700; margin-top:8px;")
+    layout.addWidget(label)
+
+
+def grid(layout, title, actions):
+    """A titled group of buttons, two to a row."""
+    heading(layout, title)
+    cells = QGridLayout()
+    layout.addLayout(cells)
+    for n, (text, action) in enumerate(actions):
+        cell = QVBoxLayout()
+        cells.addLayout(cell, n // 2, n % 2)
+        button(cell, text, action)
 
 
 class Curve(QWidget):
@@ -71,8 +88,11 @@ class Advanced:
         self.band = QComboBox()
         self.band.addItems(BANDS)
         self.band.currentIndexChanged.connect(self.sync)
-        for widget in (box, self.channel, self.curve, self.band):
-            layout.addWidget(widget)
+        for title, widget in (("White balance", box), ("Curves", self.channel), (None, self.curve),
+                              ("Colour ranges (HSL)", self.band)):
+            if title:
+                heading(layout, title)
+            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter if widget is self.curve else Qt.AlignmentFlag(0))
         self.hsl = []
         for i, name in enumerate(("Hue", "Saturation", "Lightness")):
             slider = QSlider(Qt.Orientation.Horizontal)
@@ -82,8 +102,6 @@ class Advanced:
             layout.addWidget(QLabel(name))
             layout.addWidget(slider)
             self.hsl.append(slider)
-        button(layout, "Fix perspective: click 4 corners", lambda: page.set_mode("corners"))
-        layout.addStretch(1)
 
     def temperature(self, warm, tint):
         values = list(self.page.document.state.values)
@@ -118,35 +136,34 @@ class Layers:
         self.page, self.colour = page, "#ff3b30"
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self.sync_fields)
+        self.list.setFixedHeight(120)
         layout.addWidget(self.list)
-        for text, action in (("Add text", self.text), ("Add image", self.image),
-                             ("Add paint layer", lambda: self.add(Layer("paint", "Paint")))):
-            button(layout, text, action)
-        for kind in ("rectangle", "ellipse", "line"):
-            button(layout, f"Add {kind}", lambda k=kind: self.add(Layer(k, k.title(), colour=self.colour)))
-        button(layout, "Colour…", self.pick)
-        self.fields = {}
+        grid(layout, "Add", [("Text", self.text), ("Image", self.image),
+             ("Paint", lambda: self.add(Layer("paint", "Paint"))), ("Colour…", self.pick),
+             *((k.title(), lambda k=k: self.add(Layer(k, k.title(), colour=self.colour)))
+               for k in ("rectangle", "ellipse", "line"))])
+        grid(layout, "Arrange", [("Up", lambda: self.order(1)), ("Down", lambda: self.order(-1)),
+             ("Show / hide", self.toggle), ("Duplicate", self.duplicate), ("Delete", self.delete),
+             ("Move", lambda: page.set_mode("move"))])
+        self.fields, form = {}, QFormLayout()
+        layout.addLayout(form)
         for key, label, low, high in (("size", "Size %", 1, 300), ("angle", "Angle", -180, 180),
                                       ("opacity", "Opacity %", 0, 100)):
             spin = QSpinBox()
             spin.setRange(low, high)
             spin.setKeyboardTracking(False)
             spin.valueChanged.connect(lambda v, k=key: self.change(**{k: v / 100 if k == "size" else v}))
-            layout.addWidget(QLabel(label))
-            layout.addWidget(spin)
+            form.addRow(label, spin)
             self.fields[key] = spin
-        for text, action in (("Move (drag on picture)", lambda: page.set_mode("move")),
-                             ("Brush", lambda: page.set_mode("brush")),
-                             ("Eraser / mask", lambda: page.set_mode("erase")),
-                             ("Show / hide", self.toggle), ("Duplicate", self.duplicate),
-                             ("Move up", lambda: self.order(1)), ("Move down", lambda: self.order(-1)),
-                             ("Delete layer", self.delete)):
-            button(layout, text, action)
+        grid(layout, "Draw and mask", [("Brush", lambda: page.set_mode("brush")),
+             ("Eraser", lambda: page.set_mode("erase"))])
         self.width = QSpinBox()
         self.width.setRange(1, 30)
         self.width.setValue(2)
-        layout.addWidget(QLabel("Brush width %"))
-        layout.addWidget(self.width)
+        row = QFormLayout()
+        row.addRow("Brush width %", self.width)
+        layout.addLayout(row)
+        layout.addStretch(1)
 
     # rows are top layer first, with "Background" last
     def index(self):
