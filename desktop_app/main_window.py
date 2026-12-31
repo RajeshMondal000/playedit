@@ -14,7 +14,7 @@ from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
-from desktop_app.pages.feature_pages import ImageEditorPage
+from desktop_app.pages.image_page import ImageEditorPage
 from desktop_app.pages.music_page import MusicPlayerPage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
@@ -106,7 +106,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.stack.addWidget(self.player_page)
         self.stack.addWidget(self.editor_page)
         self.music_page = MusicPlayerPage(self.player_page, self)
-        self.image_page = ImageEditorPage(self)
+        self.image_page = ImageEditorPage(
+            self.player_page._state_file.with_name("recent_images.json"), self)
         self.stack.addWidget(self.music_page)
         self.stack.addWidget(self.image_page)
         for page in (self.music_page, self.image_page):
@@ -259,6 +260,11 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
     def closeEvent(self, event) -> None:  # noqa: N802
         if self.editor_page.is_exporting and QMessageBox.question(
                 self, "Export running", "Closing will cancel the export. Close anyway?") \
+                != QMessageBox.StandardButton.Yes:
+            event.ignore()
+            return
+        if self.image_page.unsaved and QMessageBox.question(
+                self, "Unsaved pictures", "Some edits are not exported. Close anyway?") \
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return

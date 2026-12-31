@@ -1,5 +1,6 @@
 # Runtime dependencies (build_exe.cmd also installs PyInstaller).
 PySide6>=6.8,<7
 mpv==1.0.8
+Pillow>=10
 
 psutil>=6,<8
