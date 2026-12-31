@@ -109,7 +109,7 @@ class ControlsOverlay(QWidget):
         if floating != self._floating:  # or the topmost video window covers the controls
             self._floating = floating
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, floating)
-        if (self.suppressed or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
+        if (self.suppressed or window.property("through") or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
                 or window.property("switching")
                 or not floating and QApplication.activeWindow() not in (window, self)):
             self.hide()

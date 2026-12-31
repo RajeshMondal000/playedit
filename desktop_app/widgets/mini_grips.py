@@ -6,10 +6,11 @@ small windows of their own floating on its edges.
 from __future__ import annotations
 
 from PySide6.QtCore import QRect, Qt, QTimer
-from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtGui import QColor, QCursor, QPainter
+from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 
 EDGE, CORNER, STRIP = 7, 16, 30
+THROUGH_OPACITY = 0.75  # how solid the video stays in click-through mode
 CURSORS = {"l": Qt.CursorShape.SizeHorCursor, "r": Qt.CursorShape.SizeHorCursor,
            "t": Qt.CursorShape.SizeVerCursor, "b": Qt.CursorShape.SizeVerCursor,
            "lt": Qt.CursorShape.SizeFDiagCursor, "rb": Qt.CursorShape.SizeFDiagCursor,
@@ -75,12 +76,36 @@ class _Grip(QWidget):
         self._start = None
 
 
+class _ModeButton(QToolButton):
+    """Its own window, so it stays clickable while the player lets clicks through."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowDoesNotAcceptFocus
+                            | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QToolButton { background: #16211e; color: white; border: 1px solid "
+                           "#14997a; border-radius: 6px; padding: 4px 9px; font-weight: 600; }")
+
+    def show_mode(self, through: bool) -> None:
+        self.setText("Make solid" if through else "Click-through")
+        self.setToolTip("Return to the normal mini player" if through else
+                        "See through the video and click what is behind it")
+        self.adjustSize()
+
+
 class MiniGrips:
     def __init__(self, window: QWidget) -> None:
         self.window, self.shape = window, 9 / 16
         # The strip first, so that the edges and corners stay above it.
         self.grips = [_Grip(window, e) for e in
                       ("move", "l", "r", "t", "b", "lt", "rt", "lb", "rb")]
+        self.through = False
+        self.mode = _ModeButton(window)
+        self.mode.show_mode(False)
+        self.mode.clicked.connect(lambda: self.set_through(not self.through))
         self.timer = QTimer(window)
         self.timer.timeout.connect(self.sync)
 
@@ -88,8 +113,22 @@ class MiniGrips:
         self.timer.start(50)
         self.sync()
 
+    def set_through(self, on: bool) -> None:
+        if on == self.through:
+            return
+        self.through = on
+        self.window.setProperty("through", on)  # read by the control bar
+        self.window.setWindowOpacity(THROUGH_OPACITY if on else 1.0)
+        handle = self.window.windowHandle()
+        if handle is not None:  # the handle, so libmpv's window is not recreated
+            handle.setFlag(Qt.WindowType.WindowTransparentForInput, on)
+        self.mode.show_mode(on)
+        self.sync()
+
     def hide(self) -> None:
+        self.set_through(False)
         self.timer.stop()
+        self.mode.hide()
         for grip in self.grips:
             grip.hide()
 
@@ -114,6 +153,7 @@ class MiniGrips:
         box = self.window.geometry()
         for grip in self.grips:
             grip.setGeometry(area(box, grip.edges))
+        self.mode.move(box.right() - self.mode.width() - 8, box.top() + EDGE + 3)
 
     def sync(self) -> None:
         if not self.window.isMinimized():
@@ -121,10 +161,18 @@ class MiniGrips:
         box = self.window.geometry()
         popup = QApplication.activePopupWidget() is not None
         for grip in self.grips:
-            if self.window.isMinimized() or popup:
+            if self.window.isMinimized() or popup or self.through:
                 grip.hide()
                 continue
             grip.setGeometry(area(box, grip.edges))
             if not grip.isVisible():
                 grip.show()
             grip.raise_()  # stays above the control bar
+        # Always there in click-through mode (the way back), otherwise on hover.
+        if not self.window.isMinimized() and not popup and (
+                self.through or box.contains(QCursor.pos())):
+            self.place()
+            self.mode.show()
+            self.mode.raise_()
+        else:
+            self.mode.hide()
