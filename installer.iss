@@ -58,7 +58,7 @@ Root: HKA; Subkey: "Software\Classes\PlayEdit.Video\DefaultIcon"; ValueType: str
 Root: HKA; Subkey: "Software\Classes\PlayEdit.Video\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
 Root: HKA; Subkey: "Software\PlayEdit"; Flags: uninsdeletekeyifempty
 Root: HKA; Subkey: "Software\PlayEdit\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
-Root: HKA; Subkey: "Software\PlayEdit\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Video player and editor"
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Video and music player, image and video editor"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "PlayEdit"; ValueData: "Software\PlayEdit\Capabilities"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp4"; ValueData: "PlayEdit.Video"
 Root: HKA; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Video"; ValueData: ""; Flags: uninsdeletevalue

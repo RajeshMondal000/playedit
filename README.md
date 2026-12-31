@@ -1,8 +1,10 @@
 # PlayEdit
 
-A Windows desktop video player and editor in one app. Watch with libmpv, then trim, cut, merge and compress with FFmpeg. Your files stay on your computer.
+A Windows desktop app with four tools: Video Player, Music Player, Image Editor and Video Editor. Watch with libmpv, then trim, cut, merge and compress with FFmpeg. Your files stay on your computer.
 
 ## Features
+
+The home screen opens each tool. Dropped pictures open in the Image Editor; video, audio and `.playedit` files open as before. The Music Player and Image Editor are early shells: audio plays in the Video Player, and pictures can only be viewed.
 
 **Player**
 - Video and audio playback with playlists (M3U/M3U8)

@@ -14,6 +14,7 @@ from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
 from desktop_app.pages.editor_page import EditorPage
 from desktop_app.pages.home_page import HomePage
+from desktop_app.pages.feature_pages import ImageEditorPage, MusicPlayerPage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
 from desktop_app.widgets.overlay import ControlsOverlay
@@ -103,6 +104,18 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.player_page)
         self.stack.addWidget(self.editor_page)
+        self.music_page = MusicPlayerPage(self)
+        self.image_page = ImageEditorPage(self)
+        self.stack.addWidget(self.music_page)
+        self.stack.addWidget(self.image_page)
+        for page in (self.music_page, self.image_page):
+            page.home_requested.connect(self.show_home)
+        self.music_page.play_requested.connect(self.play_from_home)
+        self.home_page.open_music_requested.connect(self.show_music)
+        self.home_page.open_image_requested.connect(self.show_image_editor)
+        self.home_page.music_files.connect(self.play_from_home)
+        self.home_page.image_files.connect(self.open_images)
+        self.home_page.dropped.connect(self.open_by_type)
 
         self.home_page.open_player_requested.connect(self.show_player)
         self.home_page.open_editor_requested.connect(self.show_editor)
@@ -238,7 +251,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
             self,
             "About PlayEdit",
             "PlayEdit \n"
-            "Video player with playlist\n\n"
+            "Video player, music player, image editor and video editor\n\n"
             "Local-first media playback powered by libmpv.\n"
             "Includes the FFmpeg-based video editor.",
         )

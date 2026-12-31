@@ -7,9 +7,10 @@ from PySide6.QtCore import QTimer
 from PySide6.QtCore import QPointF
 from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
+from desktop_app.app_mode import AUDIO_PATTERNS, IMAGE_PATTERNS
 from desktop_app.styles import accented
 from desktop_app.services.recent import editor_recents
 from desktop_app.widgets.theme_switch import ThemeSwitch
@@ -29,10 +30,9 @@ PALETTES = {
                  line="rgba(255,255,255,80)", tints=("#1f4a44", "#4a2f24"), alpha=200),
 }
 GREEN, ORANGE = "#17ad7c", "#f97316"
+VIOLET, BLUE = "#8b5cf6", "#2f80ed"
 # Lower values soften the homepage backdrop more; 1.0 keeps it crisp.
 BACKGROUND_SOFTENING = 0.70
-# Pixel offset for the home content's vertical position. Negative moves it up.
-HOME_CONTENT_Y_OFFSET = -40
 STYLE = """
 #home QLabel, #home QCheckBox, #home QWidget#plain {{ background: transparent; color: {text}; }}
 #home QFrame#card {{ background: transparent; border: none; }}
@@ -57,6 +57,10 @@ STYLE = """
 #home QPushButton#chip:hover {{ border-color: {orange}; }}
 #home QPushButton#play, #home QPushButton#edit {{ color: white; border: none; border-radius: 8px;
     padding: 10px; font-weight: 700; }}
+#home QPushButton#music, #home QPushButton#image {{ color: white; border: none;
+    border-radius: 8px; padding: 10px; font-weight: 700; }}
+#home QPushButton#music {{ background: #7c4fe0; }}
+#home QPushButton#image {{ background: #2870d4; }}
 #home QPushButton#play {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0f8f6c, stop:1 #1fb58a); }}
 #home QPushButton#edit {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #e56a12, stop:1 #f7973f); }}
 #home QToolButton {{ background: {chip}; border: 1px solid {line}; border-radius: 8px; padding: 0; }}
@@ -68,91 +72,6 @@ def painter_for(widget) -> QPainter:
     painter = QPainter(widget)
     painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     return painter
-
-
-class DropZone(QLabel):
-    """Click to browse, or drop videos on it."""
-
-    browse = Signal()
-    dropped = Signal(list)
-
-    def __init__(self, name: str, accent: str) -> None:
-        super().__init__()
-        self.setObjectName(name)
-        self.accent, self.colors = accent, PALETTES["dark"]
-        self.setAccessibleName("Drag and drop video here or browse")
-        self.setMinimumHeight(144)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAcceptDrops(True)
-
-    def paintEvent(self, event) -> None:  # noqa: N802
-        p = painter_for(self)
-        play = self.objectName() == "play_zone"
-        accent, muted = QColor(self.accent), QColor(self.colors["muted"])
-        p.setPen(QPen(QColor(128, 140, 145, 120), 1.2, Qt.PenStyle.DashLine))
-        p.setBrush(QColor(128, 140, 145, 20))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
-        mid = self.width() / 2
-        top = (self.height() - 134) / 2
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        pen = QPen(muted if play else accent, 2.4 if play else 3.2)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        p.setPen(pen)
-        if play:  # cloud with an upload arrow
-            cloud = QPainterPath()
-            cloud.moveTo(mid - 9, top + 27)
-            cloud.cubicTo(mid - 24, top + 27, mid - 22, top + 9, mid - 10, top + 11)
-            cloud.cubicTo(mid - 8, top - 3, mid + 12, top - 2, mid + 12, top + 12)
-            cloud.cubicTo(mid + 24, top + 12, mid + 23, top + 27, mid + 10, top + 27)
-            p.drawPath(cloud)
-            for x1, y1, x2, y2 in ((0, 32, 0, 16), (-6, 22, 0, 16), (6, 22, 0, 16)):
-                p.drawLine(QPointF(mid + x1, top + y1), QPointF(mid + x2, top + y2))
-        else:  # scissors
-            y = top + 16
-            for side in (-1, 1):
-                p.drawEllipse(QPointF(mid - 10, y + side * 9), 5.5, 5.5)
-                p.drawLine(QPointF(mid - 6, y + side * 5), QPointF(mid + 15, y - side * 10))
-        p.setFont(self.font())
-        p.setPen(muted)
-        p.drawText(QRectF(0, top + 42, self.width(), 18), Qt.AlignmentFlag.AlignCenter,
-                   "Drop video files here or")
-        button = QRectF(mid - 58, top + 70, 116, 32)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(accent.lighter(112) if self.underMouse() else accent)
-        p.drawRoundedRect(button, 7, 7)
-        font = p.font()
-        font.setBold(True)
-        p.setFont(font)
-        p.setPen(QColor("white"))
-        p.drawText(button, Qt.AlignmentFlag.AlignCenter, "Browse Files")
-        if not play:
-            return
-        font.setBold(False)
-        font.setPointSize(8)
-        p.setFont(font)
-        x = mid - (5 * 40 + 4 * 6) / 2
-        for text in ("4K", "MP4", "MKV", "AVI", "MOV"):
-            pill = QRectF(x, top + 113, 40, 20)
-            p.setPen(QPen(QColor(128, 140, 145, 120), 1))
-            p.setBrush(QColor(128, 140, 145, 35))
-            p.drawRoundedRect(pill, 10, 10)
-            p.setPen(muted)
-            p.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
-            x += 46
-
-    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.browse.emit()
-
-    def dragEnterEvent(self, event) -> None:  # noqa: N802
-        if event.mimeData().hasUrls():
-            event.acceptProposedAction()
-
-    def dropEvent(self, event) -> None:  # noqa: N802
-        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            event.acceptProposedAction()
-            self.dropped.emit(paths)
 
 
 class Tile(QToolButton):
@@ -194,44 +113,34 @@ class Card(QFrame):
     files = Signal(list)
     tool = Signal(str)
 
-    def __init__(self, kind: str, symbol: str, accent: str, eyebrow: str, title: str) -> None:
+    def __init__(self, kind: str, symbol: str, accent: str, title: str, text: str,
+                 patterns: str) -> None:
         super().__init__()
         self.setObjectName("card")
         self.kind, self.accent, self.colors = kind, accent, PALETTES["dark"]
+        self.patterns = patterns
+        self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(10)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(8)
 
         head = QHBoxLayout()
-        head.setSpacing(14)
+        head.setSpacing(12)
         badge = QLabel(symbol)
-        badge.setFixedSize(54, 54)
+        badge.setFixedSize(46, 46)
         badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge.setStyleSheet(f"background: {accent}; color: white; border-radius: 10px; font-size: 18pt;")
+        badge.setStyleSheet(f"background: {accent}; color: white; border-radius: 10px; font-size: 16pt;")
         names = QVBoxLayout()
         names.setSpacing(0)
-        names.addStretch(1)  # keeps both lines together, centred on the badge
-        small = QLabel(eyebrow)
-        small.setStyleSheet(f"color: {accent}; font-size: 8pt; font-weight: 700;")
         large = QLabel(title)
         large.setObjectName("title")
-        names.addWidget(small)
+        small = QLabel(text)
+        small.setObjectName("muted")
         names.addWidget(large)
-        names.addStretch(1)
+        names.addWidget(small)
         head.addWidget(badge)
         head.addLayout(names, 1)
-        status = QLabel("●  Ready" if kind == "play" else "●  Offline Local")
-        status.setStyleSheet(f"color: {accent}; border: 1px solid {accent}; border-radius: 11px;"
-                             " padding: 2px 9px; font-size: 8pt; font-weight: 600;")
-        status.setFixedHeight(23)
-        head.addWidget(status, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(head)
-        layout.addSpacing(8)  # room for the divider
-
-        zone = self.zone = DropZone(f"{kind}_zone", accent)
-        zone.browse.connect(self.browse)
-        zone.dropped.connect(self.files)
-        layout.addWidget(zone, 1)  # takes the spare height
 
         self.toggle = QCheckBox("Recent Videos")
         self.toggle.setToolTip("Show or hide recent videos")
@@ -240,42 +149,37 @@ class Card(QFrame):
         self.strip.setFixedHeight(58)
         self.tiles = QHBoxLayout(self.strip)
         self.tiles.setContentsMargins(0, 0, 0, 0)
-        if kind == "play":
-            layout.addWidget(self.toggle)
-            layout.addWidget(self.strip)
-        else:
-            quick_tools = QWidget()
-            quick_tools.setFixedHeight(52)
-            quick_tools.setStyleSheet(
-                "QPushButton#chip { padding: 2px 5px; min-height: 20px; font-size: 8pt; }")
-            quick_layout = QVBoxLayout(quick_tools)
-            quick_layout.setContentsMargins(0, 0, 0, 0)
-            quick_layout.setSpacing(6)
-            heading = QLabel("Quick Tools")
-            heading.setStyleSheet("font-weight: 700;")
-            title_row = QHBoxLayout()
-            title_row.addWidget(heading)
-            title_row.addStretch(1)
-            title_row.addWidget(self.toggle)  # shares the line to save height
-            quick_layout.addLayout(title_row)
+        if kind == "edit":
             row = QHBoxLayout()
-            row.setSpacing(6)
-            for text in ("Trim", "Merge", "Compress", "Speed", "Effects", "Convert"):
-                chip = QPushButton(text)
+            row.setSpacing(5)
+            for name in ("Trim", "Merge", "Compress", "Speed", "Effects", "Convert"):
+                chip = QPushButton(name)
                 chip.setObjectName("chip")
-                chip.clicked.connect(lambda *_, t=text: self.tool.emit(t))
+                chip.setStyleSheet("QPushButton#chip { padding: 3px 4px; font-size: 8pt; }")
+                chip.clicked.connect(lambda *_, t=name: self.tool.emit(t))
                 row.addWidget(chip)
             row.addStretch(1)
-            quick_layout.addLayout(row)
-            quick_layout.addStretch(1)
-            layout.addWidget(quick_tools)
+            layout.addLayout(row)
+        layout.addStretch(1)
+        if kind in ("play", "edit"):
+            layout.addWidget(self.toggle)
             layout.addWidget(self.strip)
+        else:  # no recent files yet
+            self.toggle.setParent(self)
+            self.toggle.hide()
+            self.strip.setParent(self)
+            self.strip.hide()
 
         button = QPushButton(f"Open {title}  →")
         button.setObjectName(kind)
         button.clicked.connect(lambda *_: self.opened.emit())
         actions = QHBoxLayout()
         actions.addWidget(button, 1)
+        browse = QPushButton("Browse…")
+        browse.setObjectName("chip")
+        browse.setMinimumHeight(38)
+        browse.clicked.connect(lambda *_: self.browse())
+        actions.addWidget(browse)
         if kind == "edit":
             self.recent_button = QPushButton("Recent ▾")
             self.recent_button.setObjectName("chip")
@@ -284,13 +188,23 @@ class Card(QFrame):
             actions.addWidget(self.recent_button)
         layout.addLayout(actions)
 
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        if paths:
+            event.acceptProposedAction()
+            self.files.emit(paths)
+
     def paintEvent(self, event) -> None:  # noqa: N802
         p = painter_for(self)
         shape = QPainterPath()
         shape.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
         p.save()
         p.setClipPath(shape)
-        tint = QColor(self.colors["tints"][self.kind == "edit"])
+        tint = QColor(self.colors["tints"][self.kind in ("edit", "music")])
         tint.setAlpha(self.colors["alpha"])
         p.fillPath(shape, tint)
         p.restore()
@@ -305,14 +219,9 @@ class Card(QFrame):
         edge.setAlpha(210)
         p.setPen(QPen(edge, 1.4))
         p.drawPath(shape)
-        edge.setAlpha(55)
-        p.setPen(QPen(edge, 1))
-        y = self.zone.y() - 9
-        p.drawLine(1, y, self.width() - 2, y)
 
     def browse(self) -> None:
-        patterns = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXT))
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open video", "", f"Video ({patterns})")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open files", "", f"Files ({self.patterns})")
         if paths:
             self.files.emit(paths)
 
@@ -320,6 +229,11 @@ class Card(QFrame):
 class HomePage(QWidget):
     open_player_requested = Signal()
     open_editor_requested = Signal()
+    open_music_requested = Signal()
+    open_image_requested = Signal()
+    music_files = Signal(list)
+    image_files = Signal(list)
+    dropped = Signal(list)  # dropped outside the cards: routed by file type
     play_files = Signal(list)
     edit_files = Signal(list)
     theme_requested = Signal()
@@ -393,19 +307,33 @@ class HomePage(QWidget):
         body.addWidget(tagline)
         body.addSpacing(14)
 
-        self.player_card = Card("play", "▶", GREEN, "WATCH & MANAGE", "Video Player")
-        self.editor_card = Card("edit", "✂", ORANGE, "CREATE & PROCESS", "Video Editor")
-        self.player_card.opened.connect(self.open_player_requested)
-        self.editor_card.opened.connect(self.open_editor_requested)
-        self.player_card.files.connect(self.play_files)
-        self.editor_card.files.connect(self.edit_files)
-        cards = QHBoxLayout()
-        cards.setSpacing(18)
-        cards.addWidget(self.player_card, 1)
-        cards.addWidget(self.editor_card, 1)
+        videos = " ".join(f"*{ext}" for ext in sorted(VIDEO_EXT))
+        self.player_card = Card("play", "▶", GREEN, "Video Player",
+                                "Videos, playlists, subtitles and playback", videos)
+        self.music_card = Card("music", "♫", VIOLET, "Music Player",
+                               "Music, albums, artists and playlists", AUDIO_PATTERNS)
+        self.image_card = Card("image", "▣", BLUE, "Image Editor",
+                               "Crop, resize, adjust and export images", IMAGE_PATTERNS)
+        self.editor_card = Card("edit", "✂", ORANGE, "Video Editor",
+                                "Multi-track editing, effects and export", videos)
+        self.cards = (self.player_card, self.music_card, self.image_card, self.editor_card)
+        for card, opened, files in (
+                (self.player_card, self.open_player_requested, self.play_files),
+                (self.music_card, self.open_music_requested, self.music_files),
+                (self.image_card, self.open_image_requested, self.image_files),
+                (self.editor_card, self.open_editor_requested, self.edit_files)):
+            card.opened.connect(opened)
+            card.files.connect(files)
+        cards = QGridLayout()
+        cards.setSpacing(14)
+        for n, card in enumerate(self.cards):
+            cards.addWidget(card, n // 2, n % 2)
+        for n in (0, 1):
+            cards.setColumnStretch(n, 1)
+            cards.setRowStretch(n, 1)
         body.addLayout(cards, 1)
         body.addSpacing(14)
-        tip = QLabel("💡 Tip: Drag && drop any video file here to start instantly   •   "
+        tip = QLabel("💡 Tip: Drag && drop videos, music, pictures or projects here   •   "
                      "Local processing · 100% secure on this computer".replace("&&", "&"))
         tip.setObjectName("tip")
         body.addWidget(tip, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -421,8 +349,7 @@ class HomePage(QWidget):
         for label in self._body[:2]:
             label.setContentsMargins(side - 36, 0, 0, 0)
         self._body[2].setContentsMargins(side - 36, 0, side - 36, 0)
-        drop = max(0, max(4, min(int(self.height() * .17) - 46,
-                                 int(self.height() - 700))) + HOME_CONTENT_Y_OFFSET)
+        drop = max(0, min(int(self.height() * .1) - 40, self.height() - 900))
         body_item = self._root.itemAt(1)
         body = body_item.layout() if body_item is not None else None
         if body is not None:
@@ -432,11 +359,18 @@ class HomePage(QWidget):
                 spacer.changeSize(0, drop)
             body.invalidate()
         self._body[1].setVisible(self.height() >= 720)
-        self._logo.setVisible(self.height() >= 660)
+        self._logo.setVisible(self.height() >= 900)
+        self._compact()
         if self.backdrop.isNull():
             self._render()
         else:
             self._render_timer.start(80)
+
+    def _compact(self) -> None:
+        """Small windows drop the thumbnail strips so that both rows fit."""
+        for card in (self.player_card, self.editor_card):
+            card.toggle.setVisible(self.height() >= 800)
+            card.strip.setVisible(card.toggle.isChecked() and self.height() >= 800)
 
     def _render(self) -> None:
         if self.size().isEmpty():
@@ -483,7 +417,7 @@ class HomePage(QWidget):
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
         if paths:
             event.acceptProposedAction()
-            self.play_files.emit(paths)
+            self.dropped.emit(paths)
 
     def bind(self, preferences: Preferences, library: Library) -> None:
         self._preferences, self._library = preferences, library
@@ -501,8 +435,8 @@ class HomePage(QWidget):
         if name not in self._art_cache:  # decode each large picture only once
             self._art_cache[name] = QPixmap(str(ASSETS / f"home_{name}.png"))
         self.art = self._art_cache[name]
-        for card in (self.player_card, self.editor_card):
-            card.colors = card.zone.colors = self.colors
+        for card in self.cards:
+            card.colors = self.colors
             card.update()
         self._render()
 
@@ -511,7 +445,7 @@ class HomePage(QWidget):
             return
         self._preferences.set(key, shown)
         self._preferences.sync()
-        card.strip.setVisible(shown)
+        self._compact()
         self.refresh()
 
     def refresh(self) -> None:

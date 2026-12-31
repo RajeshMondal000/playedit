@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from desktop_app.app_mode import AppMode, split_drop
 from desktop_app.widgets.mini_grips import MiniGrips
 from PySide6.QtCore import QPoint, QTimer
 
@@ -12,6 +13,37 @@ from desktop_app.widgets.window_frame import PageFade
 
 class NavigationMixin:
     """Part of MainWindow."""
+
+    @property
+    def mode(self) -> AppMode | None:
+        """The tool on screen; None on Home."""
+        return {self.player_page: AppMode.VIDEO_PLAYER, self.music_page: AppMode.MUSIC_PLAYER,
+                self.image_page: AppMode.IMAGE_EDITOR, self.editor_page: AppMode.VIDEO_EDITOR
+                }.get(self.stack.currentWidget())
+
+    def _has_header(self) -> bool:
+        """Only the video tools use the shared header with its menus."""
+        return self.mode in (AppMode.VIDEO_PLAYER, AppMode.VIDEO_EDITOR)
+
+    def show_music(self) -> None:
+        self._leave_player()
+        self._go(self.music_page)
+
+    def show_image_editor(self) -> None:
+        self._leave_player()
+        self._go(self.image_page)
+
+    def open_images(self, paths: list) -> None:
+        self.show_image_editor()
+        self.image_page.open_files(paths)
+
+    def open_by_type(self, paths: list) -> None:
+        """Pictures go to the Image Editor; video, audio and projects as before."""
+        pictures, others = split_drop(paths)
+        if others:
+            self.play_from_home(others)
+        elif pictures:
+            self.open_images(pictures)
 
     def _go(self, page) -> None:
         if self._mini and page is not self.player_page:
@@ -39,8 +71,8 @@ class NavigationMixin:
         QTimer.singleShot(220, lambda: self.setProperty("switching", False))
 
     def _update_nav(self) -> None:
-        page = self.stack.currentWidget()
-        player, editor = page is self.player_page, page is self.editor_page
+        player = self.mode is AppMode.VIDEO_PLAYER
+        editor = self.mode is AppMode.VIDEO_EDITOR
         for action in self.bar.actions():  # menus belong to the player only
             action.setVisible(player)
         self.bar.setVisible(player)
@@ -50,8 +82,8 @@ class NavigationMixin:
             widget.setVisible(editor)
         self.settings_button.setVisible(player)
         self.ambient_button.setVisible(player)
-        self.top.setVisible((player or editor) and not self.isFullScreen() and not self._mini)
-        gap = 3 if (player or editor) and not self.isFullScreen() else 0
+        self.top.setVisible(self._has_header() and not self.isFullScreen() and not self._mini)
+        gap = 3 if self._has_header() and not self.isFullScreen() else 0
         self.stack.setContentsMargins(gap, 0, gap, gap)  # keep panels off the screen edges
         self._align_timer.start(0)
         # See-through widgets keep the last page's pixels unless the whole window repaints.
@@ -134,7 +166,7 @@ class NavigationMixin:
     def open_paths(self, paths: list[str]) -> None:
         """Files passed on the command line, e.g. Explorer's "Open with"."""
         if paths:
-            self.play_from_home(paths)
+            self.open_by_type(paths)
 
     _mini = False
     _grips = None
@@ -193,7 +225,7 @@ class NavigationMixin:
         if enabled:
             self._was_maximized = self.isMaximized()
         self.top.setVisible(not enabled)
-        gap = 0 if enabled or self.stack.currentWidget() is self.home_page else 3
+        gap = 0 if enabled or not self._has_header() else 3
         self.stack.setContentsMargins(gap, 0, gap, gap)
         self.player_page.set_fullscreen(enabled)
         if enabled:

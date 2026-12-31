@@ -114,6 +114,28 @@ class _ModeButton(QAbstractButton):
                         "See through the video and click what is behind it")
 
 
+class _CloseButton(_ModeButton):
+    """A bare cross that leaves the mini player; the app stays open."""
+
+    def __init__(self, window: QWidget) -> None:
+        super().__init__(window)
+        self.setCheckable(False)
+        self.setToolTip("Close the mini player")
+
+    def paintEvent(self, _) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+        if self.underMouse():
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(210, 50, 50, 210))
+            painter.drawRoundedRect(QRectF(1, 1, 30, 30), 7, 7)
+        for color, width in ((QColor(0, 0, 0, 170), 3.6), (QColor("white"), 1.8)):
+            painter.setPen(QPen(color, width))
+            painter.drawLine(QPointF(10, 10), QPointF(22, 22))
+            painter.drawLine(QPointF(22, 10), QPointF(10, 22))
+
+
 class MiniGrips:
     def __init__(self, window: QWidget) -> None:
         self.window, self.shape = window, 9 / 16
@@ -124,6 +146,8 @@ class MiniGrips:
         self.mode = _ModeButton(window)
         self.mode.show_mode(False)
         self.mode.clicked.connect(lambda: self.set_through(not self.through))
+        self.close = _CloseButton(window)
+        self.close.clicked.connect(lambda: window.set_mini(False))
         self.timer = QTimer(window)
         self.timer.timeout.connect(self.sync)
 
@@ -148,6 +172,7 @@ class MiniGrips:
         self.set_through(False)
         self.timer.stop()
         self.mode.hide()
+        self.close.hide()
         for grip in self.grips:
             grip.hide()
 
@@ -172,7 +197,8 @@ class MiniGrips:
         box = self.window.geometry()
         for grip in self.grips:
             grip.setGeometry(area(box, grip.edges))
-        self.mode.move(box.right() - self.mode.width() - 8, box.top() + EDGE + 3)
+        self.mode.move(box.center().x() - self.mode.width() // 2, box.top() + 2)
+        self.close.move(box.right() - self.close.width() - 1, box.top() + 2)
 
     def sync(self) -> None:
         if not self.window.isMinimized():
@@ -191,7 +217,9 @@ class MiniGrips:
         if not self.window.isMinimized() and not popup and (
                 self.through or box.contains(QCursor.pos())):
             self.place()
-            self.mode.show()
-            self.mode.raise_()
+            for button in (self.mode, self.close):
+                button.show()
+                button.raise_()
         else:
             self.mode.hide()
+            self.close.hide()
