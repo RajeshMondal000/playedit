@@ -580,8 +580,7 @@ class ImageEditorPage(QWidget):
 
     def apply_theme(self, theme: str) -> None:
         self.theme = "light" if theme == "light" else "dark"
-        style_tool(self, theme)
-        self.setStyleSheet(self.styleSheet() + editor_style(self.theme))
+        style_tool(self, theme, editor_style(self.theme))  # one restyle, not two
         ink, muted = PALETTES[self.theme][:2]
         for widget, name in self._icons:
             widget.setIcon(icon(name, ink))

@@ -5,6 +5,7 @@ from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from desktop_app.styles import stylesheet
 from desktop_app.widgets.icons import icon
 
 STYLE = """
@@ -59,7 +60,7 @@ class MiniMusic(QWidget):
     def apply_theme(self) -> None:
         name = "light" if self.player.preferences.get("theme") == "light" else "dark"
         self.colors = THEMES[name]
-        self.setStyleSheet(STYLE.format(**self.colors))
+        self.setStyleSheet(stylesheet(name) + STYLE.format(**self.colors))
         for widget in self.buttons:
             if glyph := widget.property("glyph"):
                 ink = "#ffffff" if widget is self.play else self.colors["ink"]

@@ -7,7 +7,7 @@ from desktop_app.editor.theme import LIGHT_STYLE, STYLE, field_arrows
 from desktop_app.styles import accented
 
 
-def style_tool(page: QWidget, theme: str) -> str:
+def style_tool(page: QWidget, theme: str, extra: str = "") -> str:
     """Apply the editor's sheet to ``page`` and return the icon colour."""
     light = theme == "light"
     card, line = (("rgba(255,255,255,125)", "rgba(30,80,65,45)") if light else
@@ -21,7 +21,7 @@ def style_tool(page: QWidget, theme: str) -> str:
         "QTreeWidget::item:selected, QListWidget::item:selected"
         f" {{ background:rgba(23,168,122,60); color:{ink}; }}"
         "QHeaderView, QHeaderView::section { background:transparent; border:0;"
-        f" color:{ink}; font-weight:600; padding:2px; }}")))
+        f" color:{ink}; font-weight:600; padding:2px; }}")) + extra)
     return ink
 
 

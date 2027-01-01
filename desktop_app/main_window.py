@@ -199,7 +199,17 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         switch = self.home_page.theme_button if self.stack.currentWidget() is self.home_page else self.nav_theme
         fade = ThemeFade(self, [self.player_page.video_surface, self.editor_page.surface], switch)
         fade.repaint()  # on screen before the restyle blocks the event loop
-        self.apply_theme()
+        switch.held = True
+        # These Python filters see every style event and double the time a restyle takes.
+        app = QApplication.instance()
+        filters = (self._feedback, self._no_wheel, self._rounded_menus)
+        for watcher in filters:
+            app.removeEventFilter(watcher)
+        try:
+            self.apply_theme()
+        finally:
+            for watcher in filters:
+                app.installEventFilter(watcher)
         QTimer.singleShot(0, fade.start)  # start once the new layout has settled
 
     def toggle_ambient(self) -> None:
@@ -216,12 +226,26 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.ambient_button.setIcon(icon("ambient", ink))
         self.ambient_button.setToolTip("Ambient mode: on" if on else "Ambient mode: off")
 
+    def _theme_page(self, *_) -> None:
+        page = self.stack.currentWidget()
+        if page in getattr(self, "_stale_pages", ()):
+            self._stale_pages.discard(page)
+            page.apply_theme(self.player_page.preferences.get("theme"))
+
     def apply_theme(self) -> None:
         theme = self.player_page.preferences.get("theme")
         set_accent(self.player_page.preferences.get("accent"))
         set_theme(theme)
-        QApplication.instance().setStyleSheet(stylesheet(theme))
-        for widget in (self, *self.findChildren(QWidget)):
+        # Styled on the window, not the application: an application-wide sheet re-polishes
+        # every widget and froze the switch for over a second.
+        app = QApplication.instance()
+        if not getattr(self, "_follows_pages", False):
+            self._follows_pages = True
+            self.stack.currentChanged.connect(self._theme_page)
+        if app.styleSheet():  # the startup sheet, dropped once
+            app.setStyleSheet("")
+        self.setStyleSheet(stylesheet(theme))
+        for widget in self.findChildren(QWidget):
             if isinstance(widget.window(), ControlsOverlay):
                 continue  # controls on top of the video stay dark
             if widget is self.home_page or self.home_page.isAncestorOf(widget):
@@ -240,8 +264,9 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
             overlay.set_theme(theme)
         self.player_page.refresh_ink()
-        for page in (self.editor_page, self.music_page, self.image_page):
-            page.apply_theme(theme)
+        # Only the page on screen is restyled now; the others catch up when opened.
+        self._stale_pages = {self.editor_page, self.music_page, self.image_page}
+        self._theme_page()
         self._style_header(theme)
         self.switch_button.setIcon(icon("scissors"))
         self._style_ambient(theme)

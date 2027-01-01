@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QAbstractButton, QToolButton
 
 from desktop_app.styles import color
 
-DURATION = 240
+DURATION = 160
 SUN, MOON = QColor("#f47716"), QColor("#14805f")  # theme orange, night green
 
 
@@ -22,7 +22,7 @@ class ThemeSwitch(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setProperty("noFeedback", True)
-        self.progress, self.dark, self.skip = 0.0, False, False
+        self.progress, self.dark, self.held = 0.0, False, False
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(DURATION)
         self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
@@ -32,7 +32,9 @@ class ThemeSwitch(QAbstractButton):
         self.dark = dark
         self.setToolTip("Switch to light mode" if dark else "Switch to dark mode")
         self.setAccessibleName(self.toolTip())
-        if self.isVisible():
+        if self.held:
+            self.animation.stop()  # ThemeFade rolls the knob, in step with the colours
+        elif self.isVisible():
             QTimer.singleShot(0, self._start)  # after the restyle, so no frames are lost
         else:
             self.animation.stop()
@@ -49,8 +51,7 @@ class ThemeSwitch(QAbstractButton):
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        if not self.skip:
-            self.draw(QPainter(self), QPointF(0, 0))
+        self.draw(QPainter(self), QPointF(0, 0))
 
     def draw(self, p: QPainter, origin) -> None:
         t = self.progress

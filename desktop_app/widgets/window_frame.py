@@ -105,47 +105,58 @@ class ChevronMenuBar(QMenuBar):
 
 
 class ThemeFade(QWidget):
-    """A picture of the old theme that fades away to reveal the new one."""
+    """A picture of the old theme, fading off while the switch knob rolls across.
 
-    def __init__(self, window: QWidget, holes: list, switch=None, duration: int = 260) -> None:
-        if switch is not None:
-            switch.skip = True  # drawn live on top instead, so it can animate
+    It is a window of its own, so it covers every section alike (a child widget can end up
+    under native siblings), and fading it costs no repaint of the widgets below.
+    """
+
+    def __init__(self, window: QWidget, holes: list, switch=None, duration: int = 220) -> None:
         picture = window.grab()  # taken before this widget exists
-        if switch is not None:
-            switch.skip = False
-        super().__init__(window)
-        self._picture, self._opacity, self._switch = picture, 1.0, switch
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setGeometry(window.rect())
+        super().__init__(window, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.NoDropShadowWindowHint | Qt.WindowType.WindowDoesNotAcceptFocus
+                         | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self._picture, self._switch = picture, switch
+        self.setGeometry(QRect(window.mapToGlobal(QPoint(0, 0)), window.size()))
         area = QRegion(self.rect())
         for video in holes:  # never cover live video with a still frame
             if video.isVisible():
                 area -= QRegion(QRect(video.mapTo(window, QPoint(0, 0)), video.size()))
+        if switch is not None and switch.isVisible():  # the real switch shows through
+            at = switch.mapTo(window, QPoint(0, 0))
+            for x in (1, 27):  # the knob's two resting places
+                area -= QRegion(QRect(at.x() + x, at.y() + 1, 32, 32), QRegion.RegionType.Ellipse)
+            area -= QRegion(QRect(at.x() + 17, at.y() + 1, 26, 32))
         self.setMask(area)
-        self._animation = QVariantAnimation(self)
-        self._animation.setStartValue(1.0)
-        self._animation.setEndValue(0.0)
+        self._animation = QVariantAnimation(self)  # one clock for the knob and the colours
+        self._animation.setStartValue(0.0)
+        self._animation.setEndValue(1.0)
         self._animation.setDuration(duration)
-        self._animation.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self._animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._animation.valueChanged.connect(self._step)
-        self._animation.finished.connect(self.deleteLater)
+        self._animation.finished.connect(self._finish)
         self.show()
-        self.raise_()
 
     def start(self) -> None:
+        if self._switch is not None:
+            self._from = self._switch.progress
         self._animation.start()
 
     def _step(self, value: float) -> None:
-        self._opacity = value
-        self.update()
+        self.setWindowOpacity(1.0 - value)
+        if self._switch is not None:
+            self._switch._step(self._from + (float(self._switch.dark) - self._from) * value)
+
+    def _finish(self) -> None:
+        if self._switch is not None:
+            self._switch.held = False
+        self.hide()
+        self.deleteLater()
 
     def paintEvent(self, event) -> None:  # noqa: N802
-        painter = QPainter(self)
-        painter.setOpacity(self._opacity)
-        painter.drawPixmap(0, 0, self._picture)
-        if self._switch is not None and self._switch.isVisible():
-            painter.setOpacity(1.0)
-            self._switch.draw(painter, self._switch.mapTo(self.window(), QPoint(0, 0)))
+        QPainter(self).drawPixmap(0, 0, self._picture)
 
 
 class PageFade(QWidget):
