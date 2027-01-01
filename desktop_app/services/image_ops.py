@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
+from desktop_app.services import background
 from desktop_app.services.image_layers import Layer, compose, font, perspective, tone
 
 SLIDERS = ("brightness", "contrast", "saturation", "exposure", "temperature", "shadows", "highlights",
@@ -37,6 +38,7 @@ class State:
     layers: tuple = ()
     mask: tuple = ()
     meta: tuple = ()  # (exif tag, text)
+    cutout: bool = False  # background removed
 
     def turned(self, name: str) -> "State":
         size = self.size[::-1] if self.size and name in ("left", "right") else self.size
@@ -134,6 +136,9 @@ def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image
                               max(1, round(state.size[1] * scale))), Image.Resampling[state.resample.upper()])
     alpha = image.getchannel("A") if image.mode == "RGBA" else None
     image = image.convert("RGB")
+    if state.cutout and background.ready():  # found before the colour edits
+        found = background.matte(image)
+        alpha = found if alpha is None else ImageChops.multiply(alpha, found)
     values = dict(zip(SLIDERS, state.values))
     if any(state.values):
         warm = values["temperature"] / 100 * .15

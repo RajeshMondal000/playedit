@@ -11,3 +11,6 @@ This list is a starting inventory, not a legal review.
 | PySide6 / Qt | LGPLv3 or GPL, or commercial | https://www.qt.io |
 | psutil | BSD 3-Clause | https://github.com/giampaolo/psutil |
 | Python | PSF License | https://python.org |
+| ONNX Runtime | MIT | https://onnxruntime.ai |
+| NumPy | BSD 3-Clause | https://numpy.org |
+| IS-Net model (downloaded on first use) | Apache 2.0 | https://github.com/xuebinqin/DIS |

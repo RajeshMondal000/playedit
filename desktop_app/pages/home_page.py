@@ -305,6 +305,7 @@ class Row(QToolButton):
         self.path = path
         self.thumb = QIcon()
         self.setObjectName("row")  # its height comes from STYLE
+        self.setProperty("noFeedback", True)  # no app-wide hover outline on Home
         self.setMinimumWidth(150)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -313,6 +314,7 @@ class Row(QToolButton):
         if removable:
             self.remove_button = QToolButton(self)
             self.remove_button.setObjectName("rowRemove")
+            self.remove_button.setProperty("noFeedback", True)
             self.remove_button.setText("×")
             self.remove_button.setToolTip("Hide this item from the home screen")
             self.remove_button.setAccessibleName("Hide from home screen")

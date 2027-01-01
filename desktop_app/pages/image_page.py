@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import sys
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QScrollArea
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
+from desktop_app.services import background
+from desktop_app.widgets.media_dialogs import busy
 from desktop_app.services import image_ops as ops
 from desktop_app.widgets.icons import icon
 from desktop_app.widgets.image_tools import Advanced, Layers, grid, heading
@@ -194,6 +197,7 @@ class ImageEditorPage(QWidget):
         tool("Undo", "undo", self.undo)
         tool("Redo", "redo", self.redo)
         tool("Crop", "tab-frame", self._crop)
+        tool("Remove BG", "tab-overlay", self.toggle_background)
         self.ratio = QComboBox(editable=True)
         self.ratio.addItems(["Free", "1:1", "4:5", "3:2", "4:3", "16:9", "9:16"])
         self.ratio.setToolTip("Crop ratio. You can type your own, such as 7:5")
@@ -410,6 +414,41 @@ class ImageEditorPage(QWidget):
         for name in self._recent():
             self.recent.addAction(Path(name).name, lambda name=name: self.open_files([name]))
 
+    def toggle_background(self) -> None:
+        document = self.document
+        if document is None:
+            return
+        state = document.state
+        if state.cutout and background.ready():  # a second press brings it back
+            self.apply(replace(state, cutout=False))
+            return
+        if not background.installed():
+            QMessageBox.information(
+                self, "Remove background",
+                "This needs two Python packages. In the PlayEdit folder, run:\n\n"
+                f'"{sys.executable}" -m pip install onnxruntime numpy')
+            return
+        if not background.ready():
+            answer = QMessageBox.question(
+                self, "Remove background",
+                f"Download the model once ({background.MEGABYTES} MB)? "
+                "Your pictures stay on this computer.")
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            if not busy(self, "Downloading the model…", background.download):
+                return
+        cut = replace(state, cutout=True)
+        scale = document.small.width / document.source.width
+        # Run the model off the UI thread; the preview then reuses the result.
+        if busy(self, "Removing the background…",
+                lambda _: ops.render(document.small, cut, scale), abandon=True) is None:
+            return
+        if self.document is document:
+            if state.cutout:  # restored from a project before the model was here
+                self._render()
+            else:
+                self.apply(cut)
+
     # --- editing ---
     def apply(self, state) -> None:
         if self.document is not None and state != self.document.state:
@@ -538,7 +577,8 @@ class ImageEditorPage(QWidget):
         state = replace(document.state, values=self._values())
         if self.comparing:  # same framing, no colour edits
             state = replace(state, values=ops.State().values, filter="None",
-                            curves=ops.State().curves, hsl=ops.State().hsl, layers=(), mask=())
+                            curves=ops.State().curves, hsl=ops.State().hsl, layers=(), mask=(),
+                            cutout=False)
         scale = document.small.width / document.source.width
         dragging = any(s.isSliderDown() for s in self.sliders)
         # Full resolution only when zoomed past what the preview can show
@@ -697,6 +737,10 @@ class ImageEditorPage(QWidget):
     def export(self) -> None:
         document = self.document
         if document is None:
+            return
+        if any(d.state.cutout for d in self.documents) and not background.ready():
+            QMessageBox.warning(self, "Remove background",
+                                "The background model is missing. Press Remove BG to get it.")
             return
         suffix = document.path.suffix.lower()
         dialog = ExportDialog(self, len(self.documents), suffix if suffix in (".png", ".jpg", ".webp") else ".png")
