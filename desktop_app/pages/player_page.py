@@ -239,7 +239,7 @@ class PlayerPage(QWidget):
         root.addWidget(self.stage, 1)
         self.stage.fitter = StageFitter(self.stage, self.video_surface, self._picture_size)
         self.browser = FolderBrowser(  # fills the stage while nothing is open
-            self._state_file.with_name("master_folder.txt"), VIDEO_EXT, self._play_from_folder,
+            self._state_file.with_name("master_folder.txt"), VIDEO_EXT, self._play_from_folder, self._play_folder,
             lambda: self.preferences.get("theme"), self.stage)
         self.browser.hide()
         self.stage.picture = self.video_surface
@@ -547,6 +547,12 @@ class PlayerPage(QWidget):
 
     def _play_from_folder(self, files: list, index: int) -> None:
         self.open_paths([files[index]])
+
+    def _play_folder(self, files: list) -> None:
+        self.use_queue(False)
+        self.history.add(self.playlist)  # the old queue stays recoverable
+        self._clear_playlist(keep_current=False)
+        self.open_paths(files)
 
     def _set_state(self, state: str, detail: str = "") -> None:
         self._show_browser()

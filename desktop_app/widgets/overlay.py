@@ -109,7 +109,9 @@ class ControlsOverlay(QWidget):
         if floating != self._floating:  # or the topmost video window covers the controls
             self._floating = floating
             self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, floating)
-        if (self.suppressed or window.property("through") or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
+        browser = getattr(self._page, "browser", None)  # no controls over the folder view
+        if (self.suppressed or (browser is not None and not browser.isHidden())
+                or window.property("through") or not self._surface.isVisible() or window.isMinimized() or window.property("sliding")
                 or window.property("switching")
                 or not floating and QApplication.activeWindow() not in (window, self)):
             self.hide()

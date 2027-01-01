@@ -126,7 +126,8 @@ class MusicPlayerPage(QWidget):
         self.sleep = QTimer(self, singleShot=True)
         self.sleep.timeout.connect(self._sleep_now)
         self.folders = FolderBrowser(player._state_file.with_name("master_folder.txt"),
-                                     AUDIO_EXT, self._play_from_folder)
+                                     AUDIO_EXT, self._play_from_folder,
+                                     lambda files: self._play_from_folder(files, 0))
         for view in (self.table, self.grid, self.folders):
             self.views.addWidget(view)
         root.addWidget(self.views, 1)
