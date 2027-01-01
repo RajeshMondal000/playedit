@@ -81,7 +81,8 @@ class LibMPVController(QObject):
                 self._mpv.observe_property(name, self._on_property)
             # The embedded video window receives the mouse, so libmpv reports it.
             for button, action in (("MBTN_LEFT_DBL", "fullscreen"),
-                                   ("MBTN_RIGHT", "context")):
+                                   ("MBTN_RIGHT", "context"), ("MBTN_BACK", "back"),
+                                   ("MBTN_FORWARD", "forward")):
                 self._mpv.command("keybind", button, f"script-message vtc {action}")
             # script-binding reports both press and release, which press-and-hold needs.
             self._mpv.command("keybind", "MBTN_LEFT", "script-binding py_event_handler/vtc-left")
@@ -336,6 +337,13 @@ class LibMPVController(QObject):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
+
+    def unload(self) -> None:
+        """Close the file but keep the player ready for the next one."""
+        self._queued = None
+        self._run(lambda player: player.command("stop"))
+        self._active = self._loaded = False
+        self._path = None
 
     def close(self) -> None:
         """Terminate libmpv. Safe to call repeatedly; main thread only."""

@@ -4,16 +4,21 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 from desktop_app.playlist.service import AUDIO_EXT
+from desktop_app.services.file_ops import Thumbnails, Transfer, free_name
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt
-from PySide6.QtGui import QActionGroup, QColor, QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import (QFileDialog, QAbstractItemView, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtCore import (QEvent, QFile, QFileSystemWatcher, QMimeData, QPointF, QRectF, QSize,
+                            Qt, QTimer, QUrl)
+from PySide6.QtGui import (QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter,
+                           QPixmap, QPolygonF)
+from PySide6.QtWidgets import (QApplication, QInputDialog, QMessageBox, QFileDialog, QAbstractItemView, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget)
 
 ROLE = Qt.ItemDataRole.UserRole
+EFFECT = 'application/x-qt-windows-mime;value="Preferred DropEffect"'  # Explorer's cut/copy flag
 VIEWS = {"Extra large icons": 192, "Large icons": 128, "Medium icons": 80, "Small icons": 48,
          "List": 24}
 SORTS = ("Name", "Date modified", "Type", "Size")
@@ -84,12 +89,26 @@ class FolderBrowser(QWidget):
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
         self.up = QPushButton("← Up")
-        self.up.clicked.connect(lambda: self.open(self.here.parent))
+        self.up.clicked.connect(lambda: self.go(self.here.parent))
+        self.past: list = []
+        self.future: list = []
+        self.thumbs = None
+        self.watcher = QFileSystemWatcher(self)
+        self.changed = QTimer(self, singleShot=True, interval=500)
+        self.changed.timeout.connect(lambda: self.open(self.here))
+        self.watcher.directoryChanged.connect(lambda *_: self.changed.start())
+        self.previous, self.next = QPushButton("←"), QPushButton("→")
+        self.previous.clicked.connect(lambda *_: self.back())
+        self.next.clicked.connect(lambda *_: self.forward())
+        self.up.setText("↑")
+        for control, tip in ((self.previous, "Back"), (self.next, "Forward"), (self.up, "Up")):
+            control.setToolTip(tip)
         self.path = QLabel()
         self.path.setTextFormat(Qt.TextFormat.PlainText)
         choose = QPushButton("Set master folder")
         choose.clicked.connect(self.choose)
-        top.addWidget(self.up)
+        for control in (self.previous, self.next, self.up):
+            top.addWidget(control)
         top.addWidget(self.path, 1)
         for title, names, key in (("Sort", SORTS, "sort"), ("View", tuple(VIEWS), "view")):
             button, menu = QPushButton(title), QMenu(self)
@@ -115,12 +134,16 @@ class FolderBrowser(QWidget):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._menu)
         layout.addWidget(self.list, 1)
+        self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.list.installEventFilter(self)
         self._arrange()
         self._style_list("")
         if parent is not None:  # laid over its parent, following its size
             parent.installEventFilter(self)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if watched is getattr(self, "list", None):
+            return self._key(event)
         if event.type() == QEvent.Type.Resize:
             self.setGeometry(watched.rect())
         return False
@@ -166,18 +189,141 @@ class FolderBrowser(QWidget):
         self._arrange()
         self.open(self.here)
 
+    def _selected(self) -> list:
+        return [i.data(ROLE)[1] for i in self.list.selectedItems()]
+
     def _menu(self, point) -> None:
-        item = self.list.itemAt(point)
-        if item is None:
+        if self.here is None:
             return
-        is_dir, path = item.data(ROLE)
-        menu = QMenu(self)
-        if is_dir:
-            menu.addAction("Open", lambda: self.open(Path(path)))
-            menu.addAction("Play folder as playlist", lambda: self._play_folder(Path(path)))
-        else:
-            menu.addAction("Play", lambda: self._activate(item))
+        item, menu = self.list.itemAt(point), QMenu(self)
+        if item is not None:
+            if not item.isSelected():
+                self.list.clearSelection()
+                item.setSelected(True)
+            is_dir, path = item.data(ROLE)
+            if is_dir:
+                menu.addAction("Open", lambda: self.go(Path(path)))
+                menu.addAction("Play folder as playlist", lambda: self._play_folder(Path(path)))
+            else:
+                menu.addAction("Play", lambda: self._activate(item))
+            menu.addSeparator()
+            menu.addAction("Cut", lambda: self._copy(True))
+            menu.addAction("Copy", lambda: self._copy(False))
+            menu.addAction("Copy as path", lambda: QApplication.clipboard().setText(
+                "\n".join(self._selected())))
+        paste = menu.addAction("Paste", self._paste)
+        paste.setEnabled(QApplication.clipboard().mimeData().hasUrls())
+        if item is not None:
+            menu.addSeparator()
+            menu.addAction("Rename", lambda: self._rename(Path(path)))
+            menu.addAction("Delete (to Recycle Bin)", self._delete)
+        menu.addAction("New folder", self._new_folder)
+        menu.addSeparator()
+        target = Path(path) if item is not None else self.here
+        menu.addAction("Show in File Explorer", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(target.parent if item is not None else target))))
+        menu.addAction("Properties", lambda: self._properties(target))
         menu.exec(self.list.viewport().mapToGlobal(point))
+
+    def _key(self, event) -> bool:
+        if event.type() not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress):
+            return False
+        chosen = self._selected()
+        actions = ((QKeySequence.StandardKey.Copy, lambda: self._copy(False)),
+                   (QKeySequence.StandardKey.Cut, lambda: self._copy(True)),
+                   (QKeySequence.StandardKey.Paste, self._paste),
+                   (QKeySequence.StandardKey.Delete, self._delete),
+                   (QKeySequence.StandardKey.Back, self.back),
+                   (QKeySequence.StandardKey.Forward, self.forward))
+        action = next((run for key, run in actions if event.matches(key)), None)
+        if event.key() == Qt.Key.Key_F2 and chosen:
+            action = lambda: self._rename(Path(chosen[0]))
+        if action is None:
+            return False
+        if event.type() == QEvent.Type.KeyPress:
+            action()
+        event.accept()  # keeps the player's shortcuts off these keys
+        return True
+
+    def _copy(self, cut: bool) -> None:
+        if not self._selected():
+            return
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(p) for p in self._selected()])
+        data.setData(EFFECT, (2 if cut else 5).to_bytes(4, "little"))
+        QApplication.clipboard().setMimeData(data)
+
+    def _paste(self) -> None:
+        data = QApplication.clipboard().mimeData()
+        sources = [u.toLocalFile() for u in data.urls() if u.isLocalFile()]
+        if not sources or self.here is None:
+            return
+        move = bytes(data.data(EFFECT))[:1] == b"\x02"
+        worker = Transfer(sources, self.here, move, self)
+        worker.failed.connect(self._warn)
+        worker.finished.connect(lambda: self.open(self.here))
+        worker.finished.connect(worker.deleteLater)
+        self.path.setText("Moving…" if move else "Copying…")
+        worker.start()
+        if move:
+            QApplication.clipboard().clear()
+
+    def _warn(self, text: str) -> None:
+        QMessageBox.warning(self, "Folder", text)
+
+    def _rename(self, path: Path) -> None:
+        name, ok = QInputDialog.getText(self, "Rename", "Name", text=path.name)
+        name = name.strip()
+        if not ok or not name or name == path.name:
+            return
+        target = path.with_name(name) if Path(name).name == name else None
+        if target is None or (target.exists() and name.lower() != path.name.lower()):
+            self._warn("That name is not valid or is already used.")
+            return
+        try:
+            path.rename(target)
+        except OSError as exc:
+            self._warn(str(exc))
+        self.open(self.here)
+
+    def _delete(self) -> None:
+        chosen = self._selected()
+        if not chosen or QMessageBox.question(
+                self, "Delete", f"Move {len(chosen)} item(s) to the Recycle Bin?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        failed = []
+        for path in chosen:
+            result = QFile.moveToTrash(path)
+            if not (result[0] if isinstance(result, tuple) else result):
+                failed.append(Path(path).name)
+        if failed:
+            self._warn("Could not move to the Recycle Bin:\n" + "\n".join(failed[:5]))
+        self.open(self.here)
+
+    def _new_folder(self) -> None:
+        try:
+            free_name(self.here / "New folder").mkdir()
+        except OSError as exc:
+            self._warn(str(exc))
+        self.open(self.here)
+
+    def _properties(self, path: Path) -> None:
+        try:
+            info = path.stat()
+            if path.is_dir():
+                inside = list(os.scandir(path))
+                folders = sum(e.is_dir() for e in inside)
+                detail = f"Contains: {len(inside) - folders} files, {folders} folders"
+            else:
+                detail = f"Size: {info.st_size / 1048576:,.2f} MB ({info.st_size:,} bytes)"
+        except OSError as exc:
+            self._warn(str(exc))
+            return
+        when = time.strftime("%d %b %Y, %H:%M", time.localtime(info.st_mtime))
+        QMessageBox.information(self, "Properties", f"Name: {path.name}\n"
+                                f"Type: {'Folder' if path.is_dir() else path.suffix[1:].upper()}\n"
+                                f"Location: {path.parent}\n{detail}\nModified: {when}")
 
     def _play_folder(self, folder: Path) -> None:
         files = media_in(folder, self.extensions)
@@ -199,6 +345,7 @@ class FolderBrowser(QWidget):
         master = Path(saved) if saved else None
         if master != self.master:  # changed here or in the other player
             self.master = self.here = master
+            self.past, self.future = [], []
         self.open(self.here)
 
     def choose(self) -> None:
@@ -222,8 +369,17 @@ class FolderBrowser(QWidget):
             item.setHidden(self.words not in item.text().lower())
 
     def open(self, folder: Path | None) -> None:
+        keep = {i.data(ROLE)[1] for i in self.list.selectedItems()}
+        scroll = self.list.verticalScrollBar().value() if folder == self.here else 0
+        self._stop_thumbnails()
         self.list.clear()
         self.here = folder
+        if self.watcher.directories():
+            self.watcher.removePaths(self.watcher.directories())
+        if folder is not None and folder.is_dir():
+            self.watcher.addPath(str(folder))
+        self.previous.setEnabled(bool(self.past))
+        self.next.setEnabled(bool(self.future))
         self.up.setEnabled(bool(folder and folder != self.master))
         if folder is None:
             self.path.setText("No master folder yet. Press “Set master folder”.")
@@ -255,11 +411,67 @@ class FolderBrowser(QWidget):
             if self.view != "List":
                 item.setTextAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.filter(self.words)
+        videos = []
+        for item in (self.list.item(i) for i in range(self.list.count())):
+            is_dir, path = item.data(ROLE)
+            item.setSelected(path in keep)
+            if not is_dir and os.path.splitext(path)[1].lower() not in AUDIO_EXT:
+                videos.append(path)
+        self.list.verticalScrollBar().setValue(scroll)
+        if videos:
+            self.thumbs = Thumbnails(videos, self.setting.with_name("folder-thumbnails"), self)
+            self.thumbs.ready.connect(self._thumbnail)
+            self.thumbs.finished.connect(self.thumbs.deleteLater)
+            self.thumbs.start()
+
+    def _thumbnail(self, path: str, data: bytes) -> None:
+        picture = QPixmap()
+        if not picture.loadFromData(data):
+            return
+        picture = picture.scaled(256, 256, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        square = QPixmap(256, 256)  # same height as a folder, so names line up
+        square.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(square)
+        painter.drawPixmap((256 - picture.width()) // 2, (256 - picture.height()) // 2, picture)
+        painter.end()
+        for row in range(self.list.count()):
+            if self.list.item(row).data(ROLE)[1] == path:
+                self.list.item(row).setIcon(QIcon(square))
+
+    def _stop_thumbnails(self) -> None:
+        if self.thumbs is not None:
+            self.thumbs.cancel.set()  # it ends by itself; never block the UI for it
+            self.thumbs = None
+
+    def shutdown(self) -> None:
+        self._stop_thumbnails()
+        for worker in [*self.findChildren(Thumbnails), *self.findChildren(Transfer)]:
+            worker.wait()
+
+    # --- history ---
+    def go(self, folder: Path) -> None:
+        if folder != self.here:
+            self.past.append(self.here)
+            self.future.clear()
+            self.open(folder)
+
+    def back(self) -> None:
+        if self.past:
+            self.future.append(self.here)
+            folder = self.past.pop()
+            self.open(folder)
+
+    def forward(self) -> None:
+        if self.future:
+            self.past.append(self.here)
+            folder = self.future.pop()
+            self.open(folder)
 
     def _activate(self, item) -> None:
         is_dir, path = item.data(ROLE)
         if is_dir:
-            self.open(Path(path))
+            self.go(Path(path))
             return
         rows = (self.list.item(i).data(ROLE) for i in range(self.list.count()))
         files = [p for d, p in rows if not d]

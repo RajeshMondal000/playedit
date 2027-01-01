@@ -80,6 +80,27 @@ def _fit_width(dialog: QDialog) -> None:
         dialog.move(dialog.x() - (dialog.width() - before) // 2, dialog.y())  # stay centred
 
 
+class _MouseNav(QObject):
+    """The mouse's Back and Forward buttons."""
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick) \
+                or event.button() not in (Qt.MouseButton.BackButton, Qt.MouseButton.ForwardButton):
+            return False
+        if QApplication.activeModalWidget() or QApplication.activePopupWidget():
+            return False
+        window, forward = self.parent(), event.button() == Qt.MouseButton.ForwardButton
+        page = window.stack.currentWidget()
+        if page is window.player_page:
+            page.navigate(forward)
+        elif page is window.music_page:
+            if page.views.currentWidget() is page.folders:
+                (page.folders.forward if forward else page.folders.back)()
+            elif not forward and page.group is not None:
+                page.open_group(None)
+        return True
+
+
 class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -92,6 +113,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.resize(1280, 820)
         self.setMinimumSize(960, 640)
 
+        self._mouse_nav = _MouseNav(self)
+        QApplication.instance().installEventFilter(self._mouse_nav)
         self._no_wheel = _NoWheelChange(self)
         QApplication.instance().installEventFilter(self._no_wheel)
         self._rounded_menus = _RoundedMenus(self)
@@ -302,6 +325,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.player_page.preferences.set("geometry", self.saveGeometry())
         if self._mini_music is not None:
             self._mini_music.close()
+        self.player_page.browser.shutdown()
+        self.music_page.folders.shutdown()
         self.music_page.shutdown()
         self.player_page.shutdown()
         self.editor_page.shutdown()

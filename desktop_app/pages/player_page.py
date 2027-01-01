@@ -554,6 +554,32 @@ class PlayerPage(QWidget):
         self._clear_playlist(keep_current=False)
         self.open_paths(files)
 
+    _closed = None  # the video Back left, for Forward to reopen
+
+    def close_video(self) -> None:
+        """Back to the master folder; the watch position is kept."""
+        if self.current_file is None:
+            return
+        self._closed = self.current_file
+        self.tracker.end()
+        if self.controller is not None:
+            self.controller.unload()
+        self.current_file = None
+        self._set_audio_only(False)
+        self._set_state("Stopped")
+
+    def navigate(self, forward: bool) -> None:
+        """Mouse Back and Forward."""
+        if self.current_file is not None:
+            if not forward:
+                self.close_video()
+        elif not forward:
+            self.browser.back()
+        elif self.browser.future:
+            self.browser.forward()
+        elif self._closed is not None:
+            self.open_paths([self._closed])
+
     def _set_state(self, state: str, detail: str = "") -> None:
         self._show_browser()
         self._state = state
@@ -1435,7 +1461,9 @@ class PlayerPage(QWidget):
         self.setFocus()
         self.overlay.poke()
         self.top_overlay.poke()
-        if action == "press":
+        if action in ("back", "forward"):
+            self.navigate(action == "forward")
+        elif action == "press":
             self._video_pressed()
         elif action == "click":
             self._video_clicked()

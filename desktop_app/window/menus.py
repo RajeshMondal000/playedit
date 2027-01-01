@@ -181,6 +181,20 @@ class MenusMixin:
         menu = bar.addMenu("&Help")
         add(menu, "About", self.show_about, player=False)
 
+        def show_master():
+            page.close_video()
+            page.browser.reload()
+            if page.browser.master is not None:
+                page.browser.go(page.browser.master)
+
+        def set_master():
+            page.close_video()
+            page.browser.choose()
+
+        menu = bar.addMenu("Master &Folder")
+        add(menu, "Open master folder", show_master)
+        add(menu, "Set master folder…", set_master)
+
     def _create_nav_buttons(self) -> None:
         """One header line for the player and the editor; the logo goes Home."""
         bar = self.bar
