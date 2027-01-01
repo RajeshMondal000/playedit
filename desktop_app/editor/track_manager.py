@@ -36,8 +36,7 @@ class TracksMixin:
                 ("Detach audio", self.detach_audio, "Move the video's own sound to an audio track"),
                 ("◆ Keyframe", self.add_keyframe,
                  "Set the selected item's position, size, opacity or volume at the playhead"),
-                ("Undo", self.undo_layers, "Undo the last track change"),
-                ("Render preview", self.render_preview, "Make a quick low-quality copy to watch")):
+                ("Undo", self.undo_layers, "Undo the last track change")):
             button = QPushButton(text)
             button.setObjectName("plain")
             button.setToolTip(tip)

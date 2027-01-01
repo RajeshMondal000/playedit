@@ -171,8 +171,8 @@ class NavigationMixin:
 
     def open_tool(self, name: str) -> None:
         self.show_editor()
-        title = {"Trim": "Mode", "Merge": "Merge", "Compress": "Compression", "Convert": "Video",
-                 "Speed": "Video", "Effects": "Effects"}[name]
+        title = {"Trim": "Project", "Merge": "Project", "Compress": "Export", "Convert": "Video",
+                 "Speed": "Video", "Effects": "Image & Effects"}[name]
         tabs = self.editor_page.tabs
         for index in range(tabs.count()):
             if tabs.tabText(index) == title:

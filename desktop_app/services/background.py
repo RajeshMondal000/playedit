@@ -8,7 +8,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageStat
+from PIL import Image
 
 from desktop_app.runtime import data_dir
 
@@ -19,7 +19,7 @@ SIDE = 1024
 
 _lock = threading.Lock()
 _session = None
-_done: list = []  # (32 x 32 fingerprint, shape, matte): previews and exports reuse the work
+_done: dict = {}  # exact identity -> matte: previews and exports reuse the work
 
 
 def model_path() -> Path:
@@ -70,18 +70,19 @@ def _infer(image: Image.Image) -> Image.Image:
     return Image.fromarray((out * 255).astype("uint8"), "L")
 
 
-def matte(image: Image.Image) -> Image.Image:
-    """How solid each pixel stays: white subject on a black background."""
+def matte(image: Image.Image, key=None) -> Image.Image:
+    """How solid each pixel stays: white subject on a black background.
+
+    ``key`` names the source file version and framing. Without it only identical
+    pixels share a result; similar-looking pictures never do.
+    """
     image = image.convert("RGB")
-    key = image.resize((32, 32), Image.Resampling.BOX)
-    shape = image.width / image.height
+    if key is None:
+        key = (image.size, hashlib.sha256(image.tobytes()).hexdigest())
     with _lock:
-        for other, ratio, found in _done:
-            if abs(ratio - shape) < .02 and max(
-                    ImageStat.Stat(ImageChops.difference(key, other)).mean) < 2:
-                break
-        else:
-            found = _infer(image)
-            _done.append((key, shape, found))
-            del _done[:-4]
+        found = _done.get(key)
+        if found is None:
+            found = _done[key] = _infer(image)
+            while len(_done) > 4:
+                del _done[next(iter(_done))]
     return found.resize(image.size, Image.Resampling.BILINEAR)

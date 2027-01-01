@@ -18,7 +18,7 @@ from desktop_app.widgets.resources import ResourcePanel
 from desktop_app.services.ingest import MediaIngestion
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.timeline import Timeline
-from desktop_app.editor.models import Clip, RIGHT_PANEL_SMALL_WIDTH
+from desktop_app.editor.models import Clip
 from desktop_app.services.export import PROFILES
 from desktop_app.editor.theme import STYLE
 from desktop_app.widgets.settings_tabs import SettingsTabs
@@ -124,6 +124,20 @@ class LayoutMixin:
         self.surface.setStyleSheet("background: black;")
         self.surface.setMinimumSize(420, 260)
         self.surface.clicked.connect(self.video_clicked)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("<b>Native preview</b>"))
+        self.preview_notice = QLabel()
+        self.preview_notice.setWordWrap(True)
+        self.preview_notice.setStyleSheet("color:#e59a16;")
+        bar.addWidget(self.preview_notice, 1)
+        rendered = QPushButton("Rendered preview ▾")
+        rendered.setObjectName("plain")
+        choices = QMenu(rendered)
+        choices.addAction("Play now (live render)").triggered.connect(lambda _=False: self.live_preview())
+        choices.addAction("Render to a file").triggered.connect(lambda _=False: self.render_preview())
+        rendered.setMenu(choices)
+        bar.addWidget(rendered)
+        left.addLayout(bar)
         left.addWidget(self.surface, 1)
         self._clicked_at = 0.0
         self.build_overlay()
@@ -213,7 +227,7 @@ class LayoutMixin:
         right.setContentsMargins(4, 4, 4, 8)
         columns.addWidget(right_pane)
         self.right_pane = right_pane
-        columns.handle(1).setEnabled(False)  # width follows the window, not the mouse
+        columns.splitterMoved.connect(lambda *_: self.save_panel_width())
         columns.setStretchFactor(0, 3)
         columns.setStretchFactor(1, 1)
         tabs = SettingsTabs()
@@ -227,7 +241,7 @@ class LayoutMixin:
         right.addLayout(heading)
         right.addWidget(tabs, 1)
 
-        def page(title):
+        def page(title, image):
             content = QWidget()
             layout = QVBoxLayout(content)
             layout.setContentsMargins(6, 6, 6, 6)
@@ -237,15 +251,42 @@ class LayoutMixin:
             scroll.setWidget(content)
             # A sideways bar only if the names leave too little room in a small window.
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            tabs.addTab(scroll, title, f"tab-{title.lower()}" if title not in ("Audio", "Subtitles")
-                        else title.lower())
+            tabs.addTab(scroll, title, image)
             return layout
 
-        (mode_tab, video_tab, frame_tab, color_tab, effects_tab, audio_tab, subtitle_tab,
-         overlay_tab, compression_tab, merge_tab, export_tab) = map(
-            page, ("Mode", "Video", "Frame", "Color", "Effects", "Audio", "Subtitles", "Overlay",
-                   "Compression", "Merge", "Export"))
-        self.audio_tab_index = 5
+        def part(column, heading=""):
+            box = QVBoxLayout()
+            box.setSpacing(8)
+            if heading:
+                box.addWidget(QLabel(f"<b>{heading}</b>"))
+            column.addLayout(box)
+            return box
+
+        project_page = page("Project", "tab-mode")
+        video_page = page("Video", "tab-video")
+        image_page = page("Image & Effects", "tab-effects")
+        audio_page = page("Audio", "audio")
+        tracks_page = page("Tracks & Subtitles", "subtitles")
+        export_page = page("Export", "tab-export")
+        tabs.menu_button.setChecked(True)  # names are shown from the start
+        mode_tab, merge_tab = part(project_page, "Job"), part(project_page, "Source list and merge")
+        video_tab = part(video_page)
+        frame_tab, color_tab, effects_tab = part(image_page), part(image_page), part(image_page)
+        audio_tab = part(audio_page)
+        layer_card = card("Selected track item", tracks_page)
+        self.selection_text = QLabel("Click an item on the multi-track timeline to see it here.")
+        self.selection_text.setWordWrap(True)
+        layer_card.addWidget(self.selection_text)
+        self.selection_edit = button("Edit properties…", self.edit_selected, layer_card, "plain")
+        self.selection_edit.hide()
+        subtitle_tab, overlay_tab = part(tracks_page), part(tracks_page)
+        overview = card("Output overview", export_page)
+        self.overview = QLabel()
+        self.overview.setWordWrap(True)
+        overview.addWidget(self.overview)
+        compression_tab = part(export_page, "Compression and profiles")
+        export_tab = part(export_page)
+        self.audio_tab_index = 3
         self.usage_dialog = QDialog(self)  # a pop-up that stays open while you work
         self.usage_dialog.setWindowTitle("Computer usage")
         self.usage_dialog.resize(440, 520)
@@ -260,7 +301,7 @@ class LayoutMixin:
         self.usage_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.usage_button.setToolTip("Computer usage")
         self.usage_button.clicked.connect(lambda *_: self.show_usage())
-        right_pane.setFixedWidth(RIGHT_PANEL_SMALL_WIDTH)
+        right_pane.setMinimumWidth(380)
 
         self.list = QListWidget()
         self.list.setIconSize(QSize(96, 54))
@@ -316,6 +357,9 @@ class LayoutMixin:
         self.ten_bit.setToolTip("HDR videos are converted to SDR unless Keep HDR is on "
                                 "or you use Copy mode.")
         box.addWidget(self.ten_bit)
+        self.resolution = combo("Resolution:", [("Original", 0)] + [
+            (f"{w}x{h} ({h}p)", h) for w, h in
+            ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
         self.keep_hdr = QCheckBox("Keep HDR (H.265, VP9, AV1)")
         self.keep_hdr.setToolTip("Overlays, text and LUTs are not converted to HDR.")
         box.addWidget(self.keep_hdr)
@@ -339,9 +383,6 @@ class LayoutMixin:
             ("Copy (no re-encode)", "copy"), ("Quality % (higher is better)", "quality"),
             ("Target File Size (MB)", "size"), ("Advanced: CRF", "crf")], box, 1)
         self.compress.setCurrentIndex(1)
-        self.resolution = combo("Resolution:", [("Original", 0)] + [
-            (f"{w}x{h} ({h}p)", h) for w, h in
-            ((1920, 1080), (1280, 720), (854, 480), (640, 360), (426, 240))], box, 2)
         self.keep_subs = QCheckBox("Keep subtitle tracks (Copy, MKV)")
         self.value_label = QLabel()
         box.addWidget(self.value_label)
@@ -367,18 +408,8 @@ class LayoutMixin:
             self.fields.build(name, box)
             if name == "Subtitles":
                 box.addWidget(self.keep_subs)
-            if name in ("Effects", "Audio", "Overlay", "Subtitles"):
-                only = {"Effects": "Reverse, stabilize, transitions and chroma key",
-                        "Audio": "Replacement audio, music, fades and normalize",
-                        "Overlay": "Text, images and picture-in-picture",
-                        "Subtitles": "Burned-in subtitles"}[name]
-                note = QLabel(f"{only} need Live preview to be seen.")
-                note.setWordWrap(True)
-                box.addWidget(note)
-                if name == "Effects":
-                    button("Transition at each cut…", self.choose_transitions, box, "plain")
-                button("Live preview", self.live_preview, box, "plain")
-                button("Render preview", self.render_preview, box, "plain")
+            if name == "Effects":
+                button("Transition at each cut…", self.choose_transitions, box, "plain")
             if name == "Video":
                 section = button("Speed of section at playhead", lambda: None, box, "plain")
                 choices = QMenu(section)
@@ -413,6 +444,9 @@ class LayoutMixin:
         for widget in (self.compress, self.video_codec, self.container, self.audio_codec):
             widget.currentIndexChanged.connect(lambda *_: self.sync_options())
         self.arrange()
+        self._overview_timer = QTimer(self, interval=500)  # follows every kind of edit
+        self._overview_timer.timeout.connect(self.sync_overview)
+        self._overview_timer.start()
 
         for kind in (QPushButton, QSlider):  # keys always reach the shortcuts
             for widget in self.findChildren(kind):

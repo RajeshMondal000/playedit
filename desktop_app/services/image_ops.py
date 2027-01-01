@@ -63,7 +63,63 @@ def load(path: Path) -> tuple[Image.Image, dict]:
         keep = {k: image.info[k] for k in ("icc_profile", "exif", "dpi") if image.info.get(k)}
         if image.mode == "CMYK":
             keep.pop("icc_profile", None)  # it no longer describes the pixels
-        return image.convert("RGBA" if alpha else "RGB"), keep
+        image = image.convert("RGBA" if alpha else "RGB")
+    stat = os.stat(path)
+    image.info["source_id"] = (str(path), stat.st_mtime_ns, stat.st_size)
+    return image, keep
+
+
+def flatten(image: Image.Image, colour: str = "white") -> Image.Image:
+    """Transparent areas become ``colour``, for formats without transparency."""
+    if image.mode != "RGBA":
+        return image
+    flat = Image.new("RGB", image.size, colour)
+    flat.paste(image, mask=image.getchannel("A"))
+    return flat
+
+
+def profile_name(keep: dict) -> str:
+    if not keep.get("icc_profile"):
+        return "None embedded (viewers assume sRGB)"
+    try:
+        from PIL import ImageCms
+        profile = ImageCms.ImageCmsProfile(io.BytesIO(keep["icc_profile"]))
+        return f"{ImageCms.getProfileDescription(profile).strip()} (embedded if the format allows)"
+    except Exception:
+        return "Embedded profile (name unreadable)"
+
+
+def export_pictures(jobs: list, options: dict, cancel, report, results: list) -> None:
+    """Export (path, state, target or None) jobs, off the UI thread. No Qt here.
+
+    Appends (job number, target, error) to ``results``; stops before the next write
+    once ``cancel`` is set.
+    """
+    suffix = options["suffix"]
+    for number, (path, state, target) in enumerate(jobs):
+        if cancel.is_set():
+            return
+        report(number, path.name)
+        try:
+            source, keep = load(path)
+            image = render(source, state)
+            if options["edge"]:
+                image.thumbnail((options["edge"], options["edge"]))
+            if options["mark"]:
+                image = watermark(image, options["mark"])
+            if suffix in (".jpg", ".bmp"):
+                image = flatten(image, options["background"])
+            keep = with_meta(keep, state.meta)
+            quality = options["quality"]
+            if options["limit"] and suffix in (".jpg", ".webp"):
+                quality = quality_for(image, suffix, keep, options["limit"])
+            if cancel.is_set():
+                return
+            target = target or free_name(options["folder"], path.stem, suffix)
+            export(image, target, keep, quality)
+            results.append((number, target, ""))
+        except Exception as exc:  # keep going; reported at the end
+            results.append((number, None, str(exc)))
 
 
 def _inner(w: int, h: int, degrees: float) -> tuple:
@@ -136,8 +192,10 @@ def render(source: Image.Image, state: State, scale: float = 1.0) -> Image.Image
                               max(1, round(state.size[1] * scale))), Image.Resampling[state.resample.upper()])
     alpha = image.getchannel("A") if image.mode == "RGBA" else None
     image = image.convert("RGB")
+    version = source.info.get("source_id")
+    frame = (version, state.geometry, state.size, state.resample) if version else None
     if state.cutout and background.ready():  # found before the colour edits
-        found = background.matte(image)
+        found = background.matte(image, frame)
         alpha = found if alpha is None else ImageChops.multiply(alpha, found)
     values = dict(zip(SLIDERS, state.values))
     if any(state.values):

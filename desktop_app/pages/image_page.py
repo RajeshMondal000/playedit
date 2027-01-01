@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -67,6 +68,19 @@ QSplitter::handle {{ background:{border}; }}
 """
 
 
+LARGE = 8_000_000  # pixels: open these off the UI thread
+
+
+def decode(path: Path) -> tuple:
+    """Everything needed to show a picture. Safe to run on a worker thread."""
+    source, keep = ops.load(path)
+    small = source.copy()
+    small.thumbnail((PREVIEW, PREVIEW))
+    tiny = small.copy()
+    tiny.thumbnail((PREVIEW // 2, PREVIEW // 2))
+    return source, keep, small, tiny
+
+
 class Document:
     def __init__(self, path: Path) -> None:
         self.path, self.source, self.small, self.keep = path, None, None, {}
@@ -76,14 +90,10 @@ class Document:
         self.stamp = None
         self.written = ops.State()  # what the automatic project holds
 
-    def open(self) -> None:
+    def open(self, data: tuple | None = None) -> None:
         if self.source is None:
-            self.source, self.keep = ops.load(self.path)
+            self.source, self.keep, self.small, self.tiny = data or decode(self.path)
             self.stamp = self.stamp or self.path.stat().st_mtime_ns
-            self.small = self.source.copy()
-            self.small.thumbnail((PREVIEW, PREVIEW))
-            self.tiny = self.small.copy()
-            self.tiny.thumbnail((PREVIEW // 2, PREVIEW // 2))
 
     def release(self) -> None:  # only the picture on screen stays in memory
         self.source = self.small = self.tiny = None
@@ -254,11 +264,16 @@ class Canvas(QWidget):
 
 class ImageEditorPage(QWidget):
     home_requested = Signal()
+    _detail_ready = Signal(int, object)  # full-resolution render from a worker
+    _thumb_ready = Signal(str, object)
 
     def __init__(self, recent_file: Path, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("imageEditorRoot")
         self.recent_file, self.documents, self.document = recent_file, [], None
+        self._render_id, self._detail_busy = 0, False
+        self._detail_ready.connect(self._show_detail)
+        self._thumb_ready.connect(self._set_thumb)
         self.setAcceptDrops(True)
         self.recent = QMenu(self)
         self.recent.aboutToShow.connect(self._fill_recent)
@@ -686,31 +701,56 @@ class ImageEditorPage(QWidget):
             self.open_files(paths)
 
     def open_files(self, paths: list) -> None:
-        first = None
+        first, thumbs = None, []
         for path in (Path(p).resolve() for p in paths):
             row = next((i for i, d in enumerate(self.documents) if d.path == path), None)
             if row is None:
                 if not path.is_file():
                     continue
                 self.documents.append(Document(path))
-                reader = QImageReader(str(path))
-                reader.setAutoTransform(True)
-                size = reader.size()
-                if size.isValid():
-                    reader.setScaledSize(size.scaled(192, 108, Qt.AspectRatioMode.KeepAspectRatio))
                 self.files.addItem(path.name)
-                self.files.item(self.files.count() - 1).setIcon(
-                    QIcon(QPixmap.fromImage(reader.read())))
+                thumbs.append(path)
                 row = len(self.documents) - 1
                 self._restore(self.documents[row])
                 self._remember(path)
             first = row if first is None else first
+        if thumbs:
+            threading.Thread(target=self._read_thumbs, args=(thumbs,), daemon=True).start()
         if first is not None:
             self.files.setCurrentRow(first)
+
+    def _read_thumbs(self, paths: list) -> None:  # worker thread: QImage only
+        for path in paths:
+            reader = QImageReader(str(path))
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if size.isValid():
+                reader.setScaledSize(size.scaled(192, 108, Qt.AspectRatioMode.KeepAspectRatio))
+            try:
+                self._thumb_ready.emit(str(path), reader.read())
+            except RuntimeError:
+                return  # the window closed
+
+    def _set_thumb(self, path: str, image) -> None:
+        for row, document in enumerate(self.documents):
+            if str(document.path) == path:
+                self.files.item(row).setIcon(QIcon(QPixmap.fromImage(image)))
 
     def select(self, row: int) -> None:
         document = self.documents[row]
         try:
+            size = QImageReader(str(document.path)).size()
+            if document.source is None and size.width() * size.height() > LARGE:
+                path = document.path
+                data = busy(self, f"Opening {path.name}…", lambda _: decode(path),
+                            abandon=True, title="Could not open picture")
+                if data is None:
+                    if self.document in self.documents:
+                        self.files.blockSignals(True)
+                        self.files.setCurrentRow(self.documents.index(self.document))
+                        self.files.blockSignals(False)
+                    return
+                document.open(data)
             document.open()
         except Exception as exc:  # Pillow raises many types for damaged files
             QMessageBox.warning(self, "Could not open picture", f"{document.path.name}\n{exc}")
@@ -758,10 +798,12 @@ class ImageEditorPage(QWidget):
             answer = QMessageBox.question(
                 self, "Remove background",
                 f"Download the model once ({background.MEGABYTES} MB)? "
-                "Your pictures stay on this computer.")
+                f"Your pictures stay on this computer.\n\nSaved to: {background.model_path()}\n"
+                "If the download fails, press Remove BG to try again.")
             if answer != QMessageBox.StandardButton.Yes:
                 return
-            if not busy(self, "Downloading the model…", background.download):
+            if not busy(self, "Downloading the model…", background.download,
+                        title="Model download failed"):
                 return
         cut = replace(state, cutout=True)
         scale = document.small.width / document.source.width
@@ -920,17 +962,14 @@ class ImageEditorPage(QWidget):
         detail = (not dragging and self.canvas.zoom is not None
                   and self.canvas.zoom > scale * 1.01)
         preview = document.tiny if dragging else document.small
+        self._render_id += 1
         try:
-            image = ops.render(document.source if detail else preview, state,
-                               1.0 if detail else preview.width / document.source.width
+            image = ops.render(preview, state, preview.width / document.source.width
                                ).convert("RGBA")
         except OSError as exc:  # e.g. an image layer's file has gone
             self.status.setText(str(exc))
             return
-        data = image.tobytes()
-        self.canvas.pixmap = QPixmap.fromImage(QImage(
-            data, image.width, image.height, image.width * 4, QImage.Format.Format_RGBA8888))
-        self.canvas.update()
+        self._show_image(image)
         if not dragging:
             self._draw_histogram(image)
         mark = "• " if document.state != document.saved else ""
@@ -938,6 +977,37 @@ class ImageEditorPage(QWidget):
         w, h = self.canvas.full
         edited = " · edited, not exported" if document.state != document.saved else ""
         self.status.setText(f"{document.path.name} · {w} × {h}{edited}")
+        if detail:
+            self.status.setText(f"{self.status.text()} · rendering full resolution…")
+            if not self._detail_busy:
+                self._detail_busy = True
+                threading.Thread(target=self._detail, daemon=True,
+                                 args=(self._render_id, document.source, state)).start()
+
+    def _show_image(self, image) -> None:
+        data = image.tobytes()
+        self.canvas.pixmap = QPixmap.fromImage(QImage(
+            data, image.width, image.height, image.width * 4, QImage.Format.Format_RGBA8888))
+        self.canvas.update()
+
+    def _detail(self, number: int, source, state) -> None:  # worker thread
+        try:
+            result = ops.render(source, state, 1.0).convert("RGBA")
+        except Exception:
+            logging.warning("Full-resolution render failed", exc_info=True)
+            result = None
+        try:
+            self._detail_ready.emit(number, result)
+        except RuntimeError:
+            pass  # the window closed
+
+    def _show_detail(self, number: int, image) -> None:
+        self._detail_busy = False
+        if number != self._render_id:
+            self._render()  # edited meanwhile: render the newest state
+        elif image is not None:
+            self._show_image(image)
+            self.status.setText(self.status.text().replace(" · rendering full resolution…", ""))
 
     def _compare(self, on: bool) -> None:
         self.comparing = on
@@ -1083,61 +1153,85 @@ class ImageEditorPage(QWidget):
         document = self.document
         if document is None:
             return
-        if any(d.state.cutout for d in self.documents) and not background.ready():
+        suffix = document.path.suffix.lower()
+        scale = document.small.width / document.source.width
+        try:
+            sample = ops.render(document.small, document.state, scale)
+        except OSError:
+            sample = None
+        dialog = ExportDialog(self, len(self.documents),
+                              suffix if suffix in (".png", ".jpg", ".webp") else ".png",
+                              sample, document.keep,
+                              ops.output_size(document.source.size, document.state))
+        if not dialog.exec():
+            return
+        suffix = dialog.format.currentText()
+        every = dialog.scope.currentIndex() == 1
+        items = list(self.documents) if every else [document]
+        if any(d.state.cutout for d in items) and not background.ready():
             QMessageBox.warning(self, "Remove background",
                                 "The background model is missing. Press Remove BG to get it.")
             return
-        suffix = document.path.suffix.lower()
-        dialog = ExportDialog(self, len(self.documents), suffix if suffix in (".png", ".jpg", ".webp") else ".png")
-        if not dialog.exec():
-            return
-        suffix, edge, mark = dialog.format.currentText(), dialog.edge.value(), dialog.mark.text().strip()
-        every = dialog.scope.currentIndex() == 1
+        options = {"suffix": suffix, "edge": dialog.edge.value(), "mark": dialog.mark.text().strip(),
+                   "quality": dialog.quality.value(), "limit": dialog.limit.value(),
+                   "background": dialog.background.currentData(), "folder": None}
+        target = None
         if every:
             folder = QFileDialog.getExistingDirectory(self, "Export to")
             if not folder:
                 return
+            options["folder"] = Path(folder)
         else:
             name, _ = QFileDialog.getSaveFileName(
                 self, "Export image", str(document.path.with_name(f"{document.path.stem}-edited{suffix}")),
                 f"{suffix[1:].upper()} (*{suffix})")
             if not name:
                 return
-            if Path(name).resolve() == document.path and QMessageBox.question(
+            target = Path(name)
+            if target.resolve() == document.path and QMessageBox.question(
                     self, "Replace original?", "This overwrites the source picture. Continue?") \
                     != QMessageBox.StandardButton.Yes:
                 return
+        jobs = [(d.path, d.state, target) for d in items]
+        results, now = [], ["Exporting…", 0]
+
+        def report(number, name):
+            now[:] = f"Exporting {number + 1} of {len(jobs)}: {name}", number
+
+        busy(self, "Exporting…",
+             lambda cancel: ops.export_pictures(jobs, options, cancel, report, results),
+             status=lambda: (now[0], now[1], len(jobs) + 1), title="Export failed")
+        self._exported(items, results)
+
+    def _exported(self, items: list, results: list) -> None:
         failed = []
-        for item in (self.documents if every else [document]):
-            try:
-                source, keep = ops.load(item.path)
-                image = ops.render(source, item.state)
-                if edge:
-                    image.thumbnail((edge, edge))
-                if mark:
-                    image = ops.watermark(image, mark)
-                keep = ops.with_meta(keep, item.state.meta)
-                target = ops.free_name(Path(folder), item.path.stem, suffix) if every else Path(name)
-                quality = dialog.quality.value()
-                if dialog.limit.value() and suffix in (".jpg", ".webp"):
-                    quality = ops.quality_for(image, suffix, keep, dialog.limit.value())
-                ops.export(image, target, keep, quality)
-                if target.resolve() == item.path:  # the file now holds the edits
-                    item.release()
-                    item.stamp = None
-                    item.history.clear()
-                    item.state = ops.State()
-                    item.open()
-                item.saved = item.state
-                self.files.item(self.documents.index(item)).setText(item.path.name)
-            except Exception as exc:  # keep going; report at the end
-                failed.append(f"{item.path.name}: {exc}")
+        for number, target, error in results:
+            item = items[number]
+            row = self.files.item(self.documents.index(item))
+            row.setForeground(QColor("#e5484d") if error else self.files.palette().text())
+            row.setToolTip(f"Export failed: {error}" if error else "")
+            if error:
+                failed.append(f"{item.path.name}: {error}")
+                continue
+            if target.resolve() == item.path:  # the file now holds the edits
+                item.release()
+                item.stamp = None
+                item.history.clear()
+                item.state = ops.State()
+                item.open()
+            item.saved = item.state
+            row.setText(item.path.name)
         self.autosave()
         self.sync()
+        done = len(results) - len(failed)
         if failed:
-            QMessageBox.warning(self, "Export failed", "\n".join(failed))
+            box = QMessageBox(QMessageBox.Icon.Warning, "Export finished with errors",
+                              f"{done} exported, {len(failed)} failed (marked red below).", parent=self)
+            box.setDetailedText("\n".join(failed))
+            box.exec()
         else:
-            self.status.setText("Export finished")
+            self.status.setText(f"Exported {done} of {len(items)}" if done < len(items)
+                                else "Export finished")
 
     def confirm_close(self) -> bool:
         """Edits are already kept; only ask if writing them failed."""

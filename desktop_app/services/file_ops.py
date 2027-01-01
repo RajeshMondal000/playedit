@@ -49,29 +49,108 @@ def free_name(target: Path) -> Path:
     return found
 
 
+class Cancelled(Exception):
+    pass
+
+
+class Collect(QThread):
+    """Recursive enumeration for "Play folder as playlist"."""
+    progress = Signal(int, str)  # percent (-1 = unknown), message
+
+    def __init__(self, folder: Path, extensions: set, parent=None) -> None:
+        super().__init__(parent)
+        self.folder, self.extensions = folder, extensions
+        self.cancel, self.files = threading.Event(), []
+
+    def run(self) -> None:
+        for root, folders, names in os.walk(self.folder):
+            if self.cancel.is_set():
+                return
+            folders.sort(key=str.lower)
+            self.files += [os.path.join(root, n) for n in sorted(names, key=str.lower)
+                           if os.path.splitext(n)[1].lower() in self.extensions]
+            self.progress.emit(-1, f"Scanning… {len(self.files)} files found")
+
+
 class Transfer(QThread):
     failed = Signal(str)
+    progress = Signal(int, str)
 
     def __init__(self, sources: list, folder: Path, move: bool, parent=None) -> None:
         super().__init__(parent)
         self.sources, self.folder, self.move = sources, folder, move
+        self.cancel = threading.Event()
+        self._total = self._done = 0
 
     def run(self) -> None:
         errors = []
-        for source in map(Path, self.sources):
-            try:
-                if self.folder.resolve().is_relative_to(source.resolve()):
-                    raise OSError("a folder cannot go inside itself")
-                if self.move and source.parent.resolve() == self.folder.resolve():
-                    continue
-                target = free_name(self.folder / source.name)
-                if self.move:
-                    shutil.move(source, target)
-                elif source.is_dir():
-                    shutil.copytree(source, target)
-                else:
-                    shutil.copy2(source, target)
-            except (OSError, shutil.Error) as exc:
-                errors.append(f"{source.name}: {exc}")
+        self.progress.emit(-1, "Preparing…")
+        try:
+            for source in self.sources:
+                self._total += self._size(Path(source))
+            for source in map(Path, self.sources):
+                self._check()
+                try:
+                    self._one(source)
+                except (OSError, shutil.Error) as exc:
+                    errors.append(f"{source.name}: {exc}")
+        except Cancelled:
+            pass
         if errors:
             self.failed.emit("\n".join(errors[:5]))
+
+    def _check(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled
+
+    def _size(self, path: Path) -> int:
+        total = 0
+        try:
+            if path.is_file():
+                return path.stat().st_size
+            for root, _, names in os.walk(path):
+                self._check()
+                total += sum(os.path.getsize(os.path.join(root, n)) for n in names)
+        except OSError:
+            pass  # only the progress bar depends on this
+        return total
+
+    def _one(self, source: Path) -> None:
+        if self.folder.resolve().is_relative_to(source.resolve()):
+            raise OSError("a folder cannot go inside itself")
+        if self.move and source.parent.resolve() == self.folder.resolve():
+            return
+        target = free_name(self.folder / source.name)
+        if self.move:
+            try:
+                os.rename(source, target)  # instant on the same drive
+                return
+            except OSError:
+                pass
+        try:
+            if source.is_dir():
+                shutil.copytree(source, target, copy_function=self._copy_file)
+            else:
+                self._copy_file(source, target)
+        except Cancelled:  # remove only the half-made copy; the source is untouched
+            if target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                target.unlink(missing_ok=True)
+            raise
+        if self.move:
+            shutil.rmtree(source) if source.is_dir() else source.unlink()
+
+    def _copy_file(self, source, target):
+        name, shown = Path(source).name, -1
+        with open(source, "rb") as read, open(target, "xb") as write:
+            while block := read.read(1 << 20):
+                self._check()
+                write.write(block)
+                self._done += len(block)
+                percent = min(100, self._done * 100 // max(1, self._total))
+                if percent != shown:
+                    shown = percent
+                    self.progress.emit(percent, f"{'Moving' if self.move else 'Copying'} {name}")
+        shutil.copystat(source, target)
+        return target

@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QFormLay
 from desktop_app.services import media_tools
 
 
-def busy(parent, text: str, job, abandon: bool = False):
+def busy(parent, text: str, job, abandon: bool = False, status=None,
+         title: str = "Media library"):
     """Run job(cancel_event) off the UI thread; None when cancelled.
 
     `abandon` is for read-only jobs: Cancel returns at once and the result is dropped.
@@ -32,6 +33,11 @@ def busy(parent, text: str, job, abandon: bool = False):
     thread.start()
     while thread.is_alive():
         QApplication.processEvents()
+        if status is not None and not cancel.is_set():
+            label, done, total = status()
+            box.setLabelText(label)
+            box.setMaximum(total)
+            box.setValue(min(done, total - 1))
         if box.wasCanceled():
             cancel.set()
             if abandon:
@@ -41,7 +47,7 @@ def busy(parent, text: str, job, abandon: bool = False):
     box.close()
     value, error = result[0]
     if error is not None:
-        QMessageBox.warning(parent, "Media library", str(error))
+        QMessageBox.warning(parent, title, str(error))
     return None if cancel.is_set() else value
 
 

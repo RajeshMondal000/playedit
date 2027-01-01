@@ -271,6 +271,7 @@ class TrackView(QWidget):
         point = event.position()
         item, what = self._hit(point)
         self.selected = item
+        self.page.show_selection(item)
         if event.button() == Qt.MouseButton.LeftButton:
             if item:
                 key = self._key_at(item, point)

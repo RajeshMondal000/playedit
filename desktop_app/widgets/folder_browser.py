@@ -8,13 +8,14 @@ import time
 from pathlib import Path
 
 from desktop_app.playlist.service import AUDIO_EXT
-from desktop_app.services.file_ops import Thumbnails, Transfer, free_name
+from desktop_app.services.file_ops import Collect, Thumbnails, Transfer, free_name
 
 from PySide6.QtCore import (QEvent, QFile, QFileSystemWatcher, QMimeData, QPointF, QRectF, QSize,
                             Qt, QTimer, QUrl)
 from PySide6.QtGui import (QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter,
                            QPen, QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QApplication, QInputDialog, QMessageBox, QFileDialog, QAbstractItemView, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QApplication, QInputDialog, QMessageBox, QFileDialog, QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QProgressBar,
                                QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget)
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -74,16 +75,6 @@ def _arrow(turn: int) -> QIcon:
     return icon
 
 
-def media_in(folder: Path, extensions: set) -> list[str]:
-    """Every matching file in ``folder`` and its subfolders, in name order."""
-    found = []
-    for root, folders, names in os.walk(folder):
-        folders.sort(key=str.lower)
-        found += [os.path.join(root, n) for n in sorted(names, key=str.lower)
-                  if os.path.splitext(n)[1].lower() in extensions]
-    return found
-
-
 class FolderBrowser(QWidget):
     """``play(files, index)`` opens one file; ``play_all(files)`` queues a whole folder."""
 
@@ -94,6 +85,7 @@ class FolderBrowser(QWidget):
         self.master: Path | None = None
         self.here: Path | None = None
         self.words = ""
+        self.job = None  # one scan or copy at a time
         self.play_all = play_all
         self.options = setting.with_name("folder_view.json")
         try:
@@ -164,7 +156,22 @@ class FolderBrowser(QWidget):
         self.list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._menu)
+        self.find = QLineEdit(placeholderText="Filter this folder by name")
+        self.find.setClearButtonEnabled(True)
+        self.find.textChanged.connect(lambda *_: self.filter(self.words))
+        layout.addWidget(self.find)
         layout.addWidget(self.list, 1)
+        self.job_row = QWidget()
+        row = QHBoxLayout(self.job_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.job_text, self.job_bar = QLabel(), QProgressBar()
+        stop = QPushButton("Cancel")
+        stop.clicked.connect(lambda *_: self.job and self.job.cancel.set())
+        row.addWidget(self.job_text, 1)
+        row.addWidget(self.job_bar)
+        row.addWidget(stop)
+        self.job_row.hide()
+        layout.addWidget(self.job_row)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.list.installEventFilter(self)
         self._arrange()
@@ -287,15 +294,12 @@ class FolderBrowser(QWidget):
     def _paste(self) -> None:
         data = QApplication.clipboard().mimeData()
         sources = [u.toLocalFile() for u in data.urls() if u.isLocalFile()]
-        if not sources or self.here is None:
+        if not sources or self.here is None or self._busy():
             return
         move = bytes(data.data(EFFECT))[:1] == b"\x02"
         worker = Transfer(sources, self.here, move, self)
         worker.failed.connect(self._warn)
-        worker.finished.connect(lambda: self.open(self.here))
-        worker.finished.connect(worker.deleteLater)
-        self.path.setText("Moving…" if move else "Copying…")
-        worker.start()
+        self._run(worker, lambda: self.open(self.here))
         if move:
             QApplication.clipboard().clear()
 
@@ -357,11 +361,45 @@ class FolderBrowser(QWidget):
                                 f"Location: {path.parent}\n{detail}\nModified: {when}")
 
     def _play_folder(self, folder: Path) -> None:
-        files = media_in(folder, self.extensions)
-        if files:
-            self.play_all(files)
-        else:
-            self.path.setText(f"Nothing to play in {folder.name}")
+        if self._busy():
+            return
+        worker = Collect(folder, self.extensions, self)
+
+        def done():
+            if worker.cancel.is_set():
+                return
+            if worker.files:
+                self.play_all(worker.files)
+            else:
+                self.path.setText(f"Nothing to play in {folder.name}")
+
+        self._run(worker, done)
+
+    def _busy(self) -> bool:
+        if self.job is not None:
+            self._warn("Wait for the current task to finish, or cancel it.")
+        return self.job is not None
+
+    def _run(self, worker, done) -> None:
+        self.job = worker
+
+        def finished():
+            self.job = None
+            self.job_row.hide()
+            done()
+            worker.deleteLater()
+
+        worker.progress.connect(self._job_progress)
+        worker.finished.connect(finished)
+        self.job_bar.setRange(0, 0)
+        self.job_text.clear()
+        self.job_row.show()
+        worker.start()
+
+    def _job_progress(self, percent: int, text: str) -> None:
+        self.job_bar.setRange(0, 0 if percent < 0 else 100)
+        self.job_bar.setValue(max(0, percent))
+        self.job_text.setText(text)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
@@ -397,7 +435,8 @@ class FolderBrowser(QWidget):
         self.words = text.lower()
         for row in range(self.list.count()):
             item = self.list.item(row)
-            item.setHidden(self.words not in item.text().lower())
+            name = item.text().lower()
+            item.setHidden(self.words not in name or self.find.text().lower() not in name)
 
     def open(self, folder: Path | None) -> None:
         keep = {i.data(ROLE)[1] for i in self.list.selectedItems()}
@@ -477,7 +516,10 @@ class FolderBrowser(QWidget):
 
     def shutdown(self) -> None:
         self._stop_thumbnails()
-        for worker in [*self.findChildren(Thumbnails), *self.findChildren(Transfer)]:
+        if self.job is not None:
+            self.job.cancel.set()
+        for worker in [*self.findChildren(Thumbnails), *self.findChildren(Transfer),
+                       *self.findChildren(Collect)]:
             worker.wait()
 
     # --- history ---

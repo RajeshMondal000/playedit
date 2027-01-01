@@ -6,8 +6,12 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QMessageBox, QWidget)
 
+import json
+import logging
 from pathlib import Path
 from desktop_app.editor.theme import field_arrows
+from desktop_app.runtime import data_dir
+from desktop_app.services.effects import DEFAULTS
 from desktop_app.styles import accented
 from desktop_app.editor.layout import LayoutMixin
 from desktop_app.editor.track_manager import TracksMixin
@@ -29,9 +33,88 @@ class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin,
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._panel_file = data_dir() / "editor_layout.json"
+        try:
+            self._panel_width = int(json.loads(self._panel_file.read_text(encoding="utf-8"))["panel"])
+        except (OSError, ValueError, KeyError, TypeError):
+            self._panel_width = None
         self.build_ui()
         self.setAcceptDrops(True)
 
+
+    def save_panel_width(self) -> None:
+        self._panel_width = self.columns.sizes()[1]
+        try:
+            self._panel_file.parent.mkdir(parents=True, exist_ok=True)
+            self._panel_file.write_text(json.dumps({"panel": self._panel_width}), encoding="utf-8")
+        except OSError:
+            logging.warning("Could not save the panel width", exc_info=True)
+
+    def hidden_in_native_preview(self) -> list[str]:
+        """Active edits that only a rendered preview can show or play."""
+        names = (("reverse", "reverse"), ("stabilize", "stabilize"), ("transition", "transition"),
+                 ("transitions", "cut transitions"), ("key_color", "chroma key"),
+                 ("normalize", "normalize"), ("fade_in", "fade in"), ("fade_out", "fade out"),
+                 ("audio_file", "replacement audio"), ("music", "music"), ("text", "text"),
+                 ("image", "image"), ("pip_file", "picture-in-picture"))
+        found = [label for key, label in names
+                 if self.edits.get(key, DEFAULTS[key]) != DEFAULTS[key]]
+        if self.edits.get("subs") == "burn":
+            found.append("burned subtitles")
+        if self.layers:
+            found.append("extra tracks")
+        return found
+
+    def sync_overview(self) -> None:
+        if not self.isVisible():
+            return
+        hidden = self.hidden_in_native_preview()
+        self.preview_notice.setText(f"⚠ Not shown here: {', '.join(hidden)}" if hidden else "")
+        copying = self.compress.currentData() == "copy"
+        lines = [f"Container: {self.container.currentData().upper()}"]
+        if copying:
+            lines.append("Video and audio: copied without re-encoding")
+        else:
+            height, fps = self.resolution.currentData(), self.fps.currentData()
+            depth = "HDR kept" if self.keep_hdr.isChecked() else \
+                "10-bit" if self.ten_bit.isChecked() else "8-bit"
+            rate = self.audio_kbps.currentData()
+            quality = {"quality": f"quality {self.value.value()}%", "size": f"target {self.value.value()} MB",
+                       "crf": f"CRF {self.value.value()}"}.get(self.compress.currentData(), "")
+            sound = "removed" if self.edits.get("mute") else \
+                f"{self.audio_codec.currentData().removeprefix('lib')}, " + \
+                (f"{rate} kbps" if rate else "source bitrate")
+            lines += [f"Video: {self.video_codec.currentData().removeprefix('lib')}, {depth}",
+                      f"Size: {f'{height}p' if height else 'original'} · "
+                      f"{f'{fps} fps' if fps else 'first clip frame rate'}",
+                      f"Compression: {quality}", f"Audio: {sound}"]
+        subs = {"copy": "kept as a track", "burn": "burned in"}.get(self.edits.get("subs"), "")
+        if subs:
+            lines.append(f"Subtitles: {subs}")
+        self.overview.setText("\n".join(lines))
+
+    def show_selection(self, item: dict | None) -> None:
+        """Properties of the clicked track item; its tab comes forward."""
+        self._selected_item = item
+        self.selection_edit.setVisible(item is not None)
+        if item is None:
+            self.selection_text.setText("Click an item on the multi-track timeline to see it here.")
+            return
+        skip = {"id"}
+        self.selection_text.setText("\n".join(
+            f"{key.replace('_', ' ').capitalize()}: "
+            f"{Path(value).name if key in ('path', 'file', 'source') else value}"
+            for key, value in item.items()
+            if key not in skip and isinstance(value, (str, int, float)) and value != ""))
+        self.tabs.setCurrentIndex(4)
+
+    def edit_selected(self) -> None:
+        item = getattr(self, "_selected_item", None)
+        if item is not None and any(x is item for x in self.layers):
+            self.edit_layer(item)
+            self.show_selection(item)
+        else:
+            self.show_selection(None)
 
     # --- called by the main window ---
     def apply_theme(self, theme: str) -> None:
@@ -66,9 +149,9 @@ class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin,
     def resizeEvent(self, event) -> None:  # noqa: N802
         """Scale the settings panel; shorten cut labels when the row is too narrow."""
         super().resizeEvent(event)
-        self.right_pane.setFixedWidth(
-            RIGHT_PANEL_SMALL_WIDTH if self.width() < 1200
-            else max(RIGHT_PANEL_MIN_WIDTH, round(self.width() * 0.26)))
+        width = self._panel_width or (RIGHT_PANEL_SMALL_WIDTH if self.width() < 1200
+                                      else max(RIGHT_PANEL_MIN_WIDTH, round(self.width() * 0.26)))
+        self.columns.setSizes([max(1, self.columns.width() - width), width])
         narrow = self.width() < 1450
         if narrow == self._narrow:
             return

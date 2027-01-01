@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 
 from desktop_app.widgets.icons import icon
 
-ICON_WIDTH, NAMED_WIDTH = 44, 136
+ICON_WIDTH, NAMED_WIDTH = 44, 166
 TAB_HEIGHTS = (26, 40)  # tabs shrink in short windows instead of scrolling out of sight
 
 
@@ -67,7 +67,7 @@ class SettingsTabs(QWidget):
                                    if shown else "")
         for index, (title, _) in enumerate(self._tabs):
             button = self._group.button(index)
-            button.setText(f" {title}" if shown else "")
+            button.setText(f" {title}".replace("&", "&&") if shown else "")
             button.setToolTip("" if shown else title)
         self.menu_button.setToolTip("Hide tab names" if shown else "Show tab names")
 
