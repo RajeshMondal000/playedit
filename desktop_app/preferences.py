@@ -11,6 +11,7 @@ DEFAULTS = {
     "volume": 70, "speed": "1.0", "hold_speed": "2.0", "subtitle_language": "", "audio_language": "",
     "subtitles_on": True, "resume": "ask", "theme": "dark", "accent": "green", "ambient": True, "playlist_visible": True,
     "recent_player": True, "recent_editor": True, "recent_music": True, "recent_image": True,
+    "home_hidden_items": "{}",
 }
 # action id -> (label, default key)
 SHORTCUTS = {
