@@ -1,36 +1,116 @@
 # PlayEdit
 
-A Windows desktop app with four tools: Video Player, Music Player, Image Editor and Video Editor. Watch with libmpv, then trim, cut, merge and compress with FFmpeg. Your files stay on your computer.
+PlayEdit is a Windows desktop app that brings together a **video player, music player, image editor and video editor**. It is built with Python and PySide6, uses libmpv for playback and FFmpeg for media processing, and is designed to work with files stored on your computer.
+
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="PlayEdit home screen" width="920">
+</p>
+<p align="center"><em>Home — choose a tool and return to recent work.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/video-editor.png" alt="PlayEdit video editor" width="920">
+</p>
+<p align="center"><em>Video Editor — arrange clips and tracks, edit, preview and export.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/image-editor.png" alt="PlayEdit image editor" width="920">
+</p>
+<p align="center"><em>Image Editor — adjust images, work with layers and export.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/video-player.png" alt="PlayEdit video player" width="920">
+</p>
+<p align="center"><em>Video Player — play local media and streams with playback and subtitle controls.</em></p>
+
+<p align="center">
+  <img src="docs/screenshots/music-player.png" alt="PlayEdit music player" width="920">
+</p>
+<p align="center"><em>Music Player — organise a local music library, playlists and playback.</em></p>
+
+> Add the five application screenshots to `docs/screenshots/` using the filenames shown above. The image references are already in place; they will display on GitHub once those files are added.
 
 ## Features
 
-The home screen opens each tool. Dropped pictures open in the Image Editor; video, audio and `.playedit` files open as before. The Music Player and Image Editor are early shells: audio plays in the Video Player, and pictures can only be viewed.
+### Video Player
 
-**Player**
-- Video and audio playback with playlists (M3U/M3U8)
-- Playback speed from 0.25× to 4×, A-B loop and frame stepping
-- Subtitles with delay and appearance controls, and audio track selection
-- 10-band equalizer, picture adjustments, crop, rotate and zoom
-- Screenshots, resume playback, history, favorites and bookmarks
-- Customisable keyboard shortcuts
+- Play local video and audio files, playlists, folders and supported network streams.
+- Control playback speed, seek, chapters, frame stepping, repeat and A–B loops.
+- Select audio and subtitle tracks, load external tracks and adjust subtitle appearance and timing.
+- Use the equalizer, audio output controls and video picture adjustments.
+- Keep watch history, resume positions, favourites and bookmarks.
+- Use the mini-player, keyboard shortcuts and system media keys.
 
-**Editor**
-- Timeline with markers to keep or cut sections, with undo and redo
-- Merge several videos, or batch export them
-- Export to MP4, MOV, MKV or WebM
-- H.264, H.265, VP8, VP9, AV1, ProRes and DNxHR video (not every codec fits every format)
-- Compress by quality, target file size or CRF, or copy without re-encoding
-- Ten project save slots
+### Music Player
 
-## Requirements (to build from source)
+- Build a music library from folders or individual audio files.
+- Browse songs, albums, artists, favourites, recent tracks and playlists.
+- Search and edit track metadata; use embedded or folder artwork.
+- Manage the playback queue, shuffle, repeat and M3U/M3U8 playlists.
+- Use lyrics, the audio visualiser, sleep timer, equalizer and gapless or crossfade transitions.
 
-- Windows 10 or 11, 64-bit
-- [Python 3.13](https://www.python.org/downloads/)
-- [FFmpeg](https://ffmpeg.org/download.html), with `ffmpeg` on PATH or `FFMPEG_DIR` set to its `bin` folder
-- `libmpv-2.dll` from an [mpv Windows build](https://mpv.io/installation/), placed in `C:\tools\libmpv` or in the folder set by `MPV_HOME`
-- [Inno Setup](https://jrsoftware.org/isdl.php), only for the installer
+### Image Editor
+
+- Open multiple pictures and edit them non-destructively.
+- Adjust exposure, brightness, contrast, shadows, highlights, white balance, colour and curves.
+- Crop, straighten, rotate, flip, resize and correct perspective.
+- Apply filters, sharpen, reduce noise, add a vignette and remove backgrounds.
+- Add and arrange text, image, shape and paint layers; undo and redo edits.
+- Save editable `.peimg` projects and export individual pictures or batches to common image formats.
+
+### Video Editor
+
+- Trim and split clips with timeline markers; choose sections to keep or cut.
+- Arrange multiple video and audio tracks, merge clips and edit overlays.
+- Adjust clip speed, audio, fades and keyframes.
+- Add effects, transitions, subtitles, text, images, picture-in-picture and chroma key.
+- Work with proxy copies and preview the edited result.
+- Export single videos, merged projects or batches with codec, resolution, frame-rate and compression options. Supported output options depend on the selected container and installed FFmpeg encoders.
+
+## How to use PlayEdit
+
+### Open media
+
+1. Start PlayEdit and choose a tool from the Home screen.
+2. Use **Open**, **Add Files** or **Add Folder** in that tool, or drag files into the application.
+3. Use the **Settings** button in the shared header to change application and tool preferences.
+
+### Play video
+
+1. Open **Video Player** and choose **Media → Open files** (or press `Ctrl+O`).
+2. Use the controls below the video to play, pause, seek, change speed and volume.
+3. Use the **Audio** and **Subtitle** menus to choose tracks or load external files. Playback options are also available from the **Playback** menu.
+
+### Build a music library
+
+1. Open **Music Player**.
+2. Choose **Add Folder** to scan a music folder, or **Add Files** to import selected tracks.
+3. Browse the library tabs or search for a song, album or artist.
+4. Double-click a track to play it. Use the queue to play next, reorder or remove tracks.
+5. Open **Settings → Music Library** to manage library folders and music playback options.
+
+### Edit an image
+
+1. Open **Image Editor** and add one or more pictures.
+2. Select a tool or a section in the right-hand panel, then make adjustments on the canvas.
+3. Use **Undo** and **Redo** to step through changes.
+4. Save a `.peimg` project to continue editing later, or choose **Export** to create the finished image. Batch export is available when multiple pictures are open.
+
+### Edit a video
+
+1. Open **Video Editor** and choose **Add Video**.
+2. Move the playhead along the timeline and add markers to define the sections you want to keep or cut. Choose the corresponding **Keep Selected** or **Cut Selected** mode.
+3. Add more clips or tracks, then configure video, effects, audio, subtitles and export settings in the right-hand panel.
+4. Save your work from **Projects**. Select **Process Video** to export; use **Export** to configure the output and manage queued jobs.
 
 ## Run from source
+
+**Requirements:** 64-bit Windows 10/11, Python 3.13, FFmpeg and a Windows libmpv build.
+
+1. Install FFmpeg and make `ffmpeg` and `ffprobe` available on `PATH`, or set `FFMPEG_DIR` to the FFmpeg `bin` folder.
+2. Place `libmpv-2.dll` and its required DLLs in `C:\tools\libmpv`, or set `MPV_HOME` to the folder containing them.
+3. From the repository folder, run:
 
 ```bat
 py -3.13 -m venv .venv-desktop
@@ -38,47 +118,12 @@ py -3.13 -m venv .venv-desktop
 run_desktop.cmd
 ```
 
+The first background-removal operation may ask to download its model. The model is stored locally and reused on later runs.
+
 ## Build
 
-| Step | Command | Output |
-|---|---|---|
-| 1. App | `build_exe.cmd` | `dist\PlayEdit\` (portable folder) |
-| 2. Installer | `build_installer.cmd` | `dist\installer\PlayEdit-Setup.exe` |
-
-The installer needs no admin rights and adds the app to Explorer's "Open with" menu.
-
-## Editor shortcuts
-
-| Key | Action |
-|---|---|
-| Space | Play or pause |
-| A or M / Delete | Add or remove a marker |
-| Double right-click | Select a section |
-| Left / Right | Move 1 s (10 s with Shift) |
-| , / . | Previous or next frame |
-| Ctrl+Z / Ctrl+Y | Undo or redo |
-| S / Ctrl+S | Save frame or project |
-
-
-## Project structure
-
-```
-desktop_app/
-  pages/      Home, player and editor screens
-  player/     libmpv integration
-  services/   FFmpeg export, audio, video and subtitles
-  library/    History, favorites and bookmarks
-  playlist/   Playlist logic
-  widgets/    Dialogs, timeline and overlays
-tests/        Automated tests
-```
-
-## Data and logs
-
-- Editor projects and `app.log`: `%LOCALAPPDATA%\PlayEdit`
-- Player settings and library: `%APPDATA%\PlayEdit`
+Run `build_exe.cmd` on Windows to create the portable application folder in `dist\PlayEdit\`.
 
 ## License
 
-The source code is under the [MIT License](LICENSE).
-
+PlayEdit is released under the [MIT License](LICENSE).

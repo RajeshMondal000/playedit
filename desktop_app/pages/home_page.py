@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QTimer
 from PySide6.QtCore import QPointF
-from PySide6.QtCore import QProcess, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QImageReader, QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
@@ -19,7 +19,7 @@ from desktop_app.widgets.window_frame import WindowButtons
 from desktop_app.library.database import Library
 from desktop_app.preferences import Preferences
 from desktop_app.playlist.service import VIDEO_EXT
-from desktop_app.runtime import find_tool
+from desktop_app.services.file_ops import Thumbnails
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets"
 PALETTES = {
@@ -813,27 +813,47 @@ class HomePage(QWidget):
         self._next_thumbnail()
 
     def _next_thumbnail(self) -> None:
-        ffmpeg = find_tool("ffmpeg")
-        if self._process is not None or not self._queue or not ffmpeg:
+        """Make the missing thumbnails off the UI thread, one batch at a time."""
+        if self._process is not None or not self._queue or self.image_recents is None:
             return
-        path = self._queue.pop(0)
-        process = self._process = QProcess(self)
+        paths, self._queue = [str(p) for p in dict.fromkeys(self._queue)], []
+        worker = self._process = Thumbnails(
+            paths, self.image_recents.with_name("folder-thumbnails"), self)
+        worker.ready.connect(self._set_thumbnail)
 
-        def done(*_):
-            image = QPixmap()
-            image.loadFromData(process.readAllStandardOutput().data())
+        def done():
             self._process = None
-            process.deleteLater()
-            if not image.isNull():
-                self._thumbs[path] = QIcon(image)
-                for tile in self.findChildren(Row):
-                    if tile.property("path") == str(path):
-                        tile.setIcon(self._thumbs[path])
+            worker.deleteLater()
             self._next_thumbnail()
 
-        process.finished.connect(done)
-        process.errorOccurred.connect(
-            lambda error: done() if error == QProcess.ProcessError.FailedToStart else None)
-        process.start(ffmpeg, ["-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
-                               "scale=336:208:force_original_aspect_ratio=increase,crop=336:208",
-                               "-f", "image2pipe", "-c:v", "png", "-"])
+        worker.finished.connect(done)
+        worker.start()
+
+    def _set_thumbnail(self, path: str, data: bytes) -> None:
+        image = QPixmap()
+        if not image.loadFromData(data):
+            return
+        image = image.scaled(336, 208, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                             Qt.TransformationMode.SmoothTransformation)
+        image = image.copy((image.width() - 336) // 2, (image.height() - 208) // 2, 336, 208)
+        self._thumbs[Path(path)] = QIcon(image)
+        for tile in self.findChildren(Row):
+            if tile.property("path") == path:
+                tile.setIcon(self._thumbs[Path(path)])
+
+    def opened(self, path: str) -> None:
+        """A file that is played or edited again is no longer hidden from the recents."""
+        found = [items for items in self._hidden_recent.values() if path in items]
+        if found:
+            for items in found:
+                items.discard(path)
+            self._preferences.set("home_hidden_items", json.dumps(
+                {name: sorted(items) for name, items in self._hidden_recent.items()}))
+        if self.isVisible():
+            self.refresh()
+
+    def shutdown(self) -> None:
+        self._queue = []
+        if self._process is not None:
+            self._process.cancel.set()
+            self._process.wait()

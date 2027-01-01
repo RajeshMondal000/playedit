@@ -4,11 +4,13 @@ Results arrive as soon as they are ready, each with its position in the order ad
 """
 from __future__ import annotations
 
+import io
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from PIL import Image, ImageStat
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from desktop_app.runtime import find_tool
@@ -16,14 +18,32 @@ from desktop_app.services.export import probe, run_tool
 
 
 def thumbnail_png(path: Path, cancel: threading.Event | None = None) -> bytes:
-    """First-second frame as PNG bytes; empty if it cannot be made."""
-    try:
-        return run_tool(
-            [find_tool("ffmpeg"), "-v", "error", "-ss", "1", "-i", str(path), "-frames:v", "1",
-             "-vf", "scale=192:-2", "-f", "image2pipe", "-c:v", "png", "-"],
-            10, cancel)
-    except (OSError, TypeError, subprocess.SubprocessError):
-        return b""
+    """A frame with something to see, as PNG bytes; empty if none can be made.
+
+    Intros are often black, so several moments are tried. A time past the end gives
+    nothing and is skipped. If every frame is dark or flat, the best one is used.
+    """
+    best, best_score = b"", -1.0
+    for second in (10, 45, 120, 3, 1, 0):
+        if cancel is not None and cancel.is_set():
+            return b""
+        try:
+            data = run_tool(
+                [find_tool("ffmpeg"), "-v", "error", "-ss", str(second), "-i", str(path),
+                 "-frames:v", "1", "-vf", "scale=336:-2", "-f", "image2pipe", "-c:v", "png", "-"],
+                10, cancel)
+            if not data:
+                continue
+            with Image.open(io.BytesIO(data)) as picture:
+                seen = ImageStat.Stat(picture.convert("L"))
+        except (OSError, TypeError, subprocess.SubprocessError):
+            continue
+        brightness, detail = seen.mean[0], seen.stddev[0]
+        if brightness >= 35 and detail >= 20:
+            return data
+        if brightness + 2 * detail > best_score:
+            best, best_score = data, brightness + 2 * detail
+    return best
 
 
 CACHE_SIZE = 100

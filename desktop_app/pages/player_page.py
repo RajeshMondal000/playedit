@@ -154,6 +154,7 @@ class PlayerPage(QWidget):
     fullscreen_requested = Signal()
     exit_fullscreen_requested = Signal()
     preferences_changed = Signal()
+    media_opened = Signal(str)  # a file started loading successfully
     screenshot_done = Signal(object, str)  # file, error text ("" when saved)
 
     mini_requested = Signal()
@@ -1359,6 +1360,7 @@ class PlayerPage(QWidget):
         self._failed.discard(media)
         self._set_state("Paused" if controller.is_paused else "Playing")
         self.tracker.begin(media, controller.duration)
+        self.media_opened.emit(str(media))
         if self._start_at:
             self.run("Resume failed", controller.seek, self._start_at, False, True)
             self._start_at = 0.0

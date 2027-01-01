@@ -25,7 +25,7 @@ class Thumbnails(QThread):
             if self.cancel.is_set():
                 return
             try:
-                stamp = f"{path}|{os.stat(path).st_mtime_ns}".encode()
+                stamp = f"v2|{path}|{os.stat(path).st_mtime_ns}".encode()
                 saved = self.cache / f"{hashlib.sha1(stamp).hexdigest()}.png"
                 if saved.is_file():
                     data = saved.read_bytes()
