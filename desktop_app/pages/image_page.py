@@ -703,6 +703,10 @@ class ImageEditorPage(QWidget):
     def open_files(self, paths: list) -> None:
         first, thumbs = None, []
         for path in (Path(p).resolve() for p in paths):
+            if path.suffix.lower() == ".peimg":
+                if self.open_project_path(path) and first is None:
+                    first = self.files.currentRow()
+                continue
             row = next((i for i, d in enumerate(self.documents) if d.path == path), None)
             if row is None:
                 if not path.is_file():
@@ -1051,17 +1055,21 @@ class ImageEditorPage(QWidget):
 
     def open_project(self) -> None:
         name, _ = QFileDialog.getOpenFileName(self, "Open project", "", "PlayEdit image project (*.peimg)")
-        if not name:
-            return
+        if name:
+            self.open_project_path(Path(name))
+
+    def open_project_path(self, name: Path) -> bool:
         try:
-            source, state = ops.load_project(Path(name))
-            if not source.is_file():
+            source, state = ops.load_project(name)
+            if source.suffix.lower() == ".peimg" or not source.is_file():
                 raise FileNotFoundError(f"Source picture is missing: {source}")
             self.open_files([source])
             if self.document and self.document.path == source.resolve():
                 self.apply(state)
+                return True
         except (OSError, ValueError, KeyError, TypeError) as exc:
             QMessageBox.warning(self, "Could not open project", str(exc))
+        return False
 
     # --- workflow ---
     def metadata(self) -> None:

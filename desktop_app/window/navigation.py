@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QMessageBox
 from desktop_app.widgets.mini_music import MiniMusic
 from desktop_app.app_mode import AppMode, split_drop
 from desktop_app.playlist.service import AUDIO_EXT
@@ -49,12 +50,22 @@ class NavigationMixin:
         self.image_page.open_files(paths)
 
     def open_by_type(self, paths: list) -> None:
-        """Pictures go to the Image Editor; video, audio and projects as before."""
+        """Send every file to its tool. The page shown last wins: video project,
+        then video and audio, then pictures and image projects."""
         pictures, others = split_drop(paths)
-        if others:
-            self.play_from_home(others)
-        elif pictures:
+        projects = [p for p in others if str(p).lower().endswith(".playedit")]
+        media = [p for p in others if p not in projects]
+        if pictures:
             self.open_images(pictures)
+        if media:
+            self.show_player()
+            self.player_page.open_paths(media)
+        if projects:
+            self.open_project_file(projects[0])  # the editor holds one project
+            if len(projects) > 1:
+                QMessageBox.information(
+                    self, "Projects", "Only one video project can be open at a time. "
+                    f"Opened {Path(projects[0]).name}.")
 
     _travelling = False
 
@@ -122,7 +133,7 @@ class NavigationMixin:
         for page in (self.music_page, self.image_page):
             for widget in page.header_buttons:
                 widget.setVisible(self.stack.currentWidget() is page)
-        self.settings_button.setVisible(player)
+        self.settings_button.setVisible(True)  # every tool
         self.ambient_button.setVisible(player)
         self.top.setVisible(self._has_header() and not self.isFullScreen() and not self._mini)
         gap = 3 if self._has_header() and not self.isFullScreen() else 0
@@ -159,11 +170,7 @@ class NavigationMixin:
             self.edit_current()
 
     def play_from_home(self, paths: list) -> None:
-        if project := next((p for p in paths if str(p).lower().endswith(".playedit")), None):
-            self.open_project_file(project)
-            return
-        self.show_player()
-        self.player_page.open_paths(paths)
+        self.open_by_type(paths)
 
     def edit_from_home(self, paths: list) -> None:
         self.show_editor()

@@ -16,8 +16,8 @@ class AppMode(Enum):
 
 
 def split_drop(paths) -> tuple[list, list]:
-    """(pictures, everything else) among dropped or opened files."""
-    pictures = [p for p in paths if Path(p).suffix.lower() in IMAGES]
+    """(pictures and image projects, everything else) among dropped or opened files."""
+    pictures = [p for p in paths if Path(p).suffix.lower() in (*IMAGES, ".peimg")]
     return pictures, [p for p in paths if p not in pictures]
 
 

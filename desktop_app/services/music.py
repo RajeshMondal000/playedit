@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -37,9 +38,25 @@ def audio_files(paths, cancelled=lambda: False) -> list[Path]:
     return list(found)
 
 
-def _run(args) -> bytes:
-    return subprocess.run(args, capture_output=True, timeout=30, check=True,
-                          creationflags=_QUIET).stdout
+def _run(args, cancelled=lambda: False) -> bytes:
+    """Run a bundled tool; it is killed on cancel or after 30 seconds."""
+    deadline = time.monotonic() + 30
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          creationflags=_QUIET) as process:
+        try:
+            while True:
+                try:
+                    out, err = process.communicate(timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    if cancelled() or time.monotonic() > deadline:
+                        raise
+        finally:
+            if process.poll() is None:
+                process.kill()
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, args, out, err)
+    return out
 
 
 def _number(text) -> int:
@@ -47,7 +64,7 @@ def _number(text) -> int:
     return int(match[1]) if match else 0
 
 
-def read_track(path: Path, covers: Path) -> dict:
+def read_track(path: Path, covers: Path, cancelled=lambda: False) -> dict:
     """Tags of one file. Missing tags get defaults; a damaged file raises ScanError.
 
     Without ffprobe nothing can be checked, so the defaults are used.
@@ -56,7 +73,7 @@ def read_track(path: Path, covers: Path) -> dict:
     info: dict = {}
     try:
         info = json.loads(_run([find_tool("ffprobe") or "ffprobe", "-v", "error", "-of", "json",
-                                "-show_format", "-show_streams", str(path)]))
+                                "-show_format", "-show_streams", str(path)], cancelled))
     except FileNotFoundError:
         logging.warning("ffprobe is missing; tags not read: %s", path)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -78,9 +95,10 @@ def read_track(path: Path, covers: Path) -> dict:
             covers.mkdir(parents=True, exist_ok=True)
             if not target.exists():
                 _run([find_tool("ffmpeg") or "ffmpeg", "-v", "error", "-y", "-i", str(path),
-                      "-an", "-frames:v", "1", "-vf", "scale=320:-2", str(target)])
+                      "-an", "-frames:v", "1", "-vf", "scale=320:-2", str(target)], cancelled)
             cover = str(target)
         except (OSError, subprocess.SubprocessError):
+            target.unlink(missing_ok=True)  # never keep a half-written cover
             logging.warning("No cover: %s", path, exc_info=True)
     if not cover:  # artwork kept beside the songs
         try:
@@ -131,8 +149,13 @@ class Scanner(QThread):
             try:
                 stat = path.stat()
                 if self._known.get(str(path)) != (stat.st_mtime_ns, stat.st_size):
-                    self.track.emit(read_track(path, self._covers))
+                    track = read_track(path, self._covers, self.isInterruptionRequested)
+                    if self.isInterruptionRequested():
+                        return  # may lack its cover; read it again next time
+                    self.track.emit(track)
             except (OSError, ScanError):
+                if self.isInterruptionRequested():
+                    return
                 failures += 1
                 logging.warning("Skipped %s", path, exc_info=True)
             self.progress.emit(index, len(files))

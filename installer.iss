@@ -78,6 +78,44 @@ Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType:
 Root: HKA; Subkey: "Software\Classes\.flv\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Video"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ts"; ValueData: "PlayEdit.Video"
 Root: HKA; Subkey: "Software\Classes\.ts\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Video"; ValueData: ""; Flags: uninsdeletevalue
+; Audio, pictures and image projects: offered in Open with, never made the default.
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Audio"; ValueType: string; ValueData: "Audio file"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Audio\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Audio\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".mp3"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.mp3\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".flac"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.flac\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wav"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.wav\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".m4a"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.m4a\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".aac"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.aac\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".opus"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.opus\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".ogg"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.ogg\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".wma"; ValueData: "PlayEdit.Audio"
+Root: HKA; Subkey: "Software\Classes\.wma\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Audio"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Image"; ValueType: string; ValueData: "Picture"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Image\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\PlayEdit.Image\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".png"; ValueData: "PlayEdit.Image"
+Root: HKA; Subkey: "Software\Classes\.png\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpg"; ValueData: "PlayEdit.Image"
+Root: HKA; Subkey: "Software\Classes\.jpg\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".jpeg"; ValueData: "PlayEdit.Image"
+Root: HKA; Subkey: "Software\Classes\.jpeg\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".webp"; ValueData: "PlayEdit.Image"
+Root: HKA; Subkey: "Software\Classes\.webp\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".bmp"; ValueData: "PlayEdit.Image"
+Root: HKA; Subkey: "Software\Classes\.bmp\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.Image"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\PlayEdit.ImageProject"; ValueType: string; ValueData: "PlayEdit image project"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\PlayEdit.ImageProject\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"
+Root: HKA; Subkey: "Software\Classes\PlayEdit.ImageProject\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\PlayEdit\Capabilities\FileAssociations"; ValueType: string; ValueName: ".peimg"; ValueData: "PlayEdit.ImageProject"
+Root: HKA; Subkey: "Software\Classes\.peimg\OpenWithProgids"; ValueType: string; ValueName: "PlayEdit.ImageProject"; ValueData: ""; Flags: uninsdeletevalue
 ; PlayEdit project files open with PlayEdit.
 Root: HKA; Subkey: "Software\Classes\.playedit"; ValueType: string; ValueData: "PlayEdit.Project"; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\PlayEdit.Project"; ValueType: string; ValueData: "PlayEdit project"; Flags: uninsdeletekey
