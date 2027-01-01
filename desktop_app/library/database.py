@@ -39,9 +39,14 @@ MIGRATIONS = [
         title TEXT, artist TEXT, album TEXT, album_artist TEXT, genre TEXT, year INTEGER,
         track_number INTEGER, disc_number INTEGER, codec TEXT, cover_path TEXT, mtime REAL);
     """,
+    """
+    ALTER TABLE music_tracks ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE music_tracks ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 TRACK_FIELDS = ("title", "artist", "album", "album_artist", "genre", "year",
-                "track_number", "disc_number", "codec", "cover_path", "mtime")
+                "track_number", "disc_number", "codec", "cover_path", "mtime",
+                "mtime_ns", "size")
 SORTS = {"recent": "last_opened DESC", "name": "file_name COLLATE NOCASE",
          "duration": "duration DESC"}
 

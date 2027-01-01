@@ -38,6 +38,18 @@ class AudioService(Service):
         except Exception:
             return [("auto", "Autoselect device")]
 
+    def problem(self, loaded: bool) -> str:
+        """Why the audio settings may not be heard right now; empty when all is well."""
+        notes = []
+        device = self.state["audio-device"]
+        if self.backend is not None and device not in [n for n, _ in self.devices()]:
+            notes.append("The saved output device is unavailable; using automatic selection.")
+        if self.unsupported:
+            notes.append("Not supported by this libmpv: " + ", ".join(sorted(self.unsupported)))
+        if not loaded:
+            notes.append("No media is loaded; settings take effect when you play something.")
+        return "\n".join(notes)
+
     def filter_chain(self) -> str:
         parts = []
         gains = self.state["gains"]

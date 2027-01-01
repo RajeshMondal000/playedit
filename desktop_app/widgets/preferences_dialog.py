@@ -1,38 +1,34 @@
-"""Application preferences window."""
+"""The one Settings window: every application setting, grouped by category."""
 from __future__ import annotations
 
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QKeySequenceEdit, QLineEdit, QMessageBox,
-                               QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QFormLayout, QKeySequenceEdit, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
 from desktop_app.styles import ACCENTS
 from desktop_app.preferences import SHORTCUTS
+from desktop_app.widgets.settings_dialog import SettingsDialog
 
 
 class PreferencesDialog(QDialog):
     def __init__(self, page) -> None:
         super().__init__(page.window())
         self.page, prefs = page, page.preferences
-        self.setWindowTitle("Preferences")
-        self.resize(480, 560)
+        self.setWindowTitle("Settings")
+        self.resize(660, 600)
         layout = QVBoxLayout(self)
-        tabs = QTabWidget()
+        tabs = self.tabs = QTabWidget()
         layout.addWidget(tabs)
+        if not page._engine_start_attempted:
+            page._initialize_controller()  # needed to list audio devices
 
-        general = QWidget()
-        form = QFormLayout(general)
-        self.volume = QSpinBox()
-        self.volume.setRange(0, 100)
-        self.volume.setValue(prefs.get("volume"))
-        form.addRow("Default volume", self.volume)
-        self.mini_opacity = QSpinBox()
-        self.mini_opacity.setRange(20, 100)
-        self.mini_opacity.setSuffix(" %")
-        self.mini_opacity.setValue(prefs.get("mini_opacity"))
-        form.addRow("Click-through opacity", self.mini_opacity)
+        def section(title):
+            widget = QWidget()
+            tabs.addTab(widget, title)
+            return QFormLayout(widget)
 
-        def combo(label, options, current):
+        def combo(form, label, options, current):
             box = QComboBox()
             for value, text in options:
                 box.addItem(text, value)
@@ -40,39 +36,55 @@ class PreferencesDialog(QDialog):
             form.addRow(label, box)
             return box
 
-        speeds = [page.speed_combo.itemText(i).rstrip("×") for i in range(page.speed_combo.count())]
-        self.speed = combo("Default speed", [(s, f"{s}×") for s in speeds], prefs.get("speed"))
-        self.hold_speed = combo("Press-and-hold speed", [(s, f"{float(s):g}×") for s in
-                                ("1.25", "1.5", "2.0", "2.5", "3.0", "4.0")], prefs.get("hold_speed"))
-        self.resume = combo("Previously watched files", (("ask", "Ask to resume"),
-                            ("always", "Always resume"), ("never", "Start from beginning")),
-                            prefs.get("resume"))
-        self.theme = combo("Theme", (("dark", "Dark"), ("light", "Light")), prefs.get("theme"))
-        self.accent = combo("Accent color", tuple((n, n.title()) for n in ACCENTS), prefs.get("accent"))
-        self.subtitle_language = QLineEdit(prefs.get("subtitle_language"))
-        self.audio_language = QLineEdit(prefs.get("audio_language"))
-        for label, edit in (("Subtitle language", self.subtitle_language),
-                            ("Audio language", self.audio_language)):
+        def spin(form, label, key, low, high, suffix=""):
+            box = QSpinBox()
+            box.setRange(low, high)
+            box.setSuffix(suffix)
+            box.setValue(prefs.get(key))
+            form.addRow(label, box)
+            return box
+
+        def language(form, label, key):
+            edit = QLineEdit(prefs.get(key))
             edit.setPlaceholderText("e.g. eng,en (blank = file default)")
             form.addRow(label, edit)
+            return edit
+
+        def button(form, text, slot):
+            widget = QPushButton(text)
+            widget.setAutoDefault(False)
+            widget.clicked.connect(lambda _=False: slot())
+            form.addRow(widget)
+
+        def live(title, key):
+            tabs.addTab(SettingsDialog(page, key, embedded=True), title)
+
+        general = section("General")
+        self.theme = combo(general, "Theme", (("dark", "Dark"), ("light", "Light")), prefs.get("theme"))
+        self.accent = combo(general, "Accent color", tuple((n, n.title()) for n in ACCENTS),
+                            prefs.get("accent"))
+        self.volume = spin(general, "Default volume", "volume", 0, 100)
+        self.mini_opacity = spin(general, "Click-through opacity", "mini_opacity", 20, 100, " %")
+
+        playback = section("Playback")
+        speeds = [page.speed_combo.itemText(i).rstrip("×") for i in range(page.speed_combo.count())]
+        self.speed = combo(playback, "Default speed", [(s, f"{s}×") for s in speeds], prefs.get("speed"))
+        self.hold_speed = combo(playback, "Press-and-hold speed", [(s, f"{float(s):g}×") for s in
+                                ("1.25", "1.5", "2.0", "2.5", "3.0", "4.0")], prefs.get("hold_speed"))
+        self.resume = combo(playback, "Previously watched files", (("ask", "Ask to resume"),
+                            ("always", "Always resume"), ("never", "Start from beginning")),
+                            prefs.get("resume"))
+        self.repeat = combo(playback, "Default repeat", (("off", "Off"), ("all", "All"),
+                            ("one", "One")), prefs.get("repeat"))
+        self.audio_language = language(playback, "Audio language", "audio_language")
+        self.subtitle_language = language(playback, "Subtitle language", "subtitle_language")
         self.subtitles_on = QCheckBox("Show subtitles by default")
         self.subtitles_on.setChecked(prefs.get("subtitles_on"))
-        form.addRow(self.subtitles_on)
-        self.folder = page.video.state["screenshot_dir"]
-        folder = QPushButton(self.folder or "Pictures (default)")
+        playback.addRow(self.subtitles_on)
 
-        def choose():
-            path = QFileDialog.getExistingDirectory(self, "Screenshot folder")
-            if path:
-                self.folder = path
-                folder.setText(path)
-
-        folder.clicked.connect(lambda _=False: choose())
-        form.addRow("Screenshot folder", folder)
-        appearance = QPushButton("Subtitle and audio settings…")
-        appearance.clicked.connect(lambda _=False: (self.reject(), page.show_settings("subtitles")))
-        form.addRow(appearance)
-        tabs.addTab(general, "General")
+        live("Audio", "audio")
+        live("Video", "video")
+        live("Subtitles", "subtitles")
 
         keys = QWidget()
         key_form = QFormLayout(keys)
@@ -81,16 +93,27 @@ class PreferencesDialog(QDialog):
             edit = self.keys[action] = QKeySequenceEdit(QKeySequence(prefs.shortcut(action)))
             edit.setMaximumSequenceLength(1)
             key_form.addRow(label, edit)
-        reset = QPushButton("Restore default keys")
-        reset.clicked.connect(lambda _=False: [
+        button(key_form, "Restore default keys", lambda: [
             self.keys[a].setKeySequence(QKeySequence(k)) for a, (_, k) in SHORTCUTS.items()])
-        key_form.addRow(reset)
-        from PySide6.QtWidgets import QScrollArea
+        key_form.addRow(QLabel("Keyboard media keys (play, next, previous) work without setup."))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(keys)
         tabs.addTab(scroll, "Shortcuts")
 
+        library = section("Library")
+        button(library, "Open library (history, favourites, bookmarks)…", page.show_library)
+
+        def clear_history():
+            if QMessageBox.question(self, "Settings", "Clear all watch history? Favourites and "
+                                    "bookmarks stay.") == QMessageBox.StandardButton.Yes:
+                page.library.remove_history()
+
+        button(library, "Clear watch history…", clear_history)
+
+        note = QLabel("Audio, Video and Subtitles changes apply immediately.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
@@ -104,16 +127,21 @@ class PreferencesDialog(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "Shortcuts", str(exc))
             return
+        repeat_changed = self.repeat.currentData() != prefs.get("repeat")
+        current = self.page.playlist.repeat
         for key, value in (("volume", self.volume.value()), ("mini_opacity", self.mini_opacity.value()),
                            ("speed", self.speed.currentData()),
                            ("hold_speed", self.hold_speed.currentData()),
                            ("resume", self.resume.currentData()),
+                           ("repeat", self.repeat.currentData()),
                            ("theme", self.theme.currentData()),
                            ("accent", self.accent.currentData()),
                            ("subtitle_language", self.subtitle_language.text().strip()),
                            ("audio_language", self.audio_language.text().strip()),
                            ("subtitles_on", self.subtitles_on.isChecked())):
             prefs.set(key, value)
-        self.page.video.state["screenshot_dir"] = self.folder
         self.page.apply_preferences()
+        # OK must not undo a repeat mode picked on the player unless the default changed.
+        self.page.set_default_repeat(self.repeat.currentData()) if repeat_changed \
+            else setattr(self.page.playlist, "repeat", current)
         super().accept()

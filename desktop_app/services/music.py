@@ -17,15 +17,23 @@ from desktop_app.runtime import find_tool
 _QUIET = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def audio_files(paths) -> list[Path]:
+class ScanError(Exception):
+    """The file exists but holds no readable audio."""
+
+
+def audio_files(paths, cancelled=lambda: False) -> list[Path]:
     """Audio files among ``paths``; folders are searched recursively."""
     found: dict[Path, None] = {}
     for path in map(Path, paths):
-        inside = (Path(root) / n for root, _, names in os.walk(path) for n in names) \
-            if path.is_dir() else [path]
-        for file in sorted(inside):
-            if file.suffix.lower() in AUDIO_EXT and file.is_file():
-                found[file.resolve()] = None
+        walk = os.walk(path) if path.is_dir() else [(path.parent, [], [path.name])]
+        for root, folders, names in walk:
+            if cancelled():
+                return list(found)
+            folders.sort()
+            for name in sorted(names):
+                file = Path(root) / name
+                if file.suffix.lower() in AUDIO_EXT and file.is_file():
+                    found[file.resolve()] = None
     return list(found)
 
 
@@ -40,16 +48,23 @@ def _number(text) -> int:
 
 
 def read_track(path: Path, covers: Path) -> dict:
-    """Tags of one file. Missing tools or a damaged file leave the defaults."""
+    """Tags of one file. Missing tags get defaults; a damaged file raises ScanError.
+
+    Without ffprobe nothing can be checked, so the defaults are used.
+    """
     stat = path.stat()
     info: dict = {}
     try:
         info = json.loads(_run([find_tool("ffprobe") or "ffprobe", "-v", "error", "-of", "json",
                                 "-show_format", "-show_streams", str(path)]))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        logging.warning("Could not read tags: %s", path, exc_info=True)
+    except FileNotFoundError:
+        logging.warning("ffprobe is missing; tags not read: %s", path)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise ScanError(str(path)) from exc
     streams = info.get("streams", [])
     audio = next((s for s in streams if s.get("codec_type") == "audio"), {})
+    if info and not audio:
+        raise ScanError(str(path))
     tags = {k.lower(): v for part in (audio, info.get("format", {}))  # Ogg tags sit on the stream
             for k, v in part.get("tags", {}).items()}
     artist = tags.get("artist") or "Unknown artist"
@@ -57,7 +72,7 @@ def read_track(path: Path, covers: Path) -> dict:
     album_artist = tags.get("album_artist") or artist
     cover = ""
     if any(s.get("codec_type") == "video" for s in streams):
-        key = hashlib.sha1(f"{path}|{stat.st_mtime}".encode()).hexdigest()
+        key = hashlib.sha1(f"{path}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()
         target = covers / f"{key}.jpg"
         try:
             covers.mkdir(parents=True, exist_ok=True)
@@ -74,7 +89,7 @@ def read_track(path: Path, covers: Path) -> dict:
                           for e in (".jpg", ".jpeg", ".png") if n + e in images), "")
         except OSError:
             pass
-    return {"path": path, "size": stat.st_size, "mtime": stat.st_mtime,
+    return {"path": path, "size": stat.st_size, "mtime": stat.st_mtime, "mtime_ns": stat.st_mtime_ns,
             "duration": float(info.get("format", {}).get("duration") or 0),
             "title": tags.get("title") or path.stem, "artist": artist, "album": album,
             "album_artist": album_artist, "genre": tags.get("genre") or "",
@@ -101,19 +116,24 @@ def write_tags(path: Path, tags: dict) -> None:
 class Scanner(QThread):
     track = Signal(dict)  # saved by the receiver: SQLite stays on the UI thread
     progress = Signal(int, int)
+    failed = Signal(int)  # unreadable files, reported once at the end
 
     def __init__(self, paths, covers: Path, known: dict, parent=None) -> None:
         super().__init__(parent)
         self._paths, self._covers, self._known = list(paths), covers, known
 
     def run(self) -> None:
-        files = audio_files(self._paths)
+        files = audio_files(self._paths, self.isInterruptionRequested)
+        failures = 0
         for index, path in enumerate(files, 1):
             if self.isInterruptionRequested():
                 return
             try:
-                if self._known.get(str(path)) != path.stat().st_mtime:  # new or changed
+                stat = path.stat()
+                if self._known.get(str(path)) != (stat.st_mtime_ns, stat.st_size):
                     self.track.emit(read_track(path, self._covers))
-            except OSError:
+            except (OSError, ScanError):
+                failures += 1
                 logging.warning("Skipped %s", path, exc_info=True)
             self.progress.emit(index, len(files))
+        self.failed.emit(failures)

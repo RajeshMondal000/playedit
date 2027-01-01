@@ -83,6 +83,7 @@ class Transitions(QObject):
             self._ready = current
         elif self._ready == current and left <= self.mode:
             self._tail.volume = self.player.volume_slider.value()
+            self._tail.mute = self.player._muted
             self._tail.pause = False
             self._ready = None
             self.player.tracker.position = 0.0  # it counts as finished
@@ -94,6 +95,9 @@ class Transitions(QObject):
         started, song = self._fade
         part = (time.monotonic() - started) / max(1, self.mode)
         controller = self.player.controller
+        if self.player._state in ("Stopped", "Error"):
+            self.stop_fade()  # Stop must silence the outgoing song too
+            return
         if part >= 1 or self.player.current_file != song or (controller.is_loaded
                                                             and controller.is_paused):
             self.stop_fade()
@@ -101,6 +105,7 @@ class Transitions(QObject):
         volume = self.player.volume_slider.value()
         controller.set_volume(round(volume * part ** .5))
         self._tail.volume = volume * (1 - part) ** .5
+        self._tail.mute = self.player._muted
 
     def stop_fade(self) -> None:
         self._fade = self._ready = None

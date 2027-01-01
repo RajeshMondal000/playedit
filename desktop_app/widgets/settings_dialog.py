@@ -70,11 +70,17 @@ class SettingsDialog(QDialog):
     TITLES = {"audio": "Advanced audio settings", "video": "Advanced video settings",
               "subtitles": "Advanced subtitle settings", "info": "Media information"}
 
-    def __init__(self, page, section: str = "video") -> None:
+    def __init__(self, page, section: str = "video", embedded: bool = False) -> None:
         super().__init__(page.window())
-        self.page = page
+        self.page, self.embedded = page, embedded
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)  # a tab inside Settings
         self.resize(560, 520)
         layout = QVBoxLayout(self)
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.hide()
+        layout.addWidget(self.notice)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -83,6 +89,7 @@ class SettingsDialog(QDialog):
         self.rebuild()
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._update_info)
+        self._timer.timeout.connect(self._update_notice)
         self._timer.start(1000)
 
     def rebuild(self, section: str | None = None) -> None:
@@ -92,6 +99,21 @@ class SettingsDialog(QDialog):
         widget = QWidget()
         getattr(self, f"_{self.section}")(QFormLayout(widget))
         self.scroll.setWidget(widget)  # deletes the previous page
+        self._update_notice()
+
+    def _update_notice(self) -> None:
+        text = ""
+        if self.section == "audio":
+            controller = self.page.controller
+            text = self.page.audio.problem(controller is not None and controller.is_loaded)
+        self.notice.setText(text)
+        self.notice.setVisible(bool(text))
+
+    def reject(self) -> None:
+        if self.embedded:  # Escape closes the whole Settings window
+            self.window().reject()
+        else:
+            super().reject()
 
     def _color(self, key):
         subs = self.page.subtitles

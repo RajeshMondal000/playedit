@@ -402,6 +402,7 @@ class PlayerPage(QWidget):
         self.panel.clear_requested.connect(self._clear_playlist)
 
         self.volume_slider.setValue(self.preferences.get("volume"))
+        self.playlist.repeat = self.preferences.get("repeat")
         self.speed_combo.setCurrentText(f"{self.preferences.get('speed')}×")
         self.playlist_button.setChecked(self.preferences.get("playlist_visible"))
         self._build_empty_track_menus()
@@ -817,7 +818,10 @@ class PlayerPage(QWidget):
 
     def show_videos(self) -> None:
         if self._audio_queue:
-            self.stop()
+            current = self.current_file
+            # Only music is stopped; a paused video keeps its position.
+            if current is not None and Path(str(current)).suffix.lower() in AUDIO_EXT:
+                self.stop()
             self.use_queue(False)
 
     def _clear_playlist(self, *_, keep_current: bool = True) -> None:
@@ -1015,7 +1019,8 @@ class PlayerPage(QWidget):
 
     def select_track(self, key: str, track_id: Any) -> None:
         if self.controller is not None and self.current_file and track_id is not None:
-            self.subtitles.select(self.current_file, key, track_id)
+            if not self.subtitles.select(self.current_file, key, track_id):
+                self.status_label.setText("That track could not be selected")
 
     # --- library and preferences ---
     def _count_watch_time(self) -> None:
@@ -1088,6 +1093,11 @@ class PlayerPage(QWidget):
             self._apply_languages()
         self._install_shortcuts()
         self.preferences_changed.emit()
+
+    def set_default_repeat(self, mode: str) -> None:
+        self.playlist.repeat = mode
+        if self._other_queue is not None:
+            self._other_queue.repeat = mode
 
     # --- settings, frames, A-B loop, screenshots ---
     def show_settings(self, section: str | None = None) -> None:

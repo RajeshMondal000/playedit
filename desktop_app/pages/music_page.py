@@ -64,7 +64,7 @@ class MusicPlayerPage(QWidget):
         self._words = None
         top.addWidget(self.search, 1)
         self.import_button = button(top, "Import playlist", self.import_playlist)
-        button(top, "⋯", self._library_menu)
+        button(top, "⚙ Settings", self._library_menu)
         root.addLayout(top)
 
         self.heading = button(None, "", lambda: self.open_group(None))
@@ -176,7 +176,7 @@ class MusicPlayerPage(QWidget):
         bar.addWidget(self.now)
         bar.addStretch(1)
         self.previous = button(bar, "", player.play_previous)
-        self.play = button(bar, "", player.toggle_play, "blue")
+        self.play = button(bar, "", self._toggle_play, "blue")
         self.next = button(bar, "", player.play_next)
         bar.addStretch(1)
         self.shuffle = button(bar, "Shuffle", self._shuffle, "option")
@@ -195,6 +195,7 @@ class MusicPlayerPage(QWidget):
         bar.addWidget(self.volume)
         stack.addLayout(bar)
         self.visualizer = Visualizer()
+        self.visualizer.setVisible(bool(self.settings.get("visualizer", True)))
         left.addWidget(self.visualizer)
         left.addWidget(transport)
         self.spectrum, self._frames, self._worker = b"", None, None
@@ -244,10 +245,12 @@ class MusicPlayerPage(QWidget):
         if self.scanner is not None:
             self._pending += paths
             return
-        known = {key: track["mtime"] for key, track in self.tracks.items()}
+        known = {key: (track["mtime_ns"], track["size"]) for key, track in self.tracks.items()}
+        self._failures = 0
         self.scanner = Scanner(paths, self.covers, known, self)
         self.scanner.track.connect(self._add_track)
         self.scanner.progress.connect(lambda n, total: self.status.setText(f"Scanning {n} of {total}"))
+        self.scanner.failed.connect(self._scan_failed)
         self.scanner.finished.connect(self._scanned)
         self.scanner.start()
 
@@ -261,6 +264,11 @@ class MusicPlayerPage(QWidget):
             paths, self._pending = self._pending, []
             self.import_paths(paths)
         self.refresh()
+        if self.scanner is None and self._failures:
+            self.status.setText(f"{self.status.text()} · {self._failures} unreadable file(s) skipped")
+
+    def _scan_failed(self, count: int) -> None:
+        self._failures = count
 
     def _remember(self, folders: list) -> None:
         known = self.settings.get("folders", [])
@@ -288,6 +296,8 @@ class MusicPlayerPage(QWidget):
         self.lines = []
         self.lyrics.clear()
         self.spectrum, self._frames = b"", str(path)
+        if self._worker is not None and self._worker.path != self._frames:
+            self._worker.stop()  # _analysed then starts the new song
         if self.lyrics_button.isChecked():  # read off the UI thread
             self._words = Lyrics(str(path), self)
             self._words.ready.connect(self._show_lyrics)
@@ -487,6 +497,14 @@ class MusicPlayerPage(QWidget):
         added = player.playlist.add([Path(p) for p in paths])
         self._start(player.playlist.items.index(added[index]))
 
+    def _toggle_play(self) -> None:
+        player = self.player
+        current = player.current_file
+        if current is None or Path(str(current)).suffix.lower() in AUDIO_EXT:
+            player.toggle_play()
+        elif player.playlist.items:  # a paused video is loaded: play the music queue
+            self._start(max(0, player.playlist.current_index))
+
     def _start(self, index: int) -> None:
         self.player._failed.clear()
         self.player._play_item(self.player.playlist.select(index), ask=False)
@@ -527,10 +545,13 @@ class MusicPlayerPage(QWidget):
         menu = QMenu(self)
         menu.addAction("Play next", lambda: self._enqueue(paths, True))
         menu.addAction("Add to queue", lambda: self._enqueue(paths))
-        favorite = self.library.is_favorite(paths[0])
-        menu.addAction("Remove from favorites" if favorite else "Add to favorites",
-                       lambda: ([self.library.set_favorite(p, not favorite) for p in paths],
-                                self.refresh()))
+        marked = [self.library.is_favorite(p) for p in paths]
+        several = "all " if len(paths) > 1 else ""
+        if not all(marked):
+            menu.addAction(f"Add {several}to favorites", lambda: self._set_favorites(paths, True))
+        if any(marked):
+            menu.addAction(f"Remove {several}from favorites",
+                           lambda: self._set_favorites(paths, False))
         menu.addAction("Save as playlist…", lambda: self._save_playlist(paths))
         for name, _ in self.library.playlists():
             menu.addAction(f"Add to “{name}”", lambda name=name: self.library.save_playlist(
@@ -548,6 +569,11 @@ class MusicPlayerPage(QWidget):
                 menu.addAction("Locate missing file…", lambda: self._locate(paths[0]))
         menu.addAction("Remove from library (keeps files)", lambda: self._remove(paths))
         menu.exec(self.table.viewport().mapToGlobal(point))
+
+    def _set_favorites(self, paths: list, value: bool) -> None:
+        for path in paths:
+            self.library.set_favorite(path, value)
+        self.refresh()
 
     def _group_menu(self, point) -> None:
         item = self.grid.itemAt(point)
@@ -613,7 +639,7 @@ class MusicPlayerPage(QWidget):
         except Exception as exc:  # locked file, unsupported format or no ffmpeg
             QMessageBox.warning(self, "Could not save", f"Stop the song if it is playing.\n{exc}")
             return
-        track["mtime"] = 0  # read it again
+        track["mtime_ns"] = 0  # read it again
         self.import_paths([path])
 
     def _rename(self, old: str) -> None:
@@ -662,26 +688,46 @@ class MusicPlayerPage(QWidget):
 
     def _library_menu(self) -> None:
         menu = QMenu(self)
+        menu.addSection("Library folders and scanning")
+        menu.addAction("Add folder…", self.add_folder)
         menu.addAction("Rescan library and folders", self.rescan)
+        menu.addAction("Remove missing songs", lambda: self._remove(
+            [t["path"] for t in self.tracks.values() if not t["path"].is_file()]))
+        menu.addSection("Playback and transitions")
         change = menu.addMenu("Between songs")
         for mode, text in ((0, "Gapless"), (3, "Crossfade 3 s"), (6, "Crossfade 6 s"),
                            (10, "Crossfade 10 s"), (-1, "Normal")):
             action = change.addAction(text, lambda m=mode: self._set_transition(m))
             action.setCheckable(True)
             action.setChecked(mode == self.transitions.mode)
-        menu.addAction("Remove missing songs", lambda: self._remove(
-            [t["path"] for t in self.tracks.values() if not t["path"].is_file()]))
+        menu.addSection("Audio output and equalizer")
         menu.addAction("Equalizer, output and ReplayGain…",
                        lambda: self.player.show_settings("audio"))
+        menu.addSection("Lyrics and visualiser")
+        lyrics = menu.addAction("Show lyrics", self.lyrics_button.click)
+        lyrics.setCheckable(True)
+        lyrics.setChecked(self.lyrics_button.isChecked())
+        bars = menu.addAction("Show visualiser")
+        bars.setCheckable(True)
+        bars.setChecked(not self.visualizer.isHidden())
+        bars.toggled.connect(self._show_visualizer)
+        menu.addSection("Media keys and sleep timer")
+        keys = menu.addAction("Media keys work system-wide" if len(self.keys.registered) == 4
+                              else "Media keys work while PlayEdit is focused")
+        keys.setEnabled(False)
         sleep = menu.addMenu("Sleep timer")
         sleep.addAction("Off", self.sleep.stop)
         for minutes in (15, 30, 60):
             sleep.addAction(f"{minutes} minutes", lambda m=minutes: self.sleep.start(m * 60000))
         menu.exec(self.cursor().pos())
 
+    def _show_visualizer(self, shown: bool) -> None:
+        self.visualizer.setVisible(shown)
+        self._store("visualizer", shown)
+
     def rescan(self) -> None:
         for track in self.tracks.values():
-            track["mtime"] = 0
+            track["mtime_ns"] = 0
         self.import_paths([p for p in self.settings.get("folders", []) if Path(p).is_dir()]
                           + [t["path"] for t in self.tracks.values() if t["path"].is_file()])
 

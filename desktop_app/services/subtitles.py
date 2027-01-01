@@ -107,13 +107,16 @@ class SubtitleService(Service):
         entry[kind] = [p for p in entry[kind] if p != removed]
         entry["sid" if kind == "sub" else "aid"] = None
 
-    def select(self, media: Path, key: str, track_id) -> None:
-        self._set(key, track_id)
+    def select(self, media: Path, key: str, track_id) -> bool:
+        """False when libmpv refused the track; the choice is then not remembered."""
+        if not self._set(key, track_id) and self.backend is not None:
+            return False
         if key == "sid":
             self.off = track_id == "no"
             if self.off:
-                return
+                return True
         self.memory(media)[key] = track_id
+        return True
 
     def prepare(self, media: Path) -> None:
         """Before opening: stop the previous file's track choice carrying over."""
