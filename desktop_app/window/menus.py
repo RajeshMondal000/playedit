@@ -228,6 +228,7 @@ class MenusMixin:
         self.back_button = make("Player", self.show_player, "", "accent")
         self.back_button.setIcon(icon("play"))
         line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        line.addWidget(self.music_page.tab_bar, 0, Qt.AlignmentFlag.AlignVCenter)
         line.addStretch(1)
         self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button,
                              self.editor_page.info_button)
@@ -280,6 +281,10 @@ class MenusMixin:
             QPushButton:hover {{ background: {hover}; }}
             QPushButton#accent {{ color: white; border: none; background: qlineargradient(
                 x1:0, y1:0, x2:1, y2:0, stop:0 #e96a12, stop:1 #ff9438); }}
+            QPushButton#headerTab {{ background: transparent; border: none; border-radius: 6px;
+                padding: 5px 4px; font-weight: 500; }}
+            QPushButton#headerTab:hover {{ background: {hover}; }}
+            QPushButton#headerTab:checked {{ color: white; background: #f07816; }}
             QPushButton#paneTab:checked {{ color: white; border: none; background: #f07816; }}
             QPushButton#brand {{ background: transparent; border: none; font-size: 14pt;
                 font-weight: 800; padding: 2px 6px; }}

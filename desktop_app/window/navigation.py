@@ -133,6 +133,7 @@ class NavigationMixin:
         for page in (self.music_page, self.image_page):
             for widget in page.header_buttons:
                 widget.setVisible(self.stack.currentWidget() is page)
+        self.music_page.tab_bar.setVisible(self.stack.currentWidget() is self.music_page)
         self.settings_button.setVisible(True)  # every tool
         self.ambient_button.setVisible(player)
         self.top.setVisible(self._has_header() and not self.isFullScreen() and not self._mini)
@@ -147,7 +148,8 @@ class NavigationMixin:
         editor = self.stack.currentWidget() is self.editor_page
         width = 16777215
         self.tail.setMinimumWidth(0)
-        narrow = self.width() < 1200  # keep every menu visible in small windows
+        # keep every menu visible in small windows; the music tabs need more of the row
+        narrow = self.width() < (1500 if self.stack.currentWidget() is self.music_page else 1200)
         self.home_button.setText("" if narrow else "PlayEdit")
         self.switch_button.setText("" if narrow else "Edit Video")
         self.switch_button.setToolTip("Edit Video")

@@ -4,30 +4,34 @@ PlayEdit is a Windows desktop app that brings together a **video player, music p
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/home.png" alt="PlayEdit home screen" width="920">
-</p>
-<p align="center"><em>Home — choose a tool and return to recent work.</em></p>
-
-<p align="center">
-  <img src="docs/screenshots/video-editor.png" alt="PlayEdit video editor" width="920">
-</p>
-<p align="center"><em>Video Editor — arrange clips and tracks, edit, preview and export.</em></p>
-
-<p align="center">
-  <img src="docs/screenshots/image-editor.png" alt="PlayEdit image editor" width="920">
-</p>
-<p align="center"><em>Image Editor — adjust images, work with layers and export.</em></p>
-
-<p align="center">
-  <img src="docs/screenshots/video-player.png" alt="PlayEdit video player" width="920">
-</p>
-<p align="center"><em>Video Player — play local media and streams with playback and subtitle controls.</em></p>
-
-<p align="center">
-  <img src="docs/screenshots/music-player.png" alt="PlayEdit music player" width="920">
-</p>
-<p align="center"><em>Music Player — organise a local music library, playlists and playback.</em></p>
+<table>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/screenshots/home.png" alt="PlayEdit home screen" width="920"><br>
+      <sub><strong>Home</strong> — choose a tool and return to recent work.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/video-player.png" alt="PlayEdit video player" width="460"><br>
+      <sub><strong>Video Player</strong> — play local media and streams with playback and subtitle controls.</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/video-editor.png" alt="PlayEdit video editor" width="460"><br>
+      <sub><strong>Video Editor</strong> — arrange clips and tracks, edit, preview and export.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/music-player.png" alt="PlayEdit music player" width="460"><br>
+      <sub><strong>Music Player</strong> — organise a local music library, playlists and playback.</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/image-editor.png" alt="PlayEdit image editor" width="460"><br>
+      <sub><strong>Image Editor</strong> — adjust images, work with layers and export.</sub>
+    </td>
+  </tr>
+</table>
 
 > Add the five application screenshots to `docs/screenshots/` using the filenames shown above. The image references are already in place; they will display on GitHub once those files are added.
 

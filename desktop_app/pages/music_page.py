@@ -8,10 +8,11 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
+                               QLineEdit, QStyle, QStyledItemDelegate, QListWidget, QListWidgetItem, QMenu, QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS
+from desktop_app.pages.player_page import SeekSlider
 from desktop_app.playlist.service import AUDIO_EXT, PlaylistService
 from desktop_app.services.extras import Lyrics, MediaKeys, Spectrum, levels
 from desktop_app.services.transitions import Transitions
@@ -24,6 +25,14 @@ from desktop_app.widgets.tool_style import button, card, style_tool
 
 TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists", "Folders")
 ROLE = Qt.ItemDataRole.UserRole
+
+
+class NoOutline(QStyledItemDelegate):
+    """Rows show hover and selection by their background only, with no focus box."""
+
+    def initStyleOption(self, option, index) -> None:  # noqa: N802
+        super().initStyleOption(option, index)
+        option.state &= ~QStyle.StateFlag.State_HasFocus
 
 
 class MusicPlayerPage(QWidget):
@@ -49,10 +58,16 @@ class MusicPlayerPage(QWidget):
         root = QVBoxLayout(library_card)
         left.addWidget(library_card, 1)
         top = QHBoxLayout()
+        self.tab_bar = QWidget()  # lives in the window header, where the player has its menus
+        tab_line = QHBoxLayout(self.tab_bar)
+        tab_line.setContentsMargins(0, 0, 0, 0)
+        tab_line.setSpacing(2)
         self.tabs = QButtonGroup(self)
         for index, name in enumerate(TABS):
-            tab = button(top, name, name="option")
+            tab = button(tab_line, name, name="headerTab")
             tab.setCheckable(True)
+            tab.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
             self.tabs.addButton(tab, index)
         self.tabs.button(0).setChecked(True)
         self.tabs.idClicked.connect(lambda *_: self.open_group(None))
@@ -64,7 +79,7 @@ class MusicPlayerPage(QWidget):
         self._words = None
         top.addWidget(self.search, 1)
         self.import_button = button(top, "Import playlist", self.import_playlist)
-        button(top, "⚙ Settings", self._library_menu)
+        button(top, "Library ▾", self._library_menu)
         root.addLayout(top)
 
         self.heading = button(None, "", lambda: self.open_group(None))
@@ -98,6 +113,8 @@ class MusicPlayerPage(QWidget):
         self.grid.setWordWrap(True)
         self.grid.itemClicked.connect(lambda item: self.open_group(item.data(ROLE)))
         self.queue = QListWidget()
+        for view in (self.table, self.queue):
+            view.setItemDelegate(NoOutline(view))
         self.queue.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.queue.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._reordered))
         self.queue.itemActivated.connect(lambda item: self._start(item.data(ROLE)))
@@ -158,9 +175,16 @@ class MusicPlayerPage(QWidget):
         stack = QVBoxLayout(transport)
         seek_row = QHBoxLayout()
         self.position = QLabel("00:00:00")
-        self.seek = QSlider(Qt.Orientation.Horizontal)
-        self.seek.setRange(0, 1000)
+        self.seek = SeekSlider(Qt.Orientation.Horizontal)  # click jumps, drag scrubs
+        self.seek.setRange(0, 10000)
+        self._seek_hold = 0.0  # until then, the engine may still report the old position
+        self.scrub = QTimer(self, singleShot=True, interval=80)  # seeks while dragging
+        self.scrub.timeout.connect(self._seek)
+        self.seek.sliderPressed.connect(self._scrub)
+        self.seek.sliderMoved.connect(self._scrub)
         self.seek.sliderReleased.connect(self._seek)
+        self.seek.actionTriggered.connect(  # keys and wheel
+            lambda _: None if self.seek.isSliderDown() else self.scrub.start())
         self.length = QLabel("00:00:00")
         seek_row.addWidget(self.position)
         seek_row.addWidget(self.seek, 1)
@@ -205,7 +229,14 @@ class MusicPlayerPage(QWidget):
         self.timer.timeout.connect(self._tick)
 
     def apply_theme(self, theme: str) -> None:
-        self._ink = style_tool(self, theme)
+        hover, picked = (("rgba(23,168,122,35)", "rgba(23,168,122,95)") if theme == "light"
+                         else ("rgba(255,255,255,20)", "rgba(23,168,122,110)"))
+        views = ("QTreeWidget", "QListWidget")
+        rows = lambda state: ", ".join(f"{view}::item{state}" for view in views)
+        self._ink = style_tool(self, theme, (
+            f"QTreeWidget, QListWidget {{ outline:0; }} {rows('')} {{ border:0; }}"
+            f"{rows(':hover')} {{ background:{hover}; border:0; }}"
+            f"{rows(':selected')} {{ background:{picked}; border:0; }}"))
         self.previous.setIcon(icon("previous", self._ink))
         self.next.setIcon(icon("next", self._ink))
         self.play.setIcon(icon("play", "#ffffff"))
@@ -336,6 +367,10 @@ class MusicPlayerPage(QWidget):
         if controller is None or not controller.is_loaded:
             return
         position = controller.position
+        if (not self.seek.isSliderDown() and not self.scrub.isActive() and controller.duration > 0
+                and time.monotonic() > self._seek_hold):
+            self.seek.setValue(round(position / controller.duration * 10000))
+            self.position.setText(format_time(position))
         self.visualizer.show_levels(levels(self.spectrum, position))
         if self.lyrics_button.isChecked() and self.lines and self.lines[0][0] is not None:
             row = sum(when <= position for when, _ in self.lines) - 1
@@ -746,10 +781,19 @@ class MusicPlayerPage(QWidget):
         self.player._toggle_shuffle()
         self._fill_queue()
 
+    def _scrub(self, *_) -> None:
+        controller = self.player.controller
+        if controller is not None and controller.is_loaded:  # the time follows at once
+            self.position.setText(format_time(controller.duration * self.seek.sliderPosition() / 10000))
+        if not self.scrub.isActive():  # at most one seek per interval, however fast the drag
+            self.scrub.start()
+
     def _seek(self) -> None:
+        self.scrub.stop()
         controller = self.player.controller
         if controller is not None and controller.is_loaded:
-            controller.seek(controller.duration * self.seek.value() / 1000, False, True)
+            self._seek_hold = time.monotonic() + .4
+            controller.seek(controller.duration * self.seek.sliderPosition() / 10000, False, True)
 
     def _tick(self) -> None:
         player, controller = self.player, self.player.controller
@@ -759,10 +803,7 @@ class MusicPlayerPage(QWidget):
         self.play.setIcon(icon("pause" if loaded and not controller.is_paused else "play", "#ffffff"))
         if not loaded:
             return
-        self.position.setText(format_time(controller.position))
         self.length.setText(format_time(controller.duration))
-        if not self.seek.isSliderDown() and controller.duration > 0:
-            self.seek.setValue(int(controller.position / controller.duration * 1000))
         current = player.current_file
         if current != self._shown:
             self._shown = current
