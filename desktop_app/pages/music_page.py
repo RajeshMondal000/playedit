@@ -12,16 +12,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFi
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS
-from desktop_app.playlist.service import PlaylistService
+from desktop_app.playlist.service import AUDIO_EXT, PlaylistService
 from desktop_app.services.extras import Lyrics, MediaKeys, Spectrum, levels
 from desktop_app.services.transitions import Transitions
 from desktop_app.services.music import Scanner, audio_files, write_tags
 from desktop_app.widgets.playlist_panel import format_time
+from desktop_app.widgets.folder_browser import FolderBrowser
 from desktop_app.widgets.icons import icon
 from desktop_app.widgets.visualizer import Visualizer
 from desktop_app.widgets.tool_style import button, card, style_tool
 
-TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists")
+TABS = ("Songs", "Albums", "Artists", "Favorites", "Recent", "Playlists", "Folders")
 ROLE = Qt.ItemDataRole.UserRole
 
 
@@ -124,7 +125,9 @@ class MusicPlayerPage(QWidget):
         self.animate.timeout.connect(self._animate)
         self.sleep = QTimer(self, singleShot=True)
         self.sleep.timeout.connect(self._sleep_now)
-        for view in (self.table, self.grid):
+        self.folders = FolderBrowser(player._state_file.with_name("master_folder.txt"),
+                                     AUDIO_EXT, self._play_from_folder)
+        for view in (self.table, self.grid, self.folders):
             self.views.addWidget(view)
         root.addWidget(self.views, 1)
         self.status = QLabel()
@@ -360,7 +363,11 @@ class MusicPlayerPage(QWidget):
         self.status.setText(f"{len(self.tracks)} song{'' if len(self.tracks) == 1 else 's'}" if self.tracks
                             else "Add a folder to build your music library.")
         self._fill_queue()
-        if group is None and tab in ("Albums", "Artists", "Playlists"):
+        if tab == "Folders":
+            self.import_button.setVisible(False)
+            self.views.setCurrentWidget(self.folders)
+            self.folders.filter(self.search.text())
+        elif group is None and tab in ("Albums", "Artists", "Playlists"):
             self._fill_grid(tab, found)
         else:
             if group:
@@ -386,6 +393,10 @@ class MusicPlayerPage(QWidget):
     def _ordered(found: list, paths: list) -> list:
         by_path = {str(t["path"]): t for t in found}
         return [by_path[str(p)] for p in paths if str(p) in by_path]
+
+    def _play_from_folder(self, files: list, index: int) -> None:
+        self.import_paths(files)  # tags and artwork join the library
+        self._play(files, index)
 
     def _fill_table(self, found: list) -> None:
         self.import_button.setVisible(TABS[self.tabs.checkedId()] == "Playlists")

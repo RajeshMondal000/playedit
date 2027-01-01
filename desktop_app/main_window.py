@@ -251,7 +251,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
             if widget is self.home_page or self.home_page.isAncestorOf(widget):
                 continue  # Home has its own palette
             if widget in (self.editor_page, self.music_page, self.image_page,
-                          getattr(self, "top", None)):
+                          getattr(self, "top", None), self.player_page.browser):
                 continue  # styled once, below; a second pass re-polishes the whole subtree
             original = widget.property("darkStyle") or widget.styleSheet()
             if original:
@@ -264,6 +264,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
             overlay.set_theme(theme)
         self.player_page.refresh_ink()
+        self.player_page.browser.restyle()
         # Only the page on screen is restyled now; the others catch up when opened.
         self._stale_pages = {self.editor_page, self.music_page, self.image_page}
         self._theme_page()

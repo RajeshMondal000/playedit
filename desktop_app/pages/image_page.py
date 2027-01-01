@@ -30,10 +30,10 @@ PREVIEW = 1400
 PAINTING = ("brush", "erase")
 
 # ink, muted ink, panel, border, canvas backdrop, hover
-PALETTES = {"dark": ("#f1e8df", "#b8aaa0", "rgba(38,32,29,220)",
-                      "rgba(255,220,190,55)", "rgba(14,12,12,165)", "rgba(255,255,255,24)"),
-            "light": ("#39291d", "#806b59", "rgba(255,247,237,218)",
-                       "rgba(130,86,48,65)", "rgba(255,250,244,205)", "#e5ebf2")}
+PALETTES = {"dark": ("#eaf0f7", "#93a0b3", "rgba(10,18,30,110)",
+                      "rgba(255,255,255,30)", "rgba(0,0,0,70)", "rgba(255,255,255,24)"),
+            "light": ("#1c2430", "#5f6b7a", "rgba(255,255,255,125)",
+                      "rgba(30,80,65,45)", "rgba(255,255,255,70)", "rgba(23,168,122,35)")}
 
 
 def editor_style(theme: str) -> str:
@@ -61,7 +61,7 @@ QTabBar::tab:selected:hover {{ background:#df690b; border-color:#df690b; }}
 QPushButton:checked, QToolButton:checked {{ background:#f07816; color:#ffffff; border-color:#f07816; }}
 QSlider::handle:horizontal {{ background:#f07816; border:1px solid #df690b; }}
 QSlider::sub-page:horizontal {{ background:#f07816; }}
-QScrollArea, QScrollArea > QWidget > QWidget {{ background:{panel}; }}
+QScrollArea, QScrollArea > QWidget > QWidget {{ background:transparent; }}
 QSplitter, QWidget#imageEditorRoot {{ background:transparent; }}
 QSplitter::handle {{ background:{border}; }}
 """

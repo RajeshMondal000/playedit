@@ -30,10 +30,12 @@ from PySide6.QtWidgets import (
 )
 
 from desktop_app.runtime import portable_dir
+from desktop_app.playlist.service import VIDEO_EXT
 from desktop_app.playlist.service import AUDIO_EXT
 from desktop_app.services.media import URL, is_url, nearby_subtitles, source
 from desktop_app.styles import color
 from desktop_app.services.history import History
+from desktop_app.widgets.folder_browser import FolderBrowser
 from desktop_app.widgets.hover_preview import HoverPreview
 from desktop_app.runtime import find_tool
 from desktop_app.library.database import Bookmark, Library
@@ -236,6 +238,10 @@ class PlayerPage(QWidget):
         self.stage.setMinimumSize(400, 225)
         root.addWidget(self.stage, 1)
         self.stage.fitter = StageFitter(self.stage, self.video_surface, self._picture_size)
+        self.browser = FolderBrowser(  # fills the stage while nothing is open
+            self._state_file.with_name("master_folder.txt"), VIDEO_EXT, self._play_from_folder,
+            lambda: self.preferences.get("theme"), self.stage)
+        self.browser.hide()
         self.stage.picture = self.video_surface
         self.panel = PlaylistPanel()
         self.drawer = SlideDrawer(self.panel)
@@ -485,6 +491,7 @@ class PlayerPage(QWidget):
         widget.setIcon(icon(name, ink, on))
 
     def activate(self) -> None:
+        self._show_browser()
         """Initialize libmpv after the native video widget has been realized."""
         if self.controller is not None or self._engine_start_attempted:
             return
@@ -529,7 +536,20 @@ class PlayerPage(QWidget):
                        self.seek_slider):
             widget.setEnabled(enabled)
 
+    def _show_browser(self) -> None:
+        empty = self.current_file is None
+        if empty == self.browser.isHidden():
+            self.video_surface.setVisible(not empty)  # a native window would cover the list
+            self.browser.setVisible(empty)
+            if empty:
+                self.browser.setGeometry(self.stage.rect())
+                self.browser.raise_()
+
+    def _play_from_folder(self, files: list, index: int) -> None:
+        self.open_paths([files[index]])
+
     def _set_state(self, state: str, detail: str = "") -> None:
+        self._show_browser()
         self._state = state
         quiet = state in ("Playing", "Paused")
         self.status_label.setText(detail if quiet else f"{state} · {detail}" if detail else state)
