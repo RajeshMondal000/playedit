@@ -17,7 +17,11 @@ SHAPES = {
            [(15, 8), (5, 18), (3, 21), (6, 19), (16, 9)]],
     "text": [[(5, 7), (5, 4), (19, 4), (19, 7)], [(12, 4), (12, 20)], [(9, 20), (15, 20)]],
     "shape": [[(3, 10), (14, 10), (14, 21), (3, 21), (3, 10)], ("o", 15, 9, 6)],
-    "cutout": [("o", 6, 6, 3), ("o", 6, 18, 3), [(8.5, 8), (21, 18)], [(8.5, 16), (21, 6)]],
+    # A selected subject over a transparent checker pattern, for background removal.
+    "cutout": [[(3, 8), (3, 3), (8, 3)], [(16, 3), (21, 3), (21, 8)],
+               [(3, 16), (3, 21), (8, 21)], [(16, 21), (21, 21), (21, 16)],
+               [(5, 17), (6, 14), (9, 12), (12, 14), (13, 17)], ("o", 9, 8, 2),
+               [(16, 11), (20, 11)], [(16, 15), (20, 15)], [(18, 9), (18, 17)]],
 }
 
 
@@ -42,7 +46,7 @@ def pixmap(name: str, colour: str, size: int = 24, width: float = 1.7) -> QPixma
     return result
 
 
-def tool_icon(name: str) -> QIcon:
-    result = QIcon(pixmap(name, "#c9ccd1"))
+def tool_icon(name: str, ink: str) -> QIcon:
+    result = QIcon(pixmap(name, ink))
     result.addPixmap(pixmap(name, "#ffffff"), QIcon.Mode.Normal, QIcon.State.On)
     return result

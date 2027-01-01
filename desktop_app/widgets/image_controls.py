@@ -49,6 +49,7 @@ class Section(QWidget):
         outer.addWidget(self.header)
         outer.addWidget(self.body)
         self.title = title
+        self.header.setToolTip(f"{title}: click to expand or collapse these controls")
         self.header.toggled.connect(self._show)
         self.header.setChecked(open_)
         self._show(open_)
@@ -83,6 +84,7 @@ class AdjustRow(QWidget):
         self.box.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.box.setFixedWidth(82)
         self.box.setAccessibleName(label)
+        self.box.setToolTip(tip)
         top.addWidget(self.box)
         reset = QPushButton("↺")
         reset.setToolTip(f"Reset {label}")
@@ -93,6 +95,7 @@ class AdjustRow(QWidget):
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(low, 100)
         self.slider.setAccessibleName(label)
+        self.slider.setToolTip(tip)
         self.slider.valueChanged.connect(self._slid)
         self.slider.valueChanged.connect(moved)
         self.slider.sliderReleased.connect(released)
