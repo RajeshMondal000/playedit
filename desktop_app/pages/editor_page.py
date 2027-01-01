@@ -132,7 +132,6 @@ class EditorPage(LayoutMixin, TracksMixin, ProjectsMixin, ClipsMixin, CutsMixin,
         for index, name in enumerate(("keep", "scissors")):
             self.mode.setItemIcon(index, icon(name, ink, on="#ffffff"))
         self._ink = ink
-        self.tabs.set_ink(ink)
         self.sync_result_button()
         self.update()
 

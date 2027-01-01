@@ -237,11 +237,10 @@ class LayoutMixin:
         heading = QHBoxLayout()
         heading.addWidget(self.pane_title)
         heading.addStretch(1)
-        heading.addWidget(tabs.menu_button)
         right.addLayout(heading)
         right.addWidget(tabs, 1)
 
-        def page(title, image):
+        def page(title):
             content = QWidget()
             layout = QVBoxLayout(content)
             layout.setContentsMargins(6, 6, 6, 6)
@@ -251,7 +250,7 @@ class LayoutMixin:
             scroll.setWidget(content)
             # A sideways bar only if the names leave too little room in a small window.
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-            tabs.addTab(scroll, title, image)
+            tabs.addTab(scroll, title)
             return layout
 
         def part(column, heading=""):
@@ -262,13 +261,12 @@ class LayoutMixin:
             column.addLayout(box)
             return box
 
-        project_page = page("Project", "tab-mode")
-        video_page = page("Video", "tab-video")
-        image_page = page("Image & Effects", "tab-effects")
-        audio_page = page("Audio", "audio")
-        tracks_page = page("Tracks & Subtitles", "subtitles")
-        export_page = page("Export", "tab-export")
-        tabs.menu_button.setChecked(True)  # names are shown from the start
+        project_page = page("Project")
+        video_page = page("Video")
+        image_page = page("Image & Effects")
+        audio_page = page("Audio")
+        tracks_page = page("Tracks & Subtitles")
+        export_page = page("Export")
         mode_tab, merge_tab = part(project_page, "Job"), part(project_page, "Source list and merge")
         video_tab = part(video_page)
         frame_tab, color_tab, effects_tab = part(image_page), part(image_page), part(image_page)
