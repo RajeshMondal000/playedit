@@ -12,21 +12,45 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImageReader, QImage, QKeySequence, QPainter, QPen, QPixmap,
                            QShortcut, QUndoCommand, QUndoStack)
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QScrollArea, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QScrollArea, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
                                QFormLayout, QGridLayout, QListWidget, QMenu, QMessageBox, QSpinBox, QSplitter,
-                               QTabWidget, QToolButton, QVBoxLayout, QWidget)
+                               QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services import background
 from desktop_app.widgets.media_dialogs import busy
 from desktop_app.services import image_ops as ops
 from desktop_app.widgets.icons import icon
+from desktop_app.widgets.editor_icons import pixmap as tool_pixmap, tool_icon
 from desktop_app.widgets.image_controls import AdjustRow, NoWheel, Section
 from desktop_app.widgets.image_tools import Advanced, Layers, grid
 from desktop_app.widgets.export_dialog import ExportDialog
 from desktop_app.widgets.tool_style import button, card, style_tool
 
 PREVIEW = 1400
+PAINTING = ("brush", "erase")
+
+# Neutral dark workspace in both app themes, so colours are judged against grey.
+EDITOR_STYLE = """
+ImageEditorPage { background:#1e1f22; }
+QWidget { color:#dfe1e5; }
+QFrame#card, QFrame#topbar, QFrame#rail { background:#2b2d31; border:1px solid #393b40; border-radius:6px; }
+QFrame#stage { background:#161719; border:0; border-radius:6px; }
+QFrame#topbar QPushButton, QFrame#rail QPushButton { background:transparent; border:1px solid transparent;
+    border-radius:5px; padding:5px 10px; min-height:20px; color:#dfe1e5; }
+QFrame#rail QPushButton { padding:0; min-width:38px; max-width:38px; min-height:36px; max-height:36px; }
+QFrame#topbar QPushButton:hover, QFrame#rail QPushButton:hover { background:#3a3d42; }
+QFrame#rail QPushButton:checked { background:#2f6fed; }
+QFrame#topbar QPushButton#blue { background:#2f6fed; color:white; font-weight:600; padding:5px 20px; }
+QFrame#topbar QPushButton:disabled, QFrame#rail QPushButton:disabled { color:#6b6e74; }
+QListWidget { background:transparent; border:0; }
+QListWidget::item:selected { background:#3d4452; border-radius:4px; }
+QTabWidget::pane { border:none; }
+QTabBar::tab { background:transparent; color:#9da0a8; border:none; border-bottom:2px solid transparent; padding:8px 3px; }
+QTabBar::tab:selected { background:transparent; color:white; border-bottom-color:#2f6fed; }
+QListWidget { color:#dfe1e5; }
+QScrollArea, QScrollArea > QWidget > QWidget { background:#2b2d31; }
+"""
 
 
 class Document:
@@ -77,7 +101,10 @@ class Canvas(QWidget):
         self.cropping, self._start, self._box = False, None, QRectF()
         self.ratio = None  # crop width / height
         self.mode, self.points = None, []
+        self.brush, self.colour, self.hover = .02, "#ff3b30", None
         self.setMinimumSize(200, 200)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # so Ctrl+Z works after clicking the picture
 
     def rect_on_screen(self) -> QRectF:
         w, h = self.full
@@ -103,6 +130,8 @@ class Canvas(QWidget):
         painter.fillRect(box, QBrush(QColor("#888888"), Qt.BrushStyle.Dense4Pattern))
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, (self.zoom or 0) < 2)
         painter.drawPixmap(box, self.pixmap, QRectF(self.pixmap.rect()))
+        if self.mode in PAINTING:
+            self._paint_brush(painter, box)
         if not self._box.isEmpty():
             painter.setPen(QPen(QColor("#22c55e"), 2, Qt.PenStyle.DashLine))
             painter.drawRect(self._box)
@@ -113,20 +142,54 @@ class Canvas(QWidget):
                 painter.drawLine(QPointF(x, b.top()), QPointF(x, b.bottom()))
                 painter.drawLine(QPointF(b.left(), y), QPointF(b.right(), y))
 
+    def _paint_brush(self, painter, box) -> None:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        size = max(1.0, self.brush * box.width())
+        if self.points:  # show the stroke while it is being drawn
+            colour = QColor(255, 255, 255, 110) if self.mode == "erase" else QColor(self.colour)
+            painter.setPen(QPen(colour, size, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                                Qt.PenJoinStyle.RoundJoin))
+            line = [QPointF(box.left() + x * box.width(), box.top() + y * box.height())
+                    for x, y in self.points]
+            if len(line) == 1:
+                painter.drawPoint(line[0])
+            else:
+                painter.drawPolyline(line)
+        if self.hover is None:
+            return
+        for colour, width in (("#000000", 3), ("#ffffff", 1)):  # visible on any picture
+            painter.setPen(QPen(QColor(colour), width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(self.hover, size / 2, size / 2)
+        # the icon's tip (bottom left) sits just off the circle's upper right
+        at = self.hover + QPointF(size * .36, -size * .36 - 22)
+        for colour, width in (("#000000", 3.6), ("#ffffff", 1.6)):
+            painter.drawPixmap(at, tool_pixmap(self.mode, colour, 22, width))
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        self.hover = None
+        self.update()
+
     def wheelEvent(self, event) -> None:  # noqa: N802
         current = self.rect_on_screen().width() / self.full[0]
         self.set_zoom(current * 1.2 ** (event.angleDelta().y() / 120))
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
         self._start = event.position()
         if self.mode:
             self.points.append(self._fraction(event.position()))
+            self.update()
 
     def _fraction(self, at):
         area = self.rect_on_screen()
         return ((at.x() - area.left()) / area.width(), (at.y() - area.top()) / area.height())
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self.hover = event.position()
+        if self.mode in PAINTING:
+            self.update()
         if self._start is None:
             return
         if self.mode:
@@ -147,6 +210,8 @@ class Canvas(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton or self._start is None:
+            return
         self._start = None
         if self.mode and self.points:
             if self.mode == "move":
@@ -162,7 +227,6 @@ class Canvas(QWidget):
         self._box = QRectF()
         if self.cropping and box.width() > 4 and box.height() > 4:
             self.cropping = False
-            self.unsetCursor()
             self.cropped.emit(((box.left() - area.left()) / area.width(),
                                (box.top() - area.top()) / area.height(),
                                (box.right() - area.left()) / area.width(),
@@ -186,7 +250,7 @@ class ImageEditorPage(QWidget):
         root.setContentsMargins(8, 4, 8, 8)
         self._icons, self.actions_ = [], []
 
-        top = card()  # file and view commands
+        top = card("topbar")  # file and view commands
         bar = QHBoxLayout(top)
 
         def tool(text, name, action, tip="", style="plain", always=False):
@@ -214,22 +278,51 @@ class ImageEditorPage(QWidget):
         bar.addStretch(1)
         tool("", "zoom-out", lambda: self._zoom(1 / 1.25), "Zoom out")
         tool("", "zoom-in", lambda: self._zoom(1.25), "Zoom in")
+        self.zoom_label = QLabel()
+        self.zoom_label.setFixedWidth(46)
+        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bar.insertWidget(bar.count() - 1, self.zoom_label)
         tool("Fit", "fit", lambda: self.canvas.set_zoom(None))
         tool("100%", "", lambda: self.canvas.set_zoom(1.0))
         tool("Export", "", self.export, "Export the picture (Ctrl+S)", "blue")
+        bar.insertStretch(bar.count() - 1, 1)  # zoom in the middle, Export on the right
         root.addWidget(top)
+
+        options = card("topbar")  # settings of the active tool
+        line = QHBoxLayout(options)
+        line.setContentsMargins(10, 3, 10, 3)
+        self.tool_label = QLabel()
+        self.tool_label.setMinimumHeight(28)
+        line.addWidget(self.tool_label)
+        self.brush_options = QWidget()
+        inner = QHBoxLayout(self.brush_options)
+        inner.setContentsMargins(12, 0, 0, 0)
+        inner.addWidget(QLabel("Size"))
+        self.size_slider = QSlider(Qt.Orientation.Horizontal)
+        self.size_slider.setRange(1, 30)
+        self.size_slider.setFixedWidth(180)
+        inner.addWidget(self.size_slider)
+        self.size_label = QLabel()
+        inner.addWidget(self.size_label)
+        self.colour_button = button(inner, "Colour", self._pick_colour)
+        line.addWidget(self.brush_options)
+        line.addStretch(1)
+        root.addWidget(options)
 
         middle = QHBoxLayout()
         root.addLayout(middle, 1)
-        rail = card()  # tools that work directly on the picture
-        rail.setFixedWidth(116)
+        rail = card("rail")  # tools that work directly on the picture
+        rail.setFixedWidth(52)
         column = QVBoxLayout(rail)
         column.setContentsMargins(6, 6, 6, 6)
         self.tools = {}
 
         def pick(key, text, action, tip):
-            widget = button(column, text, action, "option")
-            widget.setToolTip(tip)
+            widget = button(column, "", action, "option")
+            widget.setIcon(tool_icon(key or {"Text": "text", "Shape": "shape", "Remove BG": "cutout"}[text]))
+            widget.setIconSize(QSize(22, 22))
+            widget.setAccessibleName(text)
+            widget.setToolTip(f"{text}: {tip}")
             widget.setCheckable(key is not None)
             if key is not None:
                 self.tools[key] = widget
@@ -263,6 +356,7 @@ class ImageEditorPage(QWidget):
         self.canvas = Canvas()
         self.canvas.cropped.connect(self._cropped)
         self.canvas.zoomed.connect(lambda: self.timer.start())
+        self.canvas.zoomed.connect(self._show_zoom)
         QVBoxLayout(stage).addWidget(self.canvas)
         left.addWidget(stage, 1)
         strip = card()
@@ -362,6 +456,7 @@ class ImageEditorPage(QWidget):
         self.ratio.addItems(["Free", "Original", "1:1", "4:5", "3:2", "4:3", "16:9", "9:16"])
         self.ratio.setToolTip("Crop ratio. You can type your own, such as 7:5")
         crop.addWidget(self.ratio)
+        self.ratio.textActivated.connect(lambda _: self.canvas.cropping and self._crop())
         button(crop, "Draw crop area", self._crop)
         turn = section(geometry, "Rotate and straighten")
         grid(turn, None, [
@@ -404,11 +499,20 @@ class ImageEditorPage(QWidget):
 
         self.layers = Layers(self, layers)
         self.canvas.gesture.connect(self._gesture)
+        self.size_slider.valueChanged.connect(self.layers.width.setValue)
+        self.layers.width.valueChanged.connect(self._brush_changed)
+        self._brush_changed()
+        for keys, action in (("B", lambda: self.set_mode("brush")), ("E", lambda: self.set_mode("erase")),
+                             ("C", self._crop), ("[", lambda: self._resize_brush(-1)),
+                             ("]", lambda: self._resize_brush(1))):
+            QShortcut(QKeySequence(keys), self, lambda action=action: self.document and action(),
+                      context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
 
         for keys, name in (("R", "right"), ("Shift+R", "left"), ("H", "flip_h"), ("V", "flip_v")):
             QShortcut(QKeySequence(keys), self, lambda name=name: self.document and self.apply(
                 self.document.state.turned(name)), context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        QShortcut(QKeySequence("Escape"), self, lambda: self.set_mode(None))
+        QShortcut(QKeySequence("Escape"), self, lambda: self.set_mode(None),
+                  context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files.customContextMenuRequested.connect(self._file_menu)
         self.no_wheel = NoWheel(self)
@@ -429,18 +533,53 @@ class ImageEditorPage(QWidget):
         self.sync()
 
     def apply_theme(self, theme: str) -> None:
-        ink = style_tool(self, theme)
+        style_tool(self, "dark")  # always the dark base sheet
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.setStyleSheet(self.styleSheet() + EDITOR_STYLE)
         for widget, name in self._icons:
-            widget.setIcon(icon(name, ink))
-        self.tabs.setStyleSheet(
-            f"QTabWidget::pane {{ border:none; }} QTabBar::tab {{ background:transparent; color:{ink};"
-            " border:none; border-bottom:2px solid transparent; padding:7px 3px; }"
-            " QTabBar::tab:selected { border-bottom-color:#14997a; font-weight:700; }")
+            widget.setIcon(icon(name, "#dfe1e5"))
 
     def _mark_tool(self) -> None:
         active = "crop" if self.canvas.cropping else self.canvas.mode or "pan"
         for key, widget in self.tools.items():
             widget.setChecked(key == active)
+        self.tool_label.setText({"pan": "Hand", "move": "Move layer", "crop": "Crop: drag over the picture",
+                                 "corners": "Perspective: click four corners", "brush": "Brush",
+                                 "erase": "Eraser", "wb": "White balance: click something grey"}[active])
+        self.brush_options.setVisible(active in PAINTING)
+        self.colour_button.setVisible(active == "brush")
+        cursor = {"pan": Qt.CursorShape.OpenHandCursor, "move": Qt.CursorShape.SizeAllCursor,
+                  "brush": Qt.CursorShape.BlankCursor, "erase": Qt.CursorShape.BlankCursor}
+        self.canvas.setCursor(cursor.get(active, Qt.CursorShape.CrossCursor))
+        self.canvas.update()
+
+    def _brush_changed(self, *_) -> None:
+        value = self.layers.width.value()
+        self.size_slider.setValue(value)
+        self.size_label.setText(f"{value}%")
+        self.canvas.brush, self.canvas.colour = value / 100, self.layers.colour
+        self.colour_button.setIcon(self._swatch(self.layers.colour))
+        self.canvas.update()
+
+    def _resize_brush(self, step: int) -> None:
+        self.layers.width.setValue(self.layers.width.value() + step)
+
+    def _swatch(self, colour: str) -> QIcon:
+        square = QPixmap(16, 16)
+        square.fill(QColor(colour))
+        return QIcon(square)
+
+    def _pick_colour(self) -> None:  # the brush only; existing layers keep their colour
+        colour = QColorDialog.getColor(QColor(self.layers.colour), self)
+        if colour.isValid():
+            self.layers.colour = colour.name()
+            self._brush_changed()
+
+    def _show_zoom(self) -> None:
+        zoom = self.canvas.zoom
+        if zoom is None:
+            zoom = self.canvas.rect_on_screen().width() / self.canvas.full[0]
+        self.zoom_label.setText(f"{zoom:.0%}" if self.document else "")
 
     def _cropped(self, box: tuple) -> None:
         self.apply(self.document.state.cropped(box))
@@ -600,7 +739,6 @@ class ImageEditorPage(QWidget):
     def set_mode(self, mode) -> None:
         self.canvas.mode, self.canvas.points, self.canvas.cropping = mode, [], False
         self._mark_tool()
-        self.canvas.setCursor(Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
         if mode:
             self.status.setText({"corners": "Click top-left, top-right, bottom-right, bottom-left",
                                  "wb": "Click something that should be grey or white"}.get(
@@ -618,6 +756,11 @@ class ImageEditorPage(QWidget):
             state = self.document.state
             self.apply(replace(state, geometry=(*state.geometry, ("perspective", *points))))
         elif mode == "move":
+            i = self.layers.index()
+            if i is None or self.document.state.layers[i].kind == "paint":
+                self.tabs.setCurrentIndex(self.tabs.count() - 1)
+                self.status.setText("Select a text, image or shape layer first, then drag to move it.")
+                return
             self.layers.move(points[-1][0] - points[0][0], points[-1][1] - points[0][1])
         else:
             self.layers.stroke(points, mode == "erase")
@@ -635,7 +778,6 @@ class ImageEditorPage(QWidget):
             QMessageBox.warning(self, "Crop ratio", "Type a ratio such as 7:5.")
             return
         self.canvas.cropping = True
-        self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         self._mark_tool()
 
     def _ratio(self, value: int, axis: int) -> None:
@@ -712,6 +854,7 @@ class ImageEditorPage(QWidget):
             self.layers.sync()
             self.canvas.full = size
             self._render()
+            self._show_zoom()
 
     def _render(self) -> None:
         document = self.document
