@@ -1,10 +1,11 @@
 """Layer and advanced-colour panels for the Image Editor."""
 from dataclasses import replace
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QColorDialog, QComboBox, QFileDialog, QFormLayout, QGridLayout, QInputDialog, QLabel,
-                               QListWidget, QSlider, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QButtonGroup, QColorDialog, QComboBox, QFileDialog, QFormLayout, QGridLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QListWidget, QListWidgetItem, QPushButton,
+                               QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services.image_layers import BANDS, Layer, curve_table
@@ -19,7 +20,8 @@ def heading(layout, title):
 
 def grid(layout, title, actions):
     """A titled group of buttons, two to a row."""
-    heading(layout, title)
+    if title:
+        heading(layout, title)
     cells = QGridLayout()
     layout.addLayout(cells)
     for n, (text, action) in enumerate(actions):
@@ -74,7 +76,7 @@ class Curve(QWidget):
 
 
 class Advanced:
-    def __init__(self, page, layout):
+    def __init__(self, page, white, curve, mixer):
         self.page = page
         presets = {"Temperature preset": None, "Daylight": (0, 0), "Cloudy": (20, 5), "Shade": (35, 8),
                    "Tungsten": (-45, 0), "Fluorescent": (-20, 25)}
@@ -88,19 +90,34 @@ class Advanced:
         self.band = QComboBox()
         self.band.addItems(BANDS)
         self.band.currentIndexChanged.connect(self.sync)
-        for title, widget in (("White balance", box), ("Curves", self.channel), (None, self.curve),
-                              ("Colour ranges (HSL)", self.band)):
-            if title:
-                heading(layout, title)
-            layout.addWidget(widget, 0, Qt.AlignmentFlag.AlignHCenter if widget is self.curve else Qt.AlignmentFlag(0))
+        white.insertWidget(0, box)
+        curve.addWidget(self.channel)
+        curve.addWidget(self.curve, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.band.hide()  # holds the choice; the coloured buttons drive it
+        mixer.addWidget(self.band)
+        swatches, self.swatches = QHBoxLayout(), QButtonGroup(mixer)
+        for i, name in enumerate(BANDS):
+            swatch = QPushButton()
+            swatch.setCheckable(True)
+            swatch.setChecked(i == 0)
+            swatch.setToolTip(name)
+            swatch.setAccessibleName(name)
+            swatch.setStyleSheet(f"QPushButton {{ background:{name.lower()}; border:2px solid transparent;"
+                                 " border-radius:12px; min-width:20px; max-width:20px; min-height:20px;"
+                                 " max-height:20px; padding:0; } QPushButton:checked { border-color:white; }")
+            swatch.clicked.connect(lambda *_, i=i: self.band.setCurrentIndex(i))
+            self.swatches.addButton(swatch, i)
+            swatches.addWidget(swatch)
+        mixer.addLayout(swatches)
+        self.band.currentIndexChanged.connect(lambda i: self.swatches.button(i).setChecked(True))
         self.hsl = []
         for i, name in enumerate(("Hue", "Saturation", "Lightness")):
             slider = QSlider(Qt.Orientation.Horizontal)
             slider.setRange(-100, 100)
             slider.setTracking(False)
             slider.valueChanged.connect(lambda v, i=i: self.commit_hsl(i, v))
-            layout.addWidget(QLabel(name))
-            layout.addWidget(slider)
+            mixer.addWidget(QLabel(name))
+            mixer.addWidget(slider)
             self.hsl.append(slider)
 
     def temperature(self, warm, tint):
@@ -136,34 +153,59 @@ class Layers:
         self.page, self.colour = page, "#ff3b30"
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self.sync_fields)
-        self.list.setFixedHeight(120)
+        self.list.setFixedHeight(150)
+        self.list.itemChanged.connect(self._ticked)
         layout.addWidget(self.list)
         grid(layout, "Add", [("Text", self.text), ("Image", self.image),
-             ("Paint", lambda: self.add(Layer("paint", "Paint"))), ("Colour…", self.pick),
-             *((k.title(), lambda k=k: self.add(Layer(k, k.title(), colour=self.colour)))
-               for k in ("rectangle", "ellipse", "line"))])
+             ("Paint layer", lambda: self.add(Layer("paint", "Paint"))),
+             ("Rectangle", lambda: self.shape("rectangle")), ("Ellipse", lambda: self.shape("ellipse")),
+             ("Line", lambda: self.shape("line"))])
         grid(layout, "Arrange", [("Up", lambda: self.order(1)), ("Down", lambda: self.order(-1)),
-             ("Show / hide", self.toggle), ("Duplicate", self.duplicate), ("Delete", self.delete),
-             ("Move", lambda: page.set_mode("move"))])
-        self.fields, form = {}, QFormLayout()
+             ("Duplicate", self.duplicate), ("Delete", self.delete)])
+        heading(layout, "Properties")
+        self.form = form = QFormLayout()
         layout.addLayout(form)
-        for key, label, low, high in (("size", "Size %", 1, 300), ("angle", "Angle", -180, 180),
+        self.edit = button(None, "Edit text…", self.retext)
+        self.swatch = button(None, "Colour…", self.pick)
+        form.addRow(self.edit)
+        form.addRow(self.swatch)
+        self.fields = {}
+        for key, label, low, high in (("size", "Size %", 1, 300), ("x", "Position X %", -100, 200),
+                                      ("y", "Position Y %", -100, 200), ("angle", "Angle °", -180, 180),
                                       ("opacity", "Opacity %", 0, 100)):
             spin = QSpinBox()
             spin.setRange(low, high)
             spin.setKeyboardTracking(False)
-            spin.valueChanged.connect(lambda v, k=key: self.change(**{k: v / 100 if k == "size" else v}))
+            spin.valueChanged.connect(
+                lambda v, k=key: self.change(**{k: v / 100 if k in ("size", "x", "y") else v}))
             form.addRow(label, spin)
             self.fields[key] = spin
-        grid(layout, "Draw and mask", [("Brush", lambda: page.set_mode("brush")),
-             ("Eraser", lambda: page.set_mode("erase"))])
         self.width = QSpinBox()
         self.width.setRange(1, 30)
         self.width.setValue(2)
-        row = QFormLayout()
-        row.addRow("Brush width %", self.width)
-        layout.addLayout(row)
+        form.addRow("Brush width %", self.width)
         layout.addStretch(1)
+
+    def shape(self, kind):
+        self.add(Layer(kind, kind.title(), colour=self.colour))
+
+    def retext(self):
+        i = self.index()
+        if i is None:
+            return
+        old = self.page.document.state.layers[i]
+        text, ok = QInputDialog.getMultiLineText(self.page, "Text layer", "Text", old.content)
+        if ok and text.strip():
+            self.change(content=text, name=text.split("\n")[0][:20])
+
+    def _ticked(self, item):
+        layers = self.page.document.state.layers
+        i = len(layers) - 1 - self.list.row(item)
+        if 0 <= i < len(layers):
+            changed = list(layers)
+            changed[i] = replace(changed[i], visible=item.checkState() == Qt.CheckState.Checked)
+            # Applied after the click has finished: sync() rebuilds the list.
+            QTimer.singleShot(0, lambda: self.put(changed, i))
 
     # rows are top layer first, with "Background" last
     def index(self):
@@ -251,7 +293,10 @@ class Layers:
         self.list.blockSignals(True)
         self.list.clear()
         for layer in reversed(self.page.document.state.layers):
-            self.list.addItem(layer.name + ("" if layer.visible else " (hidden)"))
+            item = QListWidgetItem(f"{layer.name}  ·  {layer.kind}")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if layer.visible else Qt.CheckState.Unchecked)
+            self.list.addItem(item)
         self.list.addItem("Background")
         self.list.setCurrentRow(min(row, self.list.count() - 1))
         self.list.blockSignals(False)
@@ -259,10 +304,16 @@ class Layers:
 
     def sync_fields(self, *_):
         i = self.index() if self.page.document else None
+        layer = None if i is None else self.page.document.state.layers[i]
+        kind = layer.kind if layer else ""
+        self.form.setRowVisible(self.edit, kind == "text")
+        self.form.setRowVisible(self.swatch, kind != "image")
+        self.form.setRowVisible(self.width, kind in ("", "paint"))
         for key, spin in self.fields.items():
-            spin.setEnabled(i is not None)
-            if i is not None:
-                value = getattr(self.page.document.state.layers[i], key)
+            # A paint layer covers the whole picture, so only its opacity applies.
+            self.form.setRowVisible(spin, layer is not None and (kind != "paint" or key == "opacity"))
+            if layer is not None:
+                value = getattr(layer, key)
                 spin.blockSignals(True)
-                spin.setValue(round(value * 100 if key == "size" else value))
+                spin.setValue(round(value * 100 if key in ("size", "x", "y") else value))
                 spin.blockSignals(False)

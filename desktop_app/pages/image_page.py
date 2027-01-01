@@ -13,17 +13,17 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (QBrush, QColor, QIcon, QImageReader, QImage, QKeySequence, QPainter, QPen, QPixmap,
                            QShortcut, QUndoCommand, QUndoStack)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QScrollArea, QButtonGroup, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
-                               QListWidget, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox,
-                               QVBoxLayout, QWidget)
+                               QFormLayout, QGridLayout, QListWidget, QMenu, QMessageBox, QSpinBox, QSplitter,
+                               QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import IMAGE_PATTERNS
 from desktop_app.services import background
 from desktop_app.widgets.media_dialogs import busy
 from desktop_app.services import image_ops as ops
 from desktop_app.widgets.icons import icon
-from desktop_app.widgets.image_tools import Advanced, Layers, grid, heading
+from desktop_app.widgets.image_controls import AdjustRow, NoWheel, Section
+from desktop_app.widgets.image_tools import Advanced, Layers, grid
 from desktop_app.widgets.export_dialog import ExportDialog
-from desktop_app.widgets.settings_tabs import SettingsTabs
 from desktop_app.widgets.tool_style import button, card, style_tool
 
 PREVIEW = 1400
@@ -106,6 +106,12 @@ class Canvas(QWidget):
         if not self._box.isEmpty():
             painter.setPen(QPen(QColor("#22c55e"), 2, Qt.PenStyle.DashLine))
             painter.drawRect(self._box)
+            painter.setPen(QPen(QColor(255, 255, 255, 120), 1))  # rule of thirds
+            b = self._box
+            for part in (1 / 3, 2 / 3):
+                x, y = b.left() + b.width() * part, b.top() + b.height() * part
+                painter.drawLine(QPointF(x, b.top()), QPointF(x, b.bottom()))
+                painter.drawLine(QPointF(b.left(), y), QPointF(b.right(), y))
 
     def wheelEvent(self, event) -> None:  # noqa: N802
         current = self.rect_on_screen().width() / self.full[0]
@@ -176,42 +182,91 @@ class ImageEditorPage(QWidget):
         recent = button(None, "Recent", name="")
         recent.setMenu(self.recent)
         self.header_buttons = [button(None, "＋ Add Image", self.browse, "accent"), recent]
-        columns = QHBoxLayout(self)
-        columns.setContentsMargins(8, 4, 8, 8)
-        left = QVBoxLayout()
-        columns.addLayout(left, 1)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(8, 4, 8, 8)
+        self._icons, self.actions_ = [], []
+
+        top = card()  # file and view commands
+        bar = QHBoxLayout(top)
+
+        def tool(text, name, action, tip="", style="plain", always=False):
+            widget = button(bar, text, action, style)
+            if name:
+                self._icons.append((widget, name))
+            widget.setToolTip(tip or text)
+            if not always:
+                self.actions_.append(widget)
+            return widget
+
+        tool("Open", "", self.browse, "Open pictures (Ctrl+O)", always=True)
+        project = QMenu(self)
+        project.addAction("Open project…", self.open_project)
+        project.addAction("Save a copy of the project…", self.save_project)
+        project.addAction("Metadata…", self.metadata)
+        project.addAction("Reset all edits", lambda: self.document and self.apply(ops.State()))
+        tool("Project", "", None, always=True).setMenu(project)
+        tool("Undo", "undo", self.undo, "Undo (Ctrl+Z)")
+        tool("Redo", "redo", self.redo, "Redo (Ctrl+Y)")
+        self.comparing = False
+        compare = tool("Before", "", None, "Hold to see the picture without colour edits")
+        compare.pressed.connect(lambda: self._compare(True))
+        compare.released.connect(lambda: self._compare(False))
+        bar.addStretch(1)
+        tool("", "zoom-out", lambda: self._zoom(1 / 1.25), "Zoom out")
+        tool("", "zoom-in", lambda: self._zoom(1.25), "Zoom in")
+        tool("Fit", "fit", lambda: self.canvas.set_zoom(None))
+        tool("100%", "", lambda: self.canvas.set_zoom(1.0))
+        tool("Export", "", self.export, "Export the picture (Ctrl+S)", "blue")
+        root.addWidget(top)
+
+        middle = QHBoxLayout()
+        root.addLayout(middle, 1)
+        rail = card()  # tools that work directly on the picture
+        rail.setFixedWidth(116)
+        column = QVBoxLayout(rail)
+        column.setContentsMargins(6, 6, 6, 6)
+        self.tools = {}
+
+        def pick(key, text, action, tip):
+            widget = button(column, text, action, "option")
+            widget.setToolTip(tip)
+            widget.setCheckable(key is not None)
+            if key is not None:
+                self.tools[key] = widget
+            self.actions_.append(widget)
+            return widget
+
+        pick("pan", "Pan", lambda: self.set_mode(None), "Drag to move around the picture (Esc)")
+        pick("move", "Move", lambda: self.set_mode("move"), "Drag the selected layer")
+        pick("crop", "Crop", self._crop, "Drag a rectangle to keep")
+        pick("corners", "Perspective", lambda: self.set_mode("corners"), "Click four corners")
+        pick("brush", "Brush", lambda: self.set_mode("brush"), "Paint on a paint layer")
+        pick("erase", "Eraser", lambda: self.set_mode("erase"), "Erase paint, or parts of the picture")
+        pick("wb", "Picker", lambda: self.set_mode("wb"), "Click something grey to fix the white balance")
+        pick(None, "Text", lambda: self.layers.text(), "Add a text layer")
+        shapes = QMenu(self)
+        for kind in ("rectangle", "ellipse", "line"):
+            shapes.addAction(kind.title(), lambda kind=kind: self.layers.shape(kind))
+        pick(None, "Shape", None, "Add a shape").setMenu(shapes)
+        pick(None, "Remove BG", self.toggle_background, "Remove or restore the background")
+        column.addStretch(1)
+        middle.addWidget(rail)
+
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        split.setHandleWidth(8)
+        middle.addWidget(split, 1)
+        center = QWidget()
+        left = QVBoxLayout(center)
+        left.setContentsMargins(0, 0, 0, 0)
         stage = card("stage")
         self.canvas = Canvas()
-        self.canvas.cropped.connect(lambda box: self.apply(self.document.state.cropped(box)))
+        self.canvas.cropped.connect(self._cropped)
         self.canvas.zoomed.connect(lambda: self.timer.start())
         QVBoxLayout(stage).addWidget(self.canvas)
         left.addWidget(stage, 1)
-
-        tools = card()  # toolbar and picture strip, like the editor's timeline card
-        below = QVBoxLayout(tools)
-        row = QHBoxLayout()
-        self._icons = []
-        def tool(text, name, action):
-            widget = button(row, text, action)
-            self._icons.append((widget, name))
-        tool("Undo", "undo", self.undo)
-        tool("Redo", "redo", self.redo)
-        tool("Crop", "tab-frame", self._crop)
-        tool("Remove BG", "tab-overlay", self.toggle_background)
-        self.ratio = QComboBox(editable=True)
-        self.ratio.addItems(["Free", "1:1", "4:5", "3:2", "4:3", "16:9", "9:16"])
-        self.ratio.setToolTip("Crop ratio. You can type your own, such as 7:5")
-        row.addWidget(self.ratio)
-        self.comparing = False
-        compare = button(row, "Hold: Before", lambda: None)
-        compare.pressed.connect(lambda: self._compare(True))
-        compare.released.connect(lambda: self._compare(False))
-        row.addStretch(1)
-        tool("", "zoom-out", lambda: self._zoom(1 / 1.25))
-        tool("", "zoom-in", lambda: self._zoom(1.25))
-        tool("Fit", "fit", lambda: self.canvas.set_zoom(None))
-        button(row, "100%", lambda: self.canvas.set_zoom(1.0))
-        below.addLayout(row)
+        strip = card()
+        below = QVBoxLayout(strip)
         self.files = QListWidget()
         self.files.setFlow(QListWidget.Flow.LeftToRight)
         self.files.setIconSize(QSize(96, 54))
@@ -220,115 +275,144 @@ class ImageEditorPage(QWidget):
         below.addWidget(self.files)
         self.status = QLabel()
         below.addWidget(self.status)
-        left.addWidget(tools)
+        left.addWidget(strip)
+        split.addWidget(center)
 
         right = card()
-        right.setFixedWidth(360)
+        right.setMinimumWidth(320)
+        right.setMaximumWidth(560)
         outer = QVBoxLayout(right)
-        self.tabs = SettingsTabs()
-        title_row = QHBoxLayout()
-        title = QLabel("Settings")
-        title.setStyleSheet("font-size:13pt; font-weight:700;")
-        title_row.addWidget(title)
-        title_row.addStretch(1)
-        title_row.addWidget(self.tabs.menu_button)
-        outer.addLayout(title_row)
-        outer.addWidget(self.tabs, 1)
-        columns.addWidget(right)
-        self.panel = self.tabs
+        outer.setContentsMargins(6, 6, 6, 6)
+        self.tabs = self.panel = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().setExpanding(True)
+        self.tabs.tabBar().setUsesScrollButtons(False)
+        outer.addWidget(self.tabs)
+        split.addWidget(right)
+        split.setStretchFactor(0, 1)
+        split.setSizes([900, 380])
 
-        def page(name, image):
+        def page(name):
             content = QWidget()
             layout = QVBoxLayout(content)
             scroll = QScrollArea(widgetResizable=True)
             scroll.setFrameShape(QScrollArea.Shape.NoFrame)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             scroll.setWidget(content)
-            self.tabs.addTab(scroll, name, image)
+            self.tabs.addTab(scroll, name)
             return layout
 
-        light, colour, effects, transform, layers, files = (
-            page(name, image) for name, image in (
-                ("Light", "tab-color"), ("Colour", "tab-mode"), ("Effects", "tab-effects"),
-                ("Transform", "tab-frame"), ("Layers", "tab-overlay"), ("File", "tab-export")))
-        self.histogram = QLabel(scaledContents=True)
-        self.histogram.setFixedHeight(70)
-        light.addWidget(self.histogram)
-        homes = dict.fromkeys(("saturation", "vibrance", "temperature", "tint", "hue", "red", "green", "blue"), colour)
-        homes.update(dict.fromkeys(("clarity", "denoise", "sharpness", "vignette"), effects))
+        adjust, colour, effects, geometry, layers = (
+            page(name) for name in ("Adjust", "Color", "Effects", "Geometry", "Layers"))
         self.names = ops.SLIDERS
-        self.sliders, self.labels = [], []
+        rows = {}
         for index, name in enumerate(ops.SLIDERS):
-            label, slider = QLabel(), QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(0 if name in ops.ONE_SIDED else -100, 100)
-            slider.valueChanged.connect(lambda v, i=index: self._slide(i, v))
-            slider.sliderReleased.connect(self._commit)
-            homes.get(name, light).addWidget(label)
-            homes.get(name, light).addWidget(slider)
-            self.sliders.append(slider)
-            self.labels.append(label)
-        light.addStretch(1)
-        self.advanced = Advanced(self, colour)
-        colour.addStretch(1)
+            rows[name] = AdjustRow(name, name in ops.ONE_SIDED,
+                                   lambda _, i=index: self._slide(i), self._commit)
+        self.rows = [rows[name] for name in ops.SLIDERS]
+        self.sliders = [row.slider for row in self.rows]
 
-        heading(effects, "Filters")
-        self.filters = QButtonGroup(self)
-        for name in ops.FILTERS:
-            choice = button(effects, name, lambda name=name: self.apply(
-                replace(self.document.state, filter=name)), "option")
+        def section(layout, title, names=(), open_=True):
+            group = Section(layout, title, open_)
+            for name in names:
+                group.layout_.addWidget(rows[name])
+            if names:
+                button(group.layout_, f"Reset {title.lower()}", lambda: self._reset(names))
+            return group.layout_
+
+        chart = section(adjust, "Histogram")
+        self.histogram = QLabel(scaledContents=True)
+        self.histogram.setFixedHeight(90)
+        self.clipping = QLabel()
+        chart.addWidget(self.histogram)
+        chart.addWidget(self.clipping)
+        section(adjust, "Light", ("exposure", "brightness", "contrast"))
+        section(adjust, "Tone", ("highlights", "shadows", "white_point", "black_point", "gamma"))
+        curve = section(adjust, "Tone curve", open_=False)
+        adjust.addStretch(1)
+
+        white = section(colour, "White balance", ("temperature", "tint"))
+        section(colour, "Color intensity", ("saturation", "vibrance", "hue"))
+        mixer = section(colour, "Color mixer")
+        section(colour, "Color balance (advanced)", ("red", "green", "blue"), open_=False)
+        colour.addStretch(1)
+        self.advanced = Advanced(self, white, curve, mixer)
+
+        section(effects, "Presence", ("clarity",))
+        section(effects, "Sharpening", ("sharpness",))
+        section(effects, "Noise reduction", ("denoise",))
+        section(effects, "Vignette", ("vignette",))
+        looks = QGridLayout()
+        section(effects, "Looks").addLayout(looks)
+        self.filters, self._thumbed = QButtonGroup(self), None
+        for n, name in enumerate(ops.FILTERS):
+            choice = QToolButton()
+            choice.setText(name)
+            choice.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            choice.setIconSize(QSize(72, 48))
             choice.setCheckable(True)
+            choice.clicked.connect(lambda *_, name=name: self.apply(
+                replace(self.document.state, filter=name)))
+            looks.addWidget(choice, n // 3, n % 3)
             self.filters.addButton(choice)
         effects.addStretch(1)
 
-        grid(transform, "Rotate and flip", [
+        crop = section(geometry, "Crop")
+        self.ratio = QComboBox(editable=True)
+        self.ratio.addItems(["Free", "Original", "1:1", "4:5", "3:2", "4:3", "16:9", "9:16"])
+        self.ratio.setToolTip("Crop ratio. You can type your own, such as 7:5")
+        crop.addWidget(self.ratio)
+        button(crop, "Draw crop area", self._crop)
+        turn = section(geometry, "Rotate and straighten")
+        grid(turn, None, [
             (text, lambda name=name: self.apply(self.document.state.turned(name)))
             for text, name in (("Rotate left", "left"), ("Rotate right", "right"),
                                ("Flip horizontal", "flip_h"), ("Flip vertical", "flip_v"))])
+        line = QHBoxLayout()
+        line.addWidget(QLabel("Straighten angle"))
         angle = QDoubleSpinBox()
         angle.setRange(-180, 180)
         angle.setSuffix("°")
-        transform.addWidget(angle)
-        button(transform, "Straighten by angle", lambda: angle.value() and self.apply(
+        line.addWidget(angle, 1)
+        button(line, "Apply", lambda: angle.value() and self.apply(
             self.document.state.straightened(angle.value())))
-        button(transform, "Fix perspective (click 4 corners)", lambda: self.set_mode("corners"))
-        heading(transform, "Size")
+        turn.addLayout(line)
+        view = section(geometry, "Perspective")
+        button(view, "Click the 4 corners", lambda: self.set_mode("corners"))
+        size = section(geometry, "Resize and canvas")
         self.width_box, self.height_box = QSpinBox(), QSpinBox()
-        for text, box in (("Width", self.width_box), ("Height", self.height_box)):
+        form = QFormLayout()
+        for text, box in (("Width (px)", self.width_box), ("Height (px)", self.height_box)):
             box.setRange(1, 30000)
             box.setKeyboardTracking(False)
-            transform.addWidget(QLabel(text))
-            transform.addWidget(box)
-        self.width_box.valueChanged.connect(lambda v: self._ratio(v, 0))
-        self.height_box.valueChanged.connect(lambda v: self._ratio(v, 1))
-        self.lock = QCheckBox("Keep aspect ratio", checked=True)
-        transform.addWidget(self.lock)
+            form.addRow(text, box)
         self.resample = QComboBox()
         self.resample.addItems(ops.RESAMPLING)
         self.resample.textActivated.connect(lambda t: self.apply(replace(self.document.state, resample=t)))
-        transform.addWidget(self.resample)
-        grid(transform, "Apply size to", [
-            ("Image", lambda: self.apply(replace(
+        form.addRow("Resampling", self.resample)
+        size.addLayout(form)
+        self.width_box.valueChanged.connect(lambda v: self._ratio(v, 0))
+        self.height_box.valueChanged.connect(lambda v: self._ratio(v, 1))
+        self.lock = QCheckBox("Keep aspect ratio", checked=True)
+        size.addWidget(self.lock)
+        grid(size, None, [
+            ("Resize image", lambda: self.apply(replace(
                 self.document.state, size=(self.width_box.value(), self.height_box.value())))),
-            ("Canvas", lambda: self.apply(self.document.state.canvased(
+            ("Resize canvas", lambda: self.apply(self.document.state.canvased(
                 self.width_box.value(), self.height_box.value())))])
-        transform.addStretch(1)
+        geometry.addStretch(1)
 
         self.layers = Layers(self, layers)
         self.canvas.gesture.connect(self._gesture)
 
-        grid(files, "Project (saved automatically)", [("Open…", self.open_project),
-                                                      ("Save a copy…", self.save_project)])
-        grid(files, "Picture", [("Metadata…", self.metadata),
-                                ("Reset edits", lambda: self.apply(ops.State()))])
-        files.addStretch(1)
-        self.actions_ = [button(outer, "Export Image", self.export, "blue")]
         for keys, name in (("R", "right"), ("Shift+R", "left"), ("H", "flip_h"), ("V", "flip_v")):
             QShortcut(QKeySequence(keys), self, lambda name=name: self.document and self.apply(
                 self.document.state.turned(name)), context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         QShortcut(QKeySequence("Escape"), self, lambda: self.set_mode(None))
         self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.files.customContextMenuRequested.connect(self._file_menu)
-        self.tabs.guard(self)  # also covers the crop ratio box in the toolbar
+        self.no_wheel = NoWheel(self)
+        self.no_wheel.guard(self)
         self.saver = QTimer(self, singleShot=True, interval=800)
         self.saver.timeout.connect(self.autosave)
         self.watch = QTimer(self, interval=5000)
@@ -348,7 +432,58 @@ class ImageEditorPage(QWidget):
         ink = style_tool(self, theme)
         for widget, name in self._icons:
             widget.setIcon(icon(name, ink))
-        self.tabs.set_ink(ink)
+        self.tabs.setStyleSheet(
+            f"QTabWidget::pane {{ border:none; }} QTabBar::tab {{ background:transparent; color:{ink};"
+            " border:none; border-bottom:2px solid transparent; padding:7px 3px; }"
+            " QTabBar::tab:selected { border-bottom-color:#14997a; font-weight:700; }")
+
+    def _mark_tool(self) -> None:
+        active = "crop" if self.canvas.cropping else self.canvas.mode or "pan"
+        for key, widget in self.tools.items():
+            widget.setChecked(key == active)
+
+    def _cropped(self, box: tuple) -> None:
+        self.apply(self.document.state.cropped(box))
+        self._mark_tool()
+
+    def _reset(self, names) -> None:
+        if self.document:
+            values = list(self.document.state.values)
+            for name in names:
+                values[ops.SLIDERS.index(name)] = 0
+            self.apply(replace(self.document.state, values=tuple(values)))
+
+    def _pick_white(self, at: tuple) -> None:
+        """Set temperature and tint so that the clicked spot becomes neutral."""
+        state = self.document.state
+        values = list(state.values)
+        temp, tint = ops.SLIDERS.index("temperature"), ops.SLIDERS.index("tint")
+        values[temp] = values[tint] = 0
+        image = ops.render(self.document.small, replace(state, values=tuple(values), filter="None",
+                                                        layers=()),
+                           self.document.small.width / self.document.source.width).convert("RGB")
+        if not (0 <= at[0] < 1 and 0 <= at[1] < 1):
+            return
+        x, y = int(at[0] * image.width), int(at[1] * image.height)
+        area = image.crop((x - 2, y - 2, x + 3, y + 3)).resize((1, 1), ops.Image.Resampling.BOX)
+        red, green, blue = (v / 255 for v in area.getpixel((0, 0)))
+        values[temp] = max(-100, min(100, round((blue - red) / 2 / .15 * 100)))
+        values[tint] = max(-100, min(100, round((green - (red + blue) / 2) * 2000 / 3)))
+        self.apply(replace(state, values=tuple(values)))
+
+    def _looks(self) -> None:
+        """Small previews of each look on the current picture."""
+        if self._thumbed is self.document:
+            return
+        self._thumbed = self.document
+        small = self.document.small.copy()
+        small.thumbnail((144, 96))
+        for choice, name in zip(self.filters.buttons(), ops.FILTERS):
+            image = ops.render(small, ops.State(filter=name),
+                               small.width / self.document.source.width).convert("RGBA")
+            choice.setIcon(QIcon(QPixmap.fromImage(QImage(
+                image.tobytes(), image.width, image.height, image.width * 4,
+                QImage.Format.Format_RGBA8888).copy())))
 
     def _zoom(self, factor: float) -> None:
         self.canvas.set_zoom(self.canvas.rect_on_screen().width() / self.canvas.full[0] * factor)
@@ -464,13 +599,19 @@ class ImageEditorPage(QWidget):
 
     def set_mode(self, mode) -> None:
         self.canvas.mode, self.canvas.points, self.canvas.cropping = mode, [], False
+        self._mark_tool()
         self.canvas.setCursor(Qt.CursorShape.CrossCursor if mode else Qt.CursorShape.ArrowCursor)
         if mode:
-            self.status.setText({"corners": "Click top-left, top-right, bottom-right, bottom-left"}.get(
+            self.status.setText({"corners": "Click top-left, top-right, bottom-right, bottom-left",
+                                 "wb": "Click something that should be grey or white"}.get(
                 mode, f"{mode.title()} mode. Press Esc to stop."))
 
     def _gesture(self, mode: str, points: tuple) -> None:
         if not self.document:
+            return
+        if mode == "wb":
+            self.set_mode(None)
+            self._pick_white(points[0])
             return
         if mode == "corners":
             self.set_mode(None)
@@ -484,6 +625,9 @@ class ImageEditorPage(QWidget):
     def _crop(self) -> None:
         self.set_mode(None)
         text = self.ratio.currentText()
+        if text == "Original" and self.document:
+            w, h = ops.output_size(self.document.source.size, self.document.state)
+            text = f"{w}:{h}"
         try:
             w, h = (float(n) for n in text.split(":")) if text != "Free" else (0, 1)
             self.canvas.ratio = w / h if w > 0 and h > 0 else None
@@ -492,6 +636,7 @@ class ImageEditorPage(QWidget):
             return
         self.canvas.cropping = True
         self.canvas.setCursor(Qt.CursorShape.CrossCursor)
+        self._mark_tool()
 
     def _ratio(self, value: int, axis: int) -> None:
         if not (self.document and self.lock.isChecked()):
@@ -505,8 +650,7 @@ class ImageEditorPage(QWidget):
     def _values(self) -> tuple:
         return tuple(s.value() for s in self.sliders)
 
-    def _slide(self, index: int, value: int) -> None:
-        self.labels[index].setText(f"{ops.SLIDERS[index].title()}: {value}")
+    def _slide(self, index: int) -> None:
         if self.sliders[index].isSliderDown():
             self.timer.start()
         else:  # keyboard or click on the groove
@@ -552,13 +696,12 @@ class ImageEditorPage(QWidget):
         for widget in (self.panel, *self.actions_):
             widget.setEnabled(self.document is not None)
         state = self.document.state if self.document else ops.State()
-        for index, (slider, value) in enumerate(zip(self.sliders, state.values)):
-            slider.blockSignals(True)
-            slider.setValue(value)
-            slider.blockSignals(False)
-            self.labels[index].setText(f"{ops.SLIDERS[index].title()}: {value}")
+        for row, value in zip(self.rows, state.values):
+            row.show_value(value)
         self.filters.buttons()[ops.FILTERS.index(state.filter)].setChecked(True)
+        self._mark_tool()
         if self.document:
+            self._looks()
             size = ops.output_size(self.document.source.size, state)
             for box, value in zip((self.width_box, self.height_box), size):
                 box.blockSignals(True)
@@ -607,17 +750,24 @@ class ImageEditorPage(QWidget):
 
     def _draw_histogram(self, image) -> None:
         counts = image.convert("RGB").histogram()
-        top = max(sorted(counts)[-8], 1)  # ignore a few clipped spikes
-        pixmap = QPixmap(256, 70)
+        light = image.convert("L").histogram()
+        top = max(sorted(counts)[-8], sorted(light)[-3], 1)  # ignore a few clipped spikes
+        pixmap = QPixmap(256, 90)
         pixmap.fill(QColor("#111418"))
         painter = QPainter(pixmap)
+        painter.setPen(QColor("#5a626c"))  # luminance, behind the colour channels
+        for x in range(256):
+            painter.drawLine(x, 90, x, 90 - min(90, light[x] * 90 // top))
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
-        for channel, colour in enumerate(("#a00000", "#00a000", "#0000c0")):
+        for channel, colour in enumerate(("#900000", "#009000", "#0000b0")):
             painter.setPen(QColor(colour))
             for x in range(256):
-                painter.drawLine(x, 70, x, 70 - min(70, counts[channel * 256 + x] * 70 // top))
+                painter.drawLine(x, 90, x, 90 - min(90, counts[channel * 256 + x] * 90 // top))
         painter.end()
         self.histogram.setPixmap(pixmap)
+        total = max(1, sum(light))
+        self.clipping.setText(f"Clipped shadows {light[0] * 100 / total:.1f}%  ·  "
+                              f"highlights {light[255] * 100 / total:.1f}%")
 
     def save_project(self) -> None:
         document = self.document
