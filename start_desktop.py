@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from desktop_app import __version__
 from desktop_app.main_window import MainWindow
+from desktop_app.playlist.service import AUDIO_EXT, VIDEO_EXT
 from desktop_app.runtime import bundle_root, data_dir, find_tool, migrate_old_data
 from desktop_app.styles import APP_STYLESHEET
 
@@ -106,16 +107,23 @@ def main() -> int:
     app.setOrganizationName("PlayEdit")
     app.setWindowIcon(QIcon(str(bundle_root() / "assets" / "icon.ico")))
     app.setStyle("Fusion")
-    app.setStyleSheet(APP_STYLESHEET)
+    # No app-wide sheet here: the window styles itself, and dropping an app sheet once
+    # every widget existed cost over a second at each start.
 
     try:
         window = MainWindow()
+        files = app.arguments()[1:]
+        # Opened with a video or song: go straight to the player, without drawing
+        # Home first and fading away from it.
+        if files and all(Path(f).suffix.lower() in VIDEO_EXT | AUDIO_EXT for f in files):
+            window.show_player()
         window.show()
         window.start_session()
-        window.open_paths(app.arguments()[1:])
+        window.open_paths(files)
     except Exception as exc:
         logging.exception("Startup failed")
         details = "".join(traceback.format_exception_only(type(exc), exc)).strip()
+        app.setStyleSheet(APP_STYLESHEET)
         QMessageBox.critical(None, "Application startup failed", details)
         return 1
     return app.exec()
