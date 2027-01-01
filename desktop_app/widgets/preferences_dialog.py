@@ -4,11 +4,13 @@ from __future__ import annotations
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QKeySequenceEdit, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
 
 from desktop_app.styles import ACCENTS
 from desktop_app.preferences import SHORTCUTS
+from desktop_app.widgets.image_controls import NoWheel
 from desktop_app.widgets.settings_dialog import SettingsDialog
+from desktop_app.widgets.side_tabs import SideTabs
 from desktop_app.widgets.tool_settings import add_tool_tabs
 
 
@@ -19,7 +21,7 @@ class PreferencesDialog(QDialog):
         self.setWindowTitle("Settings")
         self.resize(900, 620)  # all tabs visible
         layout = QVBoxLayout(self)
-        tabs = self.tabs = QTabWidget()
+        tabs = self.tabs = SideTabs()
         layout.addWidget(tabs)
         if not page._engine_start_attempted:
             page._initialize_controller()  # needed to list audio devices
@@ -65,6 +67,9 @@ class PreferencesDialog(QDialog):
         self.accent = combo(general, "Accent color", tuple((n, n.title()) for n in ACCENTS),
                             prefs.get("accent"))
         self.volume = spin(general, "Default volume", "volume", 0, 100)
+        self.startup = combo(general, "Open on start", (("home", "Home"), ("player", "Video Player"),
+                             ("music", "Music Player"), ("image", "Image Editor"),
+                             ("editor", "Video Editor")), prefs.get("startup_page"))
         self.mini_opacity = spin(general, "Click-through opacity", "mini_opacity", 20, 100, " %")
 
         playback = section("Playback")
@@ -112,7 +117,7 @@ class PreferencesDialog(QDialog):
 
         button(library, "Clear watch history…", clear_history)
 
-        self.apply_tools = add_tool_tabs(self, page.window())
+        self.apply_tools, self.check_tools = add_tool_tabs(self, page.window())
 
         note = QLabel("Audio, Video and Subtitles changes apply immediately.")
         note.setWordWrap(True)
@@ -122,9 +127,13 @@ class PreferencesDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        NoWheel(self).guard(self)  # scrolling never changes a value
 
     def accept(self) -> None:
         prefs = self.page.preferences
+        if problem := self.check_tools():
+            QMessageBox.warning(self, "Shortcuts", problem)
+            return
         try:
             prefs.set_shortcuts({a: e.keySequence().toString() for a, e in self.keys.items()})
         except ValueError as exc:
@@ -138,6 +147,7 @@ class PreferencesDialog(QDialog):
                            ("resume", self.resume.currentData()),
                            ("repeat", self.repeat.currentData()),
                            ("theme", self.theme.currentData()),
+                           ("startup_page", self.startup.currentData()),
                            ("accent", self.accent.currentData()),
                            ("subtitle_language", self.subtitle_language.text().strip()),
                            ("audio_language", self.audio_language.text().strip()),

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDou
                                QHBoxLayout, QLabel, QPushButton, QSlider, QSpinBox,
                                QVBoxLayout, QWidget)
 
+from desktop_app.widgets.image_controls import NoWheel
 from desktop_app.services.audio import BANDS, PRESETS
 from desktop_app.services.video import CROPS, IMAGE
 
@@ -99,6 +100,7 @@ class SettingsDialog(QDialog):
         widget = QWidget()
         getattr(self, f"_{self.section}")(QFormLayout(widget))
         self.scroll.setWidget(widget)  # deletes the previous page
+        NoWheel(widget).guard(widget)
         self._update_notice()
 
     def _update_notice(self) -> None:

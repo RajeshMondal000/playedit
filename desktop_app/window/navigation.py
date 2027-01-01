@@ -226,6 +226,12 @@ class NavigationMixin:
         """Files passed on the command line, e.g. Explorer's "Open with"."""
         if paths:
             self.open_by_type(paths)
+            return
+        show = {"player": self.show_player, "music": self.show_music,
+                "image": self.show_image_editor, "editor": self.show_editor}.get(
+                    self.player_page.preferences.get("startup_page"))
+        if show:
+            show()
 
     _mini = False
     _grips = None

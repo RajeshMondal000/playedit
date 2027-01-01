@@ -13,6 +13,7 @@ DEFAULTS = {
     "recent_player": True, "recent_editor": True, "recent_music": True, "recent_image": True,
     "home_hidden_items": "{}",
     "image_quality": 92, "editor_proxies": False,
+    "startup_page": "home", "music_artwork": True, "image_preview": 1400, "export_profile": "",
 }
 # action id -> (label, default key)
 SHORTCUTS = {
@@ -27,6 +28,27 @@ SHORTCUTS = {
     "loop_clear": ("Clear loop", "\\"), "subtitle_earlier": ("Subtitles earlier", "Z"),
     "subtitle_later": ("Subtitles later", "X"), "bookmark": ("Add bookmark", "B"),
     "favorite": ("Toggle favorite", "D"), "library": ("Open library", "L"),
+}
+
+# tool -> action id -> (label, default key; "|" separates alternatives)
+TOOL_SHORTCUTS = {
+    "image": {
+        "brush": ("Brush", "B"), "erase": ("Eraser", "E"), "crop": ("Crop", "C"),
+        "smaller": ("Smaller brush", "["), "larger": ("Larger brush", "]"),
+        "right": ("Rotate right", "R"), "left": ("Rotate left", "Shift+R"),
+        "flip_h": ("Flip horizontally", "H"), "flip_v": ("Flip vertically", "V"),
+    },
+    "editor": {
+        "play": ("Play / pause", "Space"), "mark": ("Mark range", "A|M"),
+        "delete": ("Delete range", "Delete"), "undo": ("Undo", "Ctrl+Z"),
+        "redo": ("Redo", "Ctrl+Y|Ctrl+Shift+Z"), "back": ("Back 1 s", "Left"),
+        "forward": ("Forward 1 s", "Right"), "back_far": ("Back 10 s", "Shift+Left"),
+        "forward_far": ("Forward 10 s", "Shift+Right"), "frame_back": ("Previous frame", ","),
+        "frame_next": ("Next frame", "."), "jump_back": ("Previous mark", "Up"),
+        "jump_next": ("Next mark", "Down"), "zoom_in": ("Zoom in", "+|="),
+        "zoom_out": ("Zoom out", "-"), "fit": ("Fit timeline", "0"),
+        "frame": ("Save frame", "S"), "save": ("Quick save", "Ctrl+S"),
+    },
 }
 
 
@@ -56,6 +78,15 @@ class Preferences:
 
     def reset_shortcuts(self) -> None:
         self._store.remove("shortcuts")
+
+    def tool_key(self, tool: str, action: str) -> str:
+        return str(self._store.value(f"keys_{tool}/{action}", TOOL_SHORTCUTS[tool][action][1]))
+
+    def set_tool_key(self, tool: str, action: str, key: str) -> None:
+        if key == TOOL_SHORTCUTS[tool][action][1]:
+            self._store.remove(f"keys_{tool}/{action}")
+        else:
+            self._store.setValue(f"keys_{tool}/{action}", key)
 
     def blob(self, key: str):
         return self._store.value(key)

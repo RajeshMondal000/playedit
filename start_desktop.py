@@ -58,6 +58,22 @@ def play_test_clip(mpv, ffmpeg) -> None:
             player.terminate()
 
 
+def check_storage_and_projects() -> None:
+    """The data folder is writable, a project round-trips and ONNX Runtime loads."""
+    import tempfile
+
+    from desktop_app.runtime import data_dir
+    from desktop_app.services import background, image_ops
+
+    data_dir().mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=data_dir()) as folder:
+        project = Path(folder) / "test.peimg"
+        image_ops.save_project(project, Path(folder) / "a.png", image_ops.State())
+        image_ops.load_project(project)
+    if background.installed():
+        import onnxruntime  # noqa: F401
+
+
 def self_test() -> int:
     """Used by build.py: are the bundled FFmpeg and libmpv usable?"""
     try:
@@ -69,6 +85,7 @@ def self_test() -> int:
                            stdin=subprocess.DEVNULL)
         from desktop_app.player.mpv_runtime import load_mpv_module
         play_test_clip(load_mpv_module(), find_tool("ffmpeg"))
+        check_storage_and_projects()
     except Exception:
         logging.exception("Self-test failed")
         return 1

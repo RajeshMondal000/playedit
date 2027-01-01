@@ -248,6 +248,7 @@ class MusicPlayerPage(QWidget):
         known = {key: (track["mtime_ns"], track["size"]) for key, track in self.tracks.items()}
         self._failures = 0
         self.scanner = Scanner(paths, self.covers, known, self)
+        self.scanner.artwork = self.player.preferences.get("music_artwork")
         self.scanner.track.connect(self._add_track)
         self.scanner.progress.connect(lambda n, total: self.status.setText(f"Scanning {n} of {total}"))
         self.scanner.failed.connect(self._scan_failed)

@@ -25,6 +25,7 @@ from desktop_app.widgets.editor_icons import pixmap as tool_pixmap, tool_icon
 from desktop_app.widgets.image_controls import AdjustRow, NoWheel, Section
 from desktop_app.widgets.image_tools import Advanced, Layers, grid
 from desktop_app.widgets.export_dialog import ExportDialog
+from desktop_app.preferences import TOOL_SHORTCUTS
 from desktop_app.widgets.tool_style import button, card, style_tool
 
 PREVIEW = 1400
@@ -565,15 +566,17 @@ class ImageEditorPage(QWidget):
         self.size_slider.valueChanged.connect(self.layers.width.setValue)
         self.layers.width.valueChanged.connect(self._brush_changed)
         self._brush_changed()
-        for keys, action in (("B", lambda: self.set_mode("brush")), ("E", lambda: self.set_mode("erase")),
-                             ("C", self._crop), ("[", lambda: self._resize_brush(-1)),
-                             ("]", lambda: self._resize_brush(1))):
-            QShortcut(QKeySequence(keys), self, lambda action=action: self.document and action(),
-                      context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
-
-        for keys, name in (("R", "right"), ("Shift+R", "left"), ("H", "flip_h"), ("V", "flip_v")):
-            QShortcut(QKeySequence(keys), self, lambda name=name: self.document and self.apply(
-                self.document.state.turned(name)), context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        turn = lambda name: self.apply(self.document.state.turned(name))
+        actions = {"brush": lambda: self.set_mode("brush"), "erase": lambda: self.set_mode("erase"),
+                   "crop": self._crop, "smaller": lambda: self._resize_brush(-1),
+                   "larger": lambda: self._resize_brush(1),
+                   **{n: lambda n=n: turn(n) for n in ("right", "left", "flip_h", "flip_v")}}
+        self.tool_keys = {}
+        for name, action in actions.items():
+            self.tool_keys[name] = QShortcut(
+                QKeySequence(TOOL_SHORTCUTS["image"][name][1]), self,
+                lambda action=action: self.document and action(),
+                context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         QShortcut(QKeySequence("Escape"), self, lambda: self.set_mode(None),
                   context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.files.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

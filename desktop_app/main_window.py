@@ -9,6 +9,9 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
                                QMessageBox, QScrollArea, QStackedWidget, QWidget)
 
+from PySide6.QtGui import QKeySequence
+from desktop_app.pages import image_page as image_module
+from desktop_app.services.export import PROFILES
 from desktop_app.window.hub import HubMixin
 from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
@@ -164,12 +167,17 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self._create_menus()
         self._create_nav_buttons()
         self.player_page.preferences_changed.connect(self.apply_theme)
+        self.player_page.preferences_changed.connect(self.apply_tool_preferences)
         self.home_page.theme_requested.connect(self.toggle_theme)
         self.editor_page.theme_requested.connect(self.toggle_theme)
         self.home_page.image_recents = self.player_page._state_file.with_name("recent_images.json")
         self.home_page.bind(self.player_page.preferences, self.player_page.library)
         self.home_page.settings_requested.connect(self.player_page.show_preferences)
         self.editor_page.proxies.setChecked(self.player_page.preferences.get("editor_proxies"))
+        self.apply_tool_preferences()
+        if profile := self.player_page.preferences.get("export_profile"):
+            if profile in PROFILES:
+                self.editor_page.apply_profile(profile)
         self.home_page.play_files.connect(self.play_from_home)
         self.home_page.edit_files.connect(self.edit_from_home)
         self.home_page.recent_requested.connect(self.show_recent_menu)
@@ -260,6 +268,14 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         if page in getattr(self, "_stale_pages", ()):
             self._stale_pages.discard(page)
             page.apply_theme(self.player_page.preferences.get("theme"))
+
+    def apply_tool_preferences(self) -> None:
+        prefs = self.player_page.preferences
+        image_module.PREVIEW = prefs.get("image_preview")
+        for tool, page in (("image", self.image_page), ("editor", self.editor_page)):
+            for action, shortcut in page.tool_keys.items():
+                shortcut.setKeys([QKeySequence(k) for k in
+                                  prefs.tool_key(tool, action).split("|") if k])
 
     def apply_theme(self) -> None:
         theme = self.player_page.preferences.get("theme")

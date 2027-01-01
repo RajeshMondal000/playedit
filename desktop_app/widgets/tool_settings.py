@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QListWidget,
+from PySide6.QtGui import QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QKeySequenceEdit, QLabel, QListWidget,
                                QMessageBox, QPushButton, QSpinBox, QWidget)
 
+from desktop_app.preferences import TOOL_SHORTCUTS
 from desktop_app.runtime import data_dir
+from desktop_app.services import background
+from desktop_app.services.export import PROFILES
 
 
 def add_tool_tabs(dialog, window):
@@ -62,7 +65,10 @@ def add_tool_tabs(dialog, window):
         form.addRow("Between songs", change)
         bars = check(form, "Show visualiser", not music.visualizer.isHidden())
 
+        art = check(form, "Read cover art when scanning", prefs.get("music_artwork"))
+
         def apply_music():
+            prefs.set("music_artwork", art.isChecked())
             if change.currentData() != music.transitions.mode:
                 music._set_transition(change.currentData())
             if bars.isChecked() == music.visualizer.isHidden():
@@ -77,6 +83,32 @@ def add_tool_tabs(dialog, window):
         quality.setValue(prefs.get("image_quality"))
         form.addRow("Default export quality", quality)
         recent = check(form, "Show recent pictures on Home", prefs.get("recent_image"))
+        preview = QComboBox()
+        for side, text in ((1000, "Faster (1000 px)"), (1400, "Standard (1400 px)"),
+                           (2200, "Sharper (2200 px)")):
+            preview.addItem(text, side)
+        preview.setCurrentIndex(max(0, preview.findData(prefs.get("image_preview"))))
+        form.addRow("Preview quality (next opened picture)", preview)
+        model = QLabel()
+        form.addRow("Background removal model", model)
+
+        def state():
+            model.setText("Downloaded" if background.model_path().is_file() else
+                          "Not downloaded (Remove BG offers the download)")
+
+        def remove_model():
+            if background.model_path().is_file() and QMessageBox.question(
+                    dialog, "Background removal", "Delete the downloaded model?") \
+                    == QMessageBox.StandardButton.Yes:
+                try:
+                    background.model_path().unlink()
+                except OSError as exc:
+                    QMessageBox.warning(dialog, "Background removal", str(exc))
+                state()
+
+        state()
+        button(form, "Delete model…", remove_model)
+        appliers.append(lambda: prefs.set("image_preview", preview.currentData()))
         appliers.append(lambda: (prefs.set("image_quality", quality.value()),
                                  prefs.set("recent_image", recent.isChecked())))
 
@@ -84,12 +116,65 @@ def add_tool_tabs(dialog, window):
         proxies = check(form, "Edit with proxy copies by default", prefs.get("editor_proxies"))
         shown = check(form, "Show recent videos on Home", prefs.get("recent_editor"))
 
+        profile = QComboBox()
+        profile.addItem("Keep the editor's own", "")
+        for name, (extension, _) in PROFILES.items():
+            if extension not in ("mp3", "m4a", "wav", "flac", "ogg", "opus", "aac"):
+                profile.addItem(name, name)
+        profile.setCurrentIndex(max(0, profile.findData(prefs.get("export_profile"))))
+        form.addRow("Default export profile", profile)
+
         def apply_editor():
+            if profile.currentData() != prefs.get("export_profile"):
+                prefs.set("export_profile", profile.currentData())
+                if profile.currentData():
+                    editor.apply_profile(profile.currentData())
             prefs.set("editor_proxies", proxies.isChecked())
             prefs.set("recent_editor", shown.isChecked())
             editor.proxies.setChecked(proxies.isChecked())
 
         appliers.append(apply_editor)
+
+    edits = {}
+    for tool, title in (("image", "Image Editor Keys"), ("editor", "Video Editor Keys")):
+        form = section(title)
+        for action, (label, default) in TOOL_SHORTCUTS[tool].items():
+            saved = prefs.tool_key(tool, action)
+            edit = QKeySequenceEdit(QKeySequence(saved.split("|")[0]))
+            edit.setMaximumSequenceLength(1)
+            form.addRow(label, edit)
+            edits[tool, action] = (edit, saved)
+
+        def restore(tool=tool):
+            for (owner, action), (edit, _) in edits.items():
+                if owner == tool:
+                    edit.setKeySequence(
+                        QKeySequence(TOOL_SHORTCUTS[tool][action][1].split("|")[0]))
+
+        button(form, "Restore default keys", restore)
+
+    def chosen(tool, action):
+        edit, saved = edits[tool, action]
+        text = edit.keySequence().toString()
+        for keys in (saved, TOOL_SHORTCUTS[tool][action][1]):  # keep the alternative keys
+            if QKeySequence(keys.split("|")[0]).toString() == text:
+                return keys
+        return text
+
+    def check_keys():
+        used = set()
+        for tool, action in edits:
+            for key in filter(None, chosen(tool, action).lower().split("|")):
+                if (tool, key) in used:
+                    return f"Two {tool} editor actions use {key.upper()}."
+                used.add((tool, key))
+        return ""
+
+    def apply_keys():
+        for tool, action in edits:
+            prefs.set_tool_key(tool, action, chosen(tool, action))
+
+    appliers.append(apply_keys)
 
     form = section("Storage")
     folder = data_dir()
@@ -128,4 +213,4 @@ def add_tool_tabs(dialog, window):
         if home := getattr(window, "home_page", None):
             home.refresh()
 
-    return apply
+    return apply, check_keys

@@ -64,7 +64,7 @@ def _number(text) -> int:
     return int(match[1]) if match else 0
 
 
-def read_track(path: Path, covers: Path, cancelled=lambda: False) -> dict:
+def read_track(path: Path, covers: Path, cancelled=lambda: False, artwork=True) -> dict:
     """Tags of one file. Missing tags get defaults; a damaged file raises ScanError.
 
     Without ffprobe nothing can be checked, so the defaults are used.
@@ -88,7 +88,7 @@ def read_track(path: Path, covers: Path, cancelled=lambda: False) -> dict:
     album = tags.get("album") or "Unknown album"
     album_artist = tags.get("album_artist") or artist
     cover = ""
-    if any(s.get("codec_type") == "video" for s in streams):
+    if artwork and any(s.get("codec_type") == "video" for s in streams):
         key = hashlib.sha1(f"{path}|{stat.st_mtime_ns}|{stat.st_size}".encode()).hexdigest()
         target = covers / f"{key}.jpg"
         try:
@@ -100,7 +100,7 @@ def read_track(path: Path, covers: Path, cancelled=lambda: False) -> dict:
         except (OSError, subprocess.SubprocessError):
             target.unlink(missing_ok=True)  # never keep a half-written cover
             logging.warning("No cover: %s", path, exc_info=True)
-    if not cover:  # artwork kept beside the songs
+    if artwork and not cover:  # artwork kept beside the songs
         try:
             images = {f.name.lower(): f for f in path.parent.iterdir()}
             cover = next((str(images[n + e]) for n in ("cover", "folder", "front")
@@ -139,6 +139,7 @@ class Scanner(QThread):
     def __init__(self, paths, covers: Path, known: dict, parent=None) -> None:
         super().__init__(parent)
         self._paths, self._covers, self._known = list(paths), covers, known
+        self.artwork = True
 
     def run(self) -> None:
         files = audio_files(self._paths, self.isInterruptionRequested)
@@ -149,7 +150,8 @@ class Scanner(QThread):
             try:
                 stat = path.stat()
                 if self._known.get(str(path)) != (stat.st_mtime_ns, stat.st_size):
-                    track = read_track(path, self._covers, self.isInterruptionRequested)
+                    track = read_track(path, self._covers, self.isInterruptionRequested,
+                                       self.artwork)
                     if self.isInterruptionRequested():
                         return  # may lack its cover; read it again next time
                     self.track.emit(track)

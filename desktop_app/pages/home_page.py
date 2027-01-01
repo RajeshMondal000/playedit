@@ -97,7 +97,7 @@ def painter_for(widget) -> QPainter:
 ZONES = {"play": ("video files", ("4K", "MP4", "MKV", "AVI", "MOV")),
          "music": ("music files", ("MP3", "FLAC", "WAV", "AAC", "OGG")),
          "image": ("pictures", ("PNG", "JPG", "WEBP", "BMP")),
-         "edit": ("video files", ())}
+         "edit": ("video files", ("TRIM", "MERGE", "COMPRESS", "CONVERT"))}
 
 
 class DropZone(QLabel):
@@ -128,9 +128,8 @@ class DropZone(QLabel):
         edge.setAlpha(38 if hover else 16)
         p.setBrush(edge)
         p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 10, 10)
-        editor = self.objectName() == "edit_zone"
         mid = self.width() / 2
-        free = self.height() - (50 if editor else 30)  # the tool chips or the format names
+        free = self.height() - 30  # the format names
         scale = 1.35 if free >= 140 else 1.0 if free >= 112 else 0.0
         cloud_room = 36 * scale + (6 if scale else 0)
         y = max(6, (free - cloud_room - 62) / 2)
@@ -422,27 +421,6 @@ class Card(QFrame):
         self.zone.browse.connect(self.browse)
         self.zone.dropped.connect(self.files)
         columns.addWidget(self.zone, 1)
-        if kind == "edit":  # the editor's features sit inside the drop zone
-            inside = QVBoxLayout(self.zone)
-            inside.setContentsMargins(4, 4, 4, 6)
-            inside.addStretch(1)
-            chips = QGridLayout()
-            chips.setSpacing(3)
-            row = QHBoxLayout()
-            row.addStretch(1)
-            row.addLayout(chips)
-            row.addStretch(1)
-            inside.addLayout(row)
-            for n, name in enumerate(("Trim", "Merge", "Compress", "Speed", "Effects", "Convert")):
-                chip = QPushButton(name)
-                chip.setObjectName("chip")
-                chip.setStyleSheet("QPushButton#chip { padding: 0 3px; font-size: 8pt; "
-                                   "border-radius: 5px; min-height: 17px; max-height: 17px; }")
-                chip.setFixedWidth(64)
-                chip.clicked.connect(lambda *_, t=name: self.tool.emit(t))
-                chips.addWidget(chip, n // 3, n % 3)
-            self.zone.setMinimumHeight(140)
-
         side = QVBoxLayout()
         columns.addLayout(side, 1)
         side.setSpacing(8)

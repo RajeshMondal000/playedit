@@ -19,6 +19,7 @@ from desktop_app.services.ingest import MediaIngestion
 from desktop_app.pages.player_page import SeekSlider, VideoSurface
 from desktop_app.widgets.timeline import Timeline
 from desktop_app.editor.models import Clip
+from desktop_app.preferences import TOOL_SHORTCUTS
 from desktop_app.services.export import PROFILES
 from desktop_app.editor.theme import STYLE
 from desktop_app.widgets.settings_tabs import SettingsTabs
@@ -449,16 +450,19 @@ class LayoutMixin:
         for kind in (QPushButton, QSlider):  # keys always reach the shortcuts
             for widget in self.findChildren(kind):
                 widget.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        for keys, slot in (
-                ("Space", self.toggle_play), ("A|M", self.add_range), ("Delete", self.delete_range),
-                ("Ctrl+Z", lambda: self.step(False)), ("Ctrl+Y|Ctrl+Shift+Z", lambda: self.step(True)),
-                ("Left", lambda: self.nudge(-1)), ("Right", lambda: self.nudge(1)),
-                ("Shift+Left", lambda: self.nudge(-10)), ("Shift+Right", lambda: self.nudge(10)),
-                (",", lambda: self.step_frame(True)), (".", lambda: self.step_frame(False)),
-                ("Up", lambda: self.jump(False)), ("Down", lambda: self.jump(True)),
-                ("+|=", lambda: self.timeline.zoom(0.5)), ("-", lambda: self.timeline.zoom(2)),
-                ("0", lambda: self.timeline.fit()), ("S", self.save_frame), ("Ctrl+S", self.quick_save)):
-            for key in keys.split("|"):
-                shortcut = QShortcut(QKeySequence(key), self)
-                shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-                shortcut.activated.connect(slot)
+        self.tool_keys = {}
+        for name, slot in {
+                "play": self.toggle_play, "mark": self.add_range, "delete": self.delete_range,
+                "undo": lambda: self.step(False), "redo": lambda: self.step(True),
+                "back": lambda: self.nudge(-1), "forward": lambda: self.nudge(1),
+                "back_far": lambda: self.nudge(-10), "forward_far": lambda: self.nudge(10),
+                "frame_back": lambda: self.step_frame(True),
+                "frame_next": lambda: self.step_frame(False),
+                "jump_back": lambda: self.jump(False), "jump_next": lambda: self.jump(True),
+                "zoom_in": lambda: self.timeline.zoom(0.5), "zoom_out": lambda: self.timeline.zoom(2),
+                "fit": lambda: self.timeline.fit(), "frame": self.save_frame,
+                "save": self.quick_save}.items():
+            shortcut = self.tool_keys[name] = QShortcut(self)
+            shortcut.setKeys([QKeySequence(k) for k in TOOL_SHORTCUTS["editor"][name][1].split("|")])
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(slot)
