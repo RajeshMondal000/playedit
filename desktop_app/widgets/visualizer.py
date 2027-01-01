@@ -12,7 +12,8 @@ class Visualizer(QWidget):
     def show_levels(self, new: list) -> None:
         old = self.levels or [0.0] * len(new)
         self.levels = [max(n, o * .75) for n, o in zip(new, old)]  # bars fall gently
-        self.update()
+        if self.levels != old:  # no repainting while paused or silent
+            self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)

@@ -5,7 +5,6 @@ import hashlib
 import json
 import logging
 import sys
-import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -71,6 +70,7 @@ QSplitter::handle {{ background:{border}; }}
 class Document:
     def __init__(self, path: Path) -> None:
         self.path, self.source, self.small, self.keep = path, None, None, {}
+        self.tiny = None  # lighter copy for smooth slider dragging
         self.state = self.saved = ops.State()
         self.history = QUndoStack()
         self.stamp = None
@@ -82,9 +82,11 @@ class Document:
             self.stamp = self.stamp or self.path.stat().st_mtime_ns
             self.small = self.source.copy()
             self.small.thumbnail((PREVIEW, PREVIEW))
+            self.tiny = self.small.copy()
+            self.tiny.thumbnail((PREVIEW // 2, PREVIEW // 2))
 
     def release(self) -> None:  # only the picture on screen stays in memory
-        self.source = self.small = None
+        self.source = self.small = self.tiny = None
 
 
 class _Edit(QUndoCommand):
@@ -847,6 +849,7 @@ class ImageEditorPage(QWidget):
     def _commit(self) -> None:
         if self.document:
             self.apply(replace(self.document.state, values=self._values()))
+            self.timer.start()  # back to the sharp preview
 
     # --- automatic projects ---
     def _auto_path(self, document) -> Path:
@@ -916,9 +919,11 @@ class ImageEditorPage(QWidget):
         # Full resolution only when zoomed past what the preview can show
         detail = (not dragging and self.canvas.zoom is not None
                   and self.canvas.zoom > scale * 1.01)
+        preview = document.tiny if dragging else document.small
         try:
-            image = ops.render(document.source if detail else document.small, state,
-                               1.0 if detail else scale).convert("RGBA")
+            image = ops.render(document.source if detail else preview, state,
+                               1.0 if detail else preview.width / document.source.width
+                               ).convert("RGBA")
         except OSError as exc:  # e.g. an image layer's file has gone
             self.status.setText(str(exc))
             return
@@ -926,7 +931,8 @@ class ImageEditorPage(QWidget):
         self.canvas.pixmap = QPixmap.fromImage(QImage(
             data, image.width, image.height, image.width * 4, QImage.Format.Format_RGBA8888))
         self.canvas.update()
-        self._draw_histogram(image)
+        if not dragging:
+            self._draw_histogram(image)
         mark = "• " if document.state != document.saved else ""
         self.files.item(self.documents.index(document)).setText(mark + document.path.name)
         w, h = self.canvas.full

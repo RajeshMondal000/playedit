@@ -22,19 +22,46 @@ class Spectrum(QThread):
 
     def __init__(self, path: str, parent=None) -> None:
         super().__init__(parent)
-        self.path = path
+        self.path, self._process, self._stopped = path, None, False
+
+    def stop(self) -> None:
+        """Quitting must not wait for a long analysis."""
+        self._stopped = True
+        if self._process is not None:
+            self._process.kill()
 
     def run(self) -> None:
         graph = (f"showfreqs=s={BARS}x{ROWS}:mode=bar:fscale=log:ascale=log:rate={RATE},"
                  "format=gray")
         try:
-            data = subprocess.run(
+            self._process = subprocess.Popen(
                 [find_tool("ffmpeg") or "ffmpeg", "-v", "error", "-i", self.path, "-vn",
                  "-filter_complex", f"[0:a:0]{graph}", "-t", "1200", "-f", "rawvideo", "-"],
-                capture_output=True, timeout=120, check=True, creationflags=_QUIET).stdout
-            self.ready.emit(self.path, data)
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                creationflags=_QUIET)
+            if self._stopped:
+                self._process.kill()
+            data = self._process.communicate(timeout=120)[0]
+            if self._process.returncode == 0 and not self._stopped:
+                self.ready.emit(self.path, data)
         except (OSError, subprocess.SubprocessError):
+            if self._process is not None:
+                self._process.kill()
             logging.warning("No visualizer for %s", self.path, exc_info=True)
+
+
+class Lyrics(QThread):
+    ready = Signal(str, list)
+
+    def __init__(self, path: str, parent=None) -> None:
+        super().__init__(parent)
+        self.path = path
+
+    def run(self) -> None:
+        try:
+            self.ready.emit(self.path, load_lyrics(Path(self.path)))
+        except OSError:
+            logging.warning("No lyrics: %s", self.path, exc_info=True)
 
 
 def levels(data: bytes, position: float) -> list[float]:

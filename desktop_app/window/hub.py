@@ -12,7 +12,7 @@ from desktop_app.editor.models import Clip
 from desktop_app.playlist.service import VIDEO_EXT
 from desktop_app.runtime import data_dir
 from desktop_app.services.export import PROFILES, probe
-from desktop_app.services.projects import EXTENSION, load_slots
+from desktop_app.services.projects import load_slots
 from desktop_app.services.recent import recent_exports, recent_projects
 from desktop_app.widgets.background import run_in_background
 

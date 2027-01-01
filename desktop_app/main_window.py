@@ -5,7 +5,7 @@ from __future__ import annotations
 from PySide6.QtGui import QPixmap
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QPainter
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
                                QMessageBox, QScrollArea, QStackedWidget, QWidget)
 
@@ -17,7 +17,7 @@ from desktop_app.pages.home_page import HomePage
 from desktop_app.pages.image_page import ImageEditorPage
 from desktop_app.pages.music_page import MusicPlayerPage
 from desktop_app.pages.player_page import PlayerPage
-from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop, paint_fade
+from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop
 from desktop_app.widgets.overlay import ControlsOverlay
 from desktop_app.widgets.resume_dialog import ResumeDialog
 from desktop_app.widgets.window_frame import ChevronMenuBar

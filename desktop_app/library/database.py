@@ -88,6 +88,8 @@ class Library:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             db = sqlite3.connect(path, timeout=2)
             db.execute("PRAGMA foreign_keys=ON")
+            db.execute("PRAGMA journal_mode=WAL")  # commits no longer stall the UI
+            db.execute("PRAGMA synchronous=NORMAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
             for number, script in enumerate(MIGRATIONS[version:], version + 1):
                 db.executescript(f"BEGIN;{script};PRAGMA user_version={number};COMMIT;")

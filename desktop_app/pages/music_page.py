@@ -8,13 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QMessageBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
-                               QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QSlider, QStackedWidget, QButtonGroup, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from desktop_app.app_mode import AUDIO_PATTERNS
 from desktop_app.playlist.service import PlaylistService
-from desktop_app.services.extras import MediaKeys, Spectrum, levels, load_lyrics
+from desktop_app.services.extras import Lyrics, MediaKeys, Spectrum, levels
 from desktop_app.services.transitions import Transitions
 from desktop_app.services.music import Scanner, audio_files, write_tags
 from desktop_app.widgets.playlist_panel import format_time
@@ -57,7 +56,11 @@ class MusicPlayerPage(QWidget):
         self.tabs.button(0).setChecked(True)
         self.tabs.idClicked.connect(lambda *_: self.open_group(None))
         self.search = QLineEdit(placeholderText="Search title, artist, album, genre")
-        self.search.textChanged.connect(lambda *_: self.refresh())
+        self.typing = QTimer(self, singleShot=True, interval=150)  # one refresh per pause
+        self.typing.timeout.connect(self.refresh)
+        self.search.textChanged.connect(lambda *_: self.typing.start())
+        self._icons: dict = {}
+        self._words = None
         top.addWidget(self.search, 1)
         self.import_button = button(top, "Import playlist", self.import_playlist)
         button(top, "⋯", self._library_menu)
@@ -278,12 +281,23 @@ class MusicPlayerPage(QWidget):
         self._shown = None  # reload for the current song
 
     def _load_extras(self, path) -> None:
-        self.lines = load_lyrics(Path(str(path))) if self.lyrics_button.isChecked() else []
+        self.lines = []
         self.lyrics.clear()
-        self.lyrics.addItems([words for _, words in self.lines]
-                             or ["No lyrics. Put a .lrc file with the song's name beside it."])
         self.spectrum, self._frames = b"", str(path)
+        if self.lyrics_button.isChecked():  # read off the UI thread
+            self._words = Lyrics(str(path), self)
+            self._words.ready.connect(self._show_lyrics)
+            self._words.finished.connect(self._words.deleteLater)
+            self._words.start()
         self._analyse()
+
+    def _show_lyrics(self, path: str, lines: list) -> None:
+        if path != self._frames:
+            return  # the song changed meanwhile
+        self.lines = lines
+        self.lyrics.clear()
+        self.lyrics.addItems([words for _, words in lines]
+                             or ["No lyrics. Put a .lrc file with the song's name beside it."])
 
     def _analyse(self) -> None:
         if self._worker is None and self._frames and Path(self._frames).is_file():
@@ -320,7 +334,10 @@ class MusicPlayerPage(QWidget):
         self.transitions.shutdown()
         self.animate.stop()
         if self._worker is not None:
+            self._worker.stop()
             self._worker.wait()
+        for worker in self.findChildren(Lyrics):
+            worker.wait()
         if self.scanner is not None:
             self.scanner.requestInterruption()
             self.scanner.wait()
@@ -401,25 +418,35 @@ class MusicPlayerPage(QWidget):
         self.import_button.setVisible(tab == "Playlists")
         self.grid.clear()
         for key, (label, cover) in sorted(cards.items(), key=lambda c: c[1][0].lower()):
-            picture = QPixmap(cover)
-            if picture.isNull():
-                picture = QPixmap(150, 150)
-                picture.fill(Qt.GlobalColor.darkGray)
-            item = QListWidgetItem(QIcon(picture), label)
+            item = QListWidgetItem(self._cover(cover), label)
             item.setData(ROLE, key)
             self.grid.addItem(item)
         self.views.setCurrentWidget(self.grid)
 
+    def _cover(self, path: str) -> QIcon:
+        if path not in self._icons:  # decode and shrink each cover once
+            picture = QPixmap(path) if path else QPixmap()
+            if picture.isNull():
+                picture = QPixmap(150, 150)
+                picture.fill(Qt.GlobalColor.darkGray)
+            self._icons[path] = QIcon(picture.scaled(
+                150, 150, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        return self._icons[path]
+
     def _fill_queue(self) -> None:
         self.queue.clear()
         playlist = self.player.playlist
+        self.queue.setUpdatesEnabled(False)
+        rows = {id(entry): row for row, entry in enumerate(playlist.items)}
         for entry in playlist.play_order:
             track = self.tracks.get(str(entry.path))
             item = QListWidgetItem(f"{track['title']} – {track['artist']}" if track else entry.name)
-            item.setData(ROLE, playlist.items.index(entry))
+            item.setData(ROLE, rows[id(entry)])
             self.queue.addItem(item)
             if entry is playlist.current:
                 self.queue.setCurrentItem(item)
+        self.queue.setUpdatesEnabled(True)
         self.queue_title.setText(f"Queue · {self.queue.count()}")
 
     # --- playback ---
