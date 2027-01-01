@@ -57,7 +57,8 @@ class PreviewMixin:
                 self.controller.file_loaded.connect(self.on_preview_loaded)
                 self.controller.paused_changed.connect(self.on_paused)
                 self.controller.mouse_action.connect(
-                    lambda action: action == "click" and self.video_clicked())
+                    lambda action: self.video_clicked() if action == "click" else
+                    action in ("back", "forward") and self.window().travel(action == "forward"))
                 self.controller.set_volume(self.volume.value())
                 self.controller.playback_error.connect(
                     lambda text: QMessageBox.warning(self, "Preview failed", text))

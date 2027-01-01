@@ -347,6 +347,18 @@ class MusicPlayerPage(QWidget):
             self.scanner.wait()
 
     # --- views ---
+    def navigate(self, forward: bool) -> bool:
+        """Mouse Back and Forward inside this page; False when there is nowhere to go."""
+        if self.views.currentWidget() is self.folders:
+            if not (self.folders.future if forward else self.folders.past):
+                return False
+            (self.folders.forward if forward else self.folders.back)()
+            return True
+        if not forward and self.group is not None:
+            self.open_group(None)
+            return True
+        return False
+
     def open_group(self, group) -> None:
         self.group = group
         self.table.header().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)

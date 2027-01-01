@@ -56,6 +56,30 @@ class NavigationMixin:
         elif pictures:
             self.open_images(pictures)
 
+    _travelling = False
+
+    def travel(self, forward: bool) -> None:
+        """Back or forward through the pages visited."""
+        here = self.stack.currentWidget()
+        source, target = ((self._later, self._earlier) if forward
+                          else (self._earlier, self._later))
+        if source:
+            page = source.pop()
+        elif not forward and here is not self.home_page:
+            page = self.home_page
+        else:
+            return
+        show = {self.home_page: self.show_home, self.player_page: self.show_player,
+                self.music_page: self.show_music, self.image_page: self.show_image_editor,
+                self.editor_page: self.show_editor}[page]
+        self._travelling = True
+        try:
+            show()
+        finally:
+            self._travelling = False
+        if self.stack.currentWidget() is not here:
+            target.append(here)
+
     def _go(self, page) -> None:
         if self._mini and page is not self.player_page:
             self.set_mini(False)
@@ -64,6 +88,10 @@ class NavigationMixin:
             return
         # The video controls are separate windows, so they are cleared by hand and
         # held back until the new page has settled.
+        if not self._travelling and self.stack.currentWidget() is not None:
+            self._earlier.append(self.stack.currentWidget())
+            del self._earlier[:-50]
+            self._later.clear()
         self.setProperty("switching", True)
         player = self.player_page
         for floating in (player.overlay, player.top_overlay, player.badge, player.toast):

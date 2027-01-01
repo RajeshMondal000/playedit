@@ -13,7 +13,7 @@ from desktop_app.services.file_ops import Thumbnails, Transfer, free_name
 from PySide6.QtCore import (QEvent, QFile, QFileSystemWatcher, QMimeData, QPointF, QRectF, QSize,
                             Qt, QTimer, QUrl)
 from PySide6.QtGui import (QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter,
-                           QPixmap, QPolygonF)
+                           QPen, QPixmap, QPolygonF)
 from PySide6.QtWidgets import (QApplication, QInputDialog, QMessageBox, QFileDialog, QAbstractItemView, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget)
 
@@ -52,6 +52,26 @@ def _icon(kind: str) -> QIcon:
             p.drawRect(QRectF(122, 96, 36, 14))
     p.end()
     return QIcon(picture)
+
+
+def _arrow(turn: int) -> QIcon:
+    """A bold arrow: 0 points left, 90 up, 180 right. Grey when it cannot be used."""
+    icon = QIcon()
+    for mode, color in ((QIcon.Mode.Normal, QColor("#0f9b73")),
+                        (QIcon.Mode.Disabled, QColor(140, 140, 140, 130))):
+        picture = QPixmap(96, 96)
+        picture.fill(Qt.GlobalColor.transparent)
+        p = QPainter(picture)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.translate(48, 48)
+        p.rotate(turn)
+        p.setPen(QPen(color, 13, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                      Qt.PenJoinStyle.RoundJoin))
+        p.drawPolyline(QPolygonF([QPointF(-4, -28), QPointF(-32, 0), QPointF(-4, 28)]))
+        p.drawLine(QPointF(-30, 0), QPointF(32, 0))
+        p.end()
+        icon.addPixmap(picture, mode)
+    return icon
 
 
 def media_in(folder: Path, extensions: set) -> list[str]:
@@ -101,8 +121,19 @@ class FolderBrowser(QWidget):
         self.previous.clicked.connect(lambda *_: self.back())
         self.next.clicked.connect(lambda *_: self.forward())
         self.up.setText("↑")
-        for control, tip in ((self.previous, "Back"), (self.next, "Forward"), (self.up, "Up")):
+        for control, tip, turn in ((self.previous, "Back", 0), (self.next, "Forward", 180),
+                                   (self.up, "Up", 90)):
             control.setToolTip(tip)
+            control.setText("")
+            control.setIcon(_arrow(turn))
+            control.setIconSize(QSize(24, 24))
+            control.setFixedSize(48, 40)
+            # Set on the button, so both players' folder views look the same.
+            control.setStyleSheet(
+                "QPushButton { background:rgba(23,168,122,45); border:0; border-radius:10px;"
+                " padding:0; }"
+                "QPushButton:hover { background:rgba(23,168,122,95); }"
+                "QPushButton:disabled { background:rgba(140,140,140,30); }")
         self.path = QLabel()
         self.path.setTextFormat(Qt.TextFormat.PlainText)
         choose = QPushButton("Set master folder")

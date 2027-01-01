@@ -91,13 +91,15 @@ class _MouseNav(QObject):
             return False
         window, forward = self.parent(), event.button() == Qt.MouseButton.ForwardButton
         page = window.stack.currentWidget()
+        # A step inside the page first; when there is none, change page.
         if page is window.player_page:
-            page.navigate(forward)
+            used = page.navigate(forward)
         elif page is window.music_page:
-            if page.views.currentWidget() is page.folders:
-                (page.folders.forward if forward else page.folders.back)()
-            elif not forward and page.group is not None:
-                page.open_group(None)
+            used = page.navigate(forward)
+        else:
+            used = False
+        if not used:
+            window.travel(forward)
         return True
 
 
@@ -113,6 +115,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.resize(1280, 820)
         self.setMinimumSize(960, 640)
 
+        self._earlier: list = []  # pages visited, for Back and Forward
+        self._later: list = []
         self._mouse_nav = _MouseNav(self)
         QApplication.instance().installEventFilter(self._mouse_nav)
         self._no_wheel = _NoWheelChange(self)

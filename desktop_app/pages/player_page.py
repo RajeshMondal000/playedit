@@ -568,17 +568,21 @@ class PlayerPage(QWidget):
         self._set_audio_only(False)
         self._set_state("Stopped")
 
-    def navigate(self, forward: bool) -> None:
-        """Mouse Back and Forward."""
+    def navigate(self, forward: bool) -> bool:
+        """Mouse Back and Forward; False when there is nowhere to go on this page."""
         if self.current_file is not None:
-            if not forward:
-                self.close_video()
-        elif not forward:
-            self.browser.back()
-        elif self.browser.future:
+            if forward:
+                return False
+            self.close_video()
+        elif forward and self.browser.future:
             self.browser.forward()
-        elif self._closed is not None:
+        elif forward and self._closed is not None:
             self.open_paths([self._closed])
+        elif not forward and self.browser.past:
+            self.browser.back()
+        else:
+            return False
+        return True
 
     def _set_state(self, state: str, detail: str = "") -> None:
         self._show_browser()
@@ -1462,7 +1466,8 @@ class PlayerPage(QWidget):
         self.overlay.poke()
         self.top_overlay.poke()
         if action in ("back", "forward"):
-            self.navigate(action == "forward")
+            if not self.navigate(action == "forward"):
+                self.window().travel(action == "forward")
         elif action == "press":
             self._video_pressed()
         elif action == "click":
