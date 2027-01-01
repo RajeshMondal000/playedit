@@ -12,6 +12,7 @@ DEFAULTS = {
     "subtitles_on": True, "resume": "ask", "repeat": "off", "theme": "dark", "accent": "green", "ambient": True, "playlist_visible": True,
     "recent_player": True, "recent_editor": True, "recent_music": True, "recent_image": True,
     "home_hidden_items": "{}",
+    "image_quality": 92, "editor_proxies": False,
 }
 # action id -> (label, default key)
 SHORTCUTS = {

@@ -534,6 +534,7 @@ class HomePage(QWidget):
     play_files = Signal(list)
     edit_files = Signal(list)
     theme_requested = Signal()
+    settings_requested = Signal()
     tool_requested = Signal(str)
     recent_requested = Signal()
 
@@ -568,6 +569,9 @@ class HomePage(QWidget):
         top.setContentsMargins(10, 4, 6, 4)
         top.setSpacing(8)
         top.addStretch(1)
+        settings = QPushButton("Settings")
+        settings.clicked.connect(lambda *_: self.settings_requested.emit())
+        top.addWidget(settings, 0, Qt.AlignmentFlag.AlignTop)
         self.theme_button = ThemeSwitch()
         self.theme_button.clicked.connect(lambda *_: self.theme_requested.emit())
         top.addWidget(self.theme_button, 0, Qt.AlignmentFlag.AlignTop)

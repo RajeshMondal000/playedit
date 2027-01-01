@@ -1171,6 +1171,8 @@ class ImageEditorPage(QWidget):
                               suffix if suffix in (".png", ".jpg", ".webp") else ".png",
                               sample, document.keep,
                               ops.output_size(document.source.size, document.state))
+        if player := getattr(self.window(), "player_page", None):
+            dialog.quality.setValue(player.preferences.get("image_quality"))
         if not dialog.exec():
             return
         suffix = dialog.format.currentText()

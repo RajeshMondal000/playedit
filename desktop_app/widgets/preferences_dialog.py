@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 from desktop_app.styles import ACCENTS
 from desktop_app.preferences import SHORTCUTS
 from desktop_app.widgets.settings_dialog import SettingsDialog
+from desktop_app.widgets.tool_settings import add_tool_tabs
 
 
 class PreferencesDialog(QDialog):
@@ -16,7 +17,7 @@ class PreferencesDialog(QDialog):
         super().__init__(page.window())
         self.page, prefs = page, page.preferences
         self.setWindowTitle("Settings")
-        self.resize(660, 600)
+        self.resize(900, 620)  # all tabs visible
         layout = QVBoxLayout(self)
         tabs = self.tabs = QTabWidget()
         layout.addWidget(tabs)
@@ -111,6 +112,8 @@ class PreferencesDialog(QDialog):
 
         button(library, "Clear watch history…", clear_history)
 
+        self.apply_tools = add_tool_tabs(self, page.window())
+
         note = QLabel("Audio, Video and Subtitles changes apply immediately.")
         note.setWordWrap(True)
         layout.addWidget(note)
@@ -140,6 +143,7 @@ class PreferencesDialog(QDialog):
                            ("audio_language", self.audio_language.text().strip()),
                            ("subtitles_on", self.subtitles_on.isChecked())):
             prefs.set(key, value)
+        self.apply_tools()
         self.page.apply_preferences()
         # OK must not undo a repeat mode picked on the player unless the default changed.
         self.page.set_default_repeat(self.repeat.currentData()) if repeat_changed \
