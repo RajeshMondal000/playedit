@@ -53,7 +53,7 @@ class FrameMixin:
         super().mousePressEvent(event)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
-        page = getattr(self, "editor_page", None)
+        page = self.built("editor")
         if page and watched in (page.surface, page.overlay) and event.type() in (
                 QEvent.Type.Resize, QEvent.Type.Move):
             shape = QPainterPath()

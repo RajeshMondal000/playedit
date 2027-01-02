@@ -20,8 +20,8 @@ class NavigationMixin:
     @property
     def mode(self) -> AppMode | None:
         """The tool on screen; None on Home."""
-        return {self.player_page: AppMode.VIDEO_PLAYER, self.music_page: AppMode.MUSIC_PLAYER,
-                self.image_page: AppMode.IMAGE_EDITOR, self.editor_page: AppMode.VIDEO_EDITOR
+        return {self.player_page: AppMode.VIDEO_PLAYER, self.built("music"): AppMode.MUSIC_PLAYER,
+                self.built("image"): AppMode.IMAGE_EDITOR, self.built("editor"): AppMode.VIDEO_EDITOR
                 }.get(self.stack.currentWidget())
 
     def _has_header(self) -> bool:
@@ -76,13 +76,13 @@ class NavigationMixin:
                           else (self._earlier, self._later))
         if source:
             page = source.pop()
-        elif not forward and here is not self.home_page:
+        elif not forward and here is not self.built("home"):
             page = self.home_page
         else:
             return
-        show = {self.home_page: self.show_home, self.player_page: self.show_player,
-                self.music_page: self.show_music, self.image_page: self.show_image_editor,
-                self.editor_page: self.show_editor}[page]
+        show = {self.built("home"): self.show_home, self.player_page: self.show_player,
+                self.built("music"): self.show_music, self.built("image"): self.show_image_editor,
+                self.built("editor"): self.show_editor}[page]
         self._travelling = True
         try:
             show()
@@ -128,12 +128,10 @@ class NavigationMixin:
         self.bar.setVisible(player)
         self.back_button.setVisible(editor)
         self.switch_button.setVisible(player)
-        for widget in (*self.editor_tools, self.editor_page.usage_button):
-            widget.setVisible(editor)
-        for page in (self.music_page, self.image_page):
-            for widget in page.header_buttons:
-                widget.setVisible(self.stack.currentWidget() is page)
-        self.music_page.tab_bar.setVisible(self.stack.currentWidget() is self.music_page)
+        here = self.stack.currentWidget()
+        for name, slot in self._slots.items():
+            owner = {"tabs": "music", "usage": "editor"}.get(name, name)
+            slot.setVisible(self.built(owner) is not None and here is self.built(owner))
         self.settings_button.setVisible(True)  # every tool
         self.ambient_button.setVisible(player)
         self.top.setVisible(self._has_header() and not self.isFullScreen() and not self._mini)
@@ -145,11 +143,12 @@ class NavigationMixin:
 
     def _align_header(self) -> None:
         """In the editor, end Add Video / Projects at the right edge of the video."""
-        editor = self.stack.currentWidget() is self.editor_page
+        editor = (self.built("editor") is not None
+                  and self.stack.currentWidget() is self.built("editor"))
         width = 16777215
         self.tail.setMinimumWidth(0)
         # keep every menu visible in small windows; the music tabs need more of the row
-        narrow = self.width() < (1500 if self.stack.currentWidget() is self.music_page else 1200)
+        narrow = self.width() < (1500 if self.stack.currentWidget() is self.built("music") else 1200)
         self.home_button.setText("" if narrow else "PlayEdit")
         self.switch_button.setText("" if narrow else "Edit Video")
         self.switch_button.setToolTip("Edit Video")
@@ -166,7 +165,7 @@ class NavigationMixin:
         self.update()  # moved widgets must not leave old backdrop behind
 
     def _switch_page(self) -> None:
-        if self.stack.currentWidget() is self.editor_page:
+        if self.stack.currentWidget() is self.built("editor"):
             self.show_player()
         else:
             self.edit_current()
@@ -188,10 +187,11 @@ class NavigationMixin:
                 tabs.setCurrentIndex(index)
 
     def show_home(self) -> None:
-        if self.stack.currentWidget() is not self.music_page:  # music plays on at Home
+        if self.stack.currentWidget() is not self.built("music"):  # music plays on at Home
             self._leave_player()
         self.home_page.refresh()
         self._go(self.home_page)
+        self.preload("editor", "music", "image")
 
     _mini_music = None
 

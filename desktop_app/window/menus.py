@@ -228,18 +228,10 @@ class MenusMixin:
         self.back_button = make("Player", self.show_player, "", "accent")
         self.back_button.setIcon(icon("play"))
         line.addWidget(bar, 0, Qt.AlignmentFlag.AlignVCenter)
-        line.addWidget(self.music_page.tab_bar, 0, Qt.AlignmentFlag.AlignVCenter)
+        line.addWidget(self._slot("tabs"))
         line.addStretch(1)
-        self.editor_tools = (self.editor_page.add_button, self.editor_page.project_button,
-                             self.editor_page.info_button)
-        for widget, name in zip(self.editor_tools, ("accent", "", "")):
-            widget.setObjectName(name)
-            widget.setCursor(Qt.CursorShape.PointingHandCursor)
-            line.addWidget(widget)
-        for page in (self.music_page, self.image_page):
-            for widget in page.header_buttons:
-                widget.setCursor(Qt.CursorShape.PointingHandCursor)
-                line.addWidget(widget)
+        for name in ("editor", "music", "image"):
+            line.addWidget(self._slot(name))
         self.switch_button = make("Edit Video", self._switch_page, "", "accent")
         self.ambient_button = make("Ambient", self.toggle_ambient, "Ambient mode", "ambient")
         self.ambient_button.setCheckable(True)
@@ -250,13 +242,11 @@ class MenusMixin:
         end = QHBoxLayout(self.tail)
         end.setContentsMargins(0, 0, 0, 0)
         end.setSpacing(8)
-        end.insertWidget(0, self.editor_page.usage_button)
+        end.insertWidget(0, self._slot("usage"))
         end.addStretch(1)
         for widget in (self.nav_theme, WindowButtons()):
             end.addWidget(widget)
         line.addWidget(self.tail)
-        self.editor_page.surface.installEventFilter(self)
-        self.editor_page.overlay.installEventFilter(self)
         for action in bar.actions():
             title = action.text().replace("&", "").replace("  ⌄", "")
             action.setText(title)

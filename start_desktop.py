@@ -7,10 +7,12 @@ import sys
 import tempfile
 import time
 import traceback
+
+STARTED = time.perf_counter()  # before the heavy imports, for the startup log
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -111,15 +113,23 @@ def main() -> int:
     # every widget existed cost over a second at each start.
 
     try:
-        window = MainWindow()
         files = app.arguments()[1:]
-        # Opened with a video or song: go straight to the player, without drawing
-        # Home first and fading away from it.
-        if files and all(Path(f).suffix.lower() in VIDEO_EXT | AUDIO_EXT for f in files):
-            window.show_player()
+        # Opened with a video or song: build only the player. The rest follows later.
+        media = bool(files) and all(Path(f).suffix.lower() in VIDEO_EXT | AUDIO_EXT for f in files)
+
+        def took(step: str) -> None:
+            logging.info("Startup: %s after %.2f s", step, time.perf_counter() - STARTED)
+
+        window = MainWindow(start_home=not media)
+        window.player_page.media_opened.connect(
+            lambda _: took("media loaded"), Qt.ConnectionType.SingleShotConnection)
         window.show()
         window.start_session()
-        window.open_paths(files)
+        took("window shown")
+        # Opened once the event loop runs, so the window is drawn first.
+        QTimer.singleShot(30, lambda: window.open_paths(files))
+        if media:  # also if the file never loads
+            window.preload("home", "editor", delay=8000)
     except Exception as exc:
         logging.exception("Startup failed")
         details = "".join(traceback.format_exception_only(type(exc), exc)).strip()

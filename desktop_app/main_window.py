@@ -9,16 +9,10 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QComboBox, QMainWindow, QDialog, QMenu,
                                QMessageBox, QScrollArea, QStackedWidget, QWidget)
 
-from PySide6.QtGui import QKeySequence
-from desktop_app.pages import image_page as image_module
-from desktop_app.services.export import PROFILES
+from desktop_app.window.lazy import LazyPagesMixin
 from desktop_app.window.hub import HubMixin
 from desktop_app.widgets.feedback import ButtonFeedback
 from desktop_app.widgets.window_frame import ThemeFade
-from desktop_app.pages.editor_page import EditorPage
-from desktop_app.pages.home_page import HomePage
-from desktop_app.pages.image_page import ImageEditorPage
-from desktop_app.pages.music_page import MusicPlayerPage
 from desktop_app.pages.player_page import PlayerPage
 from desktop_app.widgets.ambient import backdrop_colors, paint_backdrop
 from desktop_app.widgets.overlay import ControlsOverlay
@@ -97,7 +91,7 @@ class _MouseNav(QObject):
         # A step inside the page first; when there is none, change page.
         if page is window.player_page:
             used = page.navigate(forward)
-        elif page is window.music_page:
+        elif page is window.built("music"):
             used = page.navigate(forward)
         else:
             used = False
@@ -106,9 +100,10 @@ class _MouseNav(QObject):
         return True
 
 
-class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
-    def __init__(self) -> None:
+class MainWindow(LazyPagesMixin, HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow):
+    def __init__(self, start_home: bool = True) -> None:
         super().__init__()
+        self._init_pages()
         self._feedback = ButtonFeedback(self)  # hover and click response on all buttons
         QApplication.instance().installEventFilter(self._feedback)
         self.setWindowTitle("PlayEdit")
@@ -129,37 +124,14 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.stack = QStackedWidget(self)
         self.setCentralWidget(self.stack)
 
-        self.home_page = HomePage(self)
         self.player_page = PlayerPage(self)
-        self.editor_page = EditorPage(self)
-        self.stack.addWidget(self.home_page)
         self.stack.addWidget(self.player_page)
-        self.stack.addWidget(self.editor_page)
-        self.music_page = MusicPlayerPage(self.player_page, self)
-        self.image_page = ImageEditorPage(
-            self.player_page._state_file.with_name("recent_images.json"), self)
-        self.stack.addWidget(self.music_page)
-        self.stack.addWidget(self.image_page)
-        for page in (self.music_page, self.image_page):
-            page.home_requested.connect(self.show_home)
-        self.home_page.open_music_requested.connect(self.show_music)
-        self.home_page.open_image_requested.connect(self.show_image_editor)
-        self.home_page.music_files.connect(self.open_music)
-        self.home_page.image_files.connect(self.open_images)
-        self.home_page.dropped.connect(self.open_by_type)
-
-        self.home_page.open_player_requested.connect(self.show_player)
-        self.home_page.open_editor_requested.connect(self.show_editor)
-        self.home_page.tool_requested.connect(self.open_tool)
         self.player_page.home_requested.connect(self.show_home)
         self.player_page.editor_requested.connect(self.edit_current)
-        self.editor_page.open_in_player.connect(self.open_paths_from_editor)
         self.player_page.fullscreen_requested.connect(self.toggle_fullscreen)
         self.player_page.exit_fullscreen_requested.connect(
             lambda: (self.set_mini(False), self.set_fullscreen(False)))
         self.player_page.mini_requested.connect(self.toggle_mini)
-        self.editor_page.home_requested.connect(self.show_home)
-        self.editor_page.player_requested.connect(self.show_player)
 
         self._was_maximized = False
         self.bar = ChevronMenuBar()
@@ -168,27 +140,19 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self._create_nav_buttons()
         self.player_page.preferences_changed.connect(self.apply_theme)
         self.player_page.preferences_changed.connect(self.apply_tool_preferences)
-        self.home_page.theme_requested.connect(self.toggle_theme)
-        self.editor_page.theme_requested.connect(self.toggle_theme)
-        self.home_page.image_recents = self.player_page._state_file.with_name("recent_images.json")
-        self.home_page.bind(self.player_page.preferences, self.player_page.library)
-        self.player_page.media_opened.connect(self.home_page.opened)
-        self.editor_page.ingest.loaded.connect(
-            lambda path, *_: self.home_page.opened(str(path)))
-        self.home_page.settings_requested.connect(self.player_page.show_preferences)
-        self.editor_page.proxies.setChecked(self.player_page.preferences.get("editor_proxies"))
+        self.player_page.media_opened.connect(self._opened)
+        # Once something plays, the two places the player leads to are built.
+        self.player_page.media_opened.connect(lambda _: self.preload("home", "editor", delay=1500))
         self.apply_tool_preferences()
-        if profile := self.player_page.preferences.get("export_profile"):
-            if profile in PROFILES:
-                self.editor_page.apply_profile(profile)
-        self.home_page.play_files.connect(self.play_from_home)
-        self.home_page.edit_files.connect(self.edit_from_home)
-        self.home_page.recent_requested.connect(self.show_recent_menu)
         self.apply_theme()
         geometry = self.player_page.preferences.blob("geometry")
         if geometry:
             self.restoreGeometry(geometry)
-        self.show_home()
+        if start_home:
+            self.show_home()
+        else:
+            self.show_player()
+            self._update_nav()
 
 
     def popup_tint(self) -> list | None:
@@ -236,8 +200,10 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         for old in self.findChildren(ThemeFade):
             old.hide()
             old.deleteLater()
-        switch = self.home_page.theme_button if self.stack.currentWidget() is self.home_page else self.nav_theme
-        fade = ThemeFade(self, [self.player_page.video_surface, self.editor_page.surface], switch)
+        switch = (self.home_page.theme_button if self.stack.currentWidget() is self.built("home")
+                  else self.nav_theme)
+        fade = ThemeFade(self, [self.player_page.video_surface,
+                                *([editor.surface] if (editor := self.built("editor")) else [])], switch)
         fade.repaint()  # on screen before the restyle blocks the event loop
         switch.held = True
         # These Python filters see every style event and double the time a restyle takes.
@@ -274,11 +240,26 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
 
     def apply_tool_preferences(self) -> None:
         prefs = self.player_page.preferences
-        image_module.PREVIEW = prefs.get("image_preview")
-        for tool, page in (("image", self.image_page), ("editor", self.editor_page)):
-            for action, shortcut in page.tool_keys.items():
-                shortcut.setKeys([QKeySequence(k) for k in
-                                  prefs.tool_key(tool, action).split("|") if k])
+        if self.built("image"):
+            from desktop_app.pages import image_page
+            image_page.PREVIEW = prefs.get("image_preview")
+        for tool in ("image", "editor"):
+            self._tool_keys(tool)
+
+    def _recolour(self, root) -> None:
+        for widget in root.findChildren(QWidget):
+            if isinstance(widget.window(), ControlsOverlay):
+                continue  # controls on top of the video stay dark
+            if (home := self.built("home")) and (widget is home or home.isAncestorOf(widget)):
+                continue  # Home has its own palette
+            if widget is not root and widget in (*self._pages.values(),
+                          getattr(self, "top", None), self.player_page.browser):
+                continue  # styled once, below; a second pass re-polishes the whole subtree
+            original = widget.property("darkStyle") or widget.styleSheet()
+            if original:
+                widget.setProperty("darkStyle", original)
+                widget.setStyleSheet(themed(original))
+            widget.update()
 
     def apply_theme(self) -> None:
         theme = self.player_page.preferences.get("theme")
@@ -293,20 +274,9 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         if app.styleSheet():  # the startup sheet, dropped once
             app.setStyleSheet("")
         self.setStyleSheet(stylesheet(theme))
-        for widget in self.findChildren(QWidget):
-            if isinstance(widget.window(), ControlsOverlay):
-                continue  # controls on top of the video stay dark
-            if widget is self.home_page or self.home_page.isAncestorOf(widget):
-                continue  # Home has its own palette
-            if widget in (self.editor_page, self.music_page, self.image_page,
-                          getattr(self, "top", None), self.player_page.browser):
-                continue  # styled once, below; a second pass re-polishes the whole subtree
-            original = widget.property("darkStyle") or widget.styleSheet()
-            if original:
-                widget.setProperty("darkStyle", original)
-                widget.setStyleSheet(themed(original))
-            widget.update()
-        self.home_page.apply_theme(theme)
+        self._recolour(self)
+        if home := self.built("home"):
+            home.apply_theme(theme)
         if self._mini_music is not None:
             self._mini_music.apply_theme()
         for overlay in (self.player_page.overlay, self.player_page.top_overlay):
@@ -314,7 +284,7 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.player_page.refresh_ink()
         self.player_page.browser.restyle()
         # Only the page on screen is restyled now; the others catch up when opened.
-        self._stale_pages = {self.editor_page, self.music_page, self.image_page}
+        self._stale_pages = {p for n, p in self._pages.items() if n != "home"}
         self._theme_page()
         self._style_header(theme)
         self.switch_button.setIcon(icon("scissors"))
@@ -323,7 +293,8 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         self.update()
         mode, ink = ("moon", "#1c2430") if theme == "light" else ("sun", "#eaf0f7")
         self.nav_theme.set_dark(theme != "light")
-        self.home_page.theme_button.set_dark(theme != "light")
+        if home := self.built("home"):
+            home.theme_button.set_dark(theme != "light")
 
 
     def show_about(self) -> None:
@@ -337,24 +308,30 @@ class MainWindow(HubMixin, MenusMixin, FrameMixin, NavigationMixin, QMainWindow)
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self.editor_page.is_exporting and QMessageBox.question(
+        editor = self.built("editor")
+        if editor and editor.is_exporting and QMessageBox.question(
                 self, "Export running", "Closing will cancel the export. Close anyway?") \
                 != QMessageBox.StandardButton.Yes:
             event.ignore()
             return
-        if not self.image_page.confirm_close():
+        if (image := self.built("image")) and not image.confirm_close():
             event.ignore()
             return
+        self._builder.stop()
+        self._to_build.clear()
         self.set_mini(False)
         self.set_fullscreen(False)
         self.player_page.preferences.set("geometry", self.saveGeometry())
         if self._mini_music is not None:
             self._mini_music.close()
         self.player_page.browser.shutdown()
-        self.music_page.folders.shutdown()
-        self.music_page.shutdown()
-        self.home_page.shutdown()
+        if music := self.built("music"):
+            music.folders.shutdown()
+            music.shutdown()
+        if home := self.built("home"):
+            home.shutdown()
         self.player_page.shutdown()
-        self.editor_page.shutdown()
+        if editor:
+            editor.shutdown()
         self.end_session()
         event.accept()
